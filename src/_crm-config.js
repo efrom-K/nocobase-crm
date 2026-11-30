@@ -20,7 +20,7 @@ const CRM_SETTINGS = {
       done: { l: 'Решена — на приёмке', c: '#2f4a8a' }, closed: { l: 'Закрыта', c: '#2f7d4f' }, cancelled: { l: 'Отменена', c: '#5b6478' } } },
   'requests.deptDays': { m: 'Заявки', t: 'Передана в отдел — срок отдела, рабочих дней', type: 'number', v: 3 },
   'requests.closedDays': { m: 'Заявки', t: 'Закрытые на доске: за сколько последних дней', type: 'number', v: 30 },
-  'requests.autoCloseDays': { m: 'Заявки', t: '«Решена» по заявке арендатора, а он не ответил — закрыть сама через, дней', type: 'number', v: 3, min: 1 },
+  'requests.autoCloseDays': { m: 'Заявки', t: 'Напомнить о приёмке через, дней', type: 'number', v: 3, min: 1 },
   'requests.escalateDays': { m: 'Заявки', t: 'Просрочка — сообщить старшему управляющему через, дней', type: 'number', v: 3, min: 1 },
   // ---- договоры ----
   'contracts.expiryDays': { m: 'Договоры', t: 'Напоминать о конце договора за, дней (через запятую)', type: 'numlist', v: [30, 60, 90] },

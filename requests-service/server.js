@@ -245,7 +245,7 @@ async function mailTenantAbout(r, after, reply) {
   else if (after.status !== r.status) {
     if (after.status === 'in_work' && r.status === 'new') text = 'Статус заявки изменился на «В работе». Подробности доступны на портале.';
     else if (after.status === 'waiting' && after.wait_reason === R.TENANT_WAIT) text = 'Нужен ваш ответ — напишите в заявке на портале.';
-    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nРаботу принимает старший управляющий объекта или директор управляющей компании. Если проблема осталась, сообщите об этом в карточке заявки.';
+    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nРаботу принимает старший управляющий объекта, директор управляющей компании или администратор. Если проблема осталась, сообщите об этом в карточке заявки.';
     else if (after.status === 'cancelled') text = 'Заявка отменена: ' + (after.result || '');
     else if (after.status === 'closed') text = 'Заявка закрыта.';
   }

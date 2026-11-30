@@ -347,7 +347,7 @@ function renderOne(r) {
   var s = ST[r.status] || [r.status, 'st-new'], open = OPEN.indexOf(r.status) !== -1;
   var urg = (S.me.urgency.filter(function(u) { return u.k === r.urgency; })[0] || {}).l || '';
   var main = '<div class="card pad">';
-  if (r.acts.indexOf('reopen') !== -1) main += '<div class="accept"><h2>Работа на проверке</h2><p>Работу принимает старший управляющий объекта или директор управляющей компании. Если проблема осталась, опишите её и верните заявку в работу.</p>'
+  if (r.acts.indexOf('reopen') !== -1) main += '<div class="accept"><h2>Работа на проверке</h2><p>Работу принимает старший управляющий объекта, директор управляющей компании или администратор. Если проблема осталась, опишите её и верните заявку в работу.</p>'
     + '<label for="note" class="lbl">Что осталось исправить</label><textarea id="note"></textarea><div class="err" id="err2"></div>'
     + '<div class="acts"><button class="btn ghost-bad" id="reo">' + ico('undo') + 'Вернуть в работу</button></div></div>';
   main += '<div class="detail-h"><span class="st ' + s[1] + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '<span class="muted small num">Заявка № ' + r.id + '</span></div>'

@@ -39,7 +39,7 @@ function role(ctx) {
 function canAccept(ctx) {
   const r = ctx.r, x = role(ctx);
   if (x.resp || (ctx.doneBy && Number(ctx.doneBy) === Number(ctx.me))) return false;   // кто отметил «Решена», тот её и не принимает
-  if (r.accept_mode === 'tenant') return ctx.isRequestDirector || Number(ctx.seniorId) === Number(ctx.me);
+  if (r.accept_mode === 'tenant') return ctx.isAdmin || ctx.isRequestDirector || Number(ctx.seniorId) === Number(ctx.me);
   return x.boss || (r.accept_mode === 'user' && Number(r.accept_user_id) === Number(ctx.me));
 }
 

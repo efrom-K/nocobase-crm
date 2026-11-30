@@ -86,8 +86,13 @@
   /* статусы — капсулы; цвет только у статусов */
   .st { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:999px; font-size:13px; font-weight:500; white-space:nowrap; }
   @media (prefers-reduced-motion: no-preference) {
-    .status-changed { animation:status-update .45s ease-out; }
-    @keyframes status-update { from { opacity:.55; transform:scale(.94); } }
+    .status-changed { animation:status-update 1.4s ease-out; }
+    @keyframes status-update {
+      0% { transform:scale(.92); box-shadow:0 0 0 0 var(--navy); }
+      18% { transform:scale(1.12); }
+      43% { box-shadow:0 0 0 6px transparent; }
+      62%, 100% { transform:scale(1); box-shadow:none; }
+    }
   }
   .st::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .st-new { color:var(--navy); background:var(--ice); }
@@ -303,7 +308,7 @@ var loadRevision = 0, refreshing = false;
 function load() {
   var revision = ++loadRevision, token = tok();
   return api('/me').then(function(me) {
-    if (revision === loadRevision && token === tok()) { S.me = me; render(); }
+    if (revision === loadRevision && token === tok()) { var previous = S.me; S.me = me; renderUpdate(previous); }
   }).catch(function(e) {
     if (revision !== loadRevision || token !== tok()) return;
     if (e.status === 401) { setTok(''); login('email'); } else $('#app').innerHTML = '<div class="card empty"><h2>Не удалось загрузить</h2><p>' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Обновить</button></div>';
@@ -325,19 +330,29 @@ function refresh() {
     var unchanged = JSON.stringify(S.open ? oldRequest : previous) === JSON.stringify(S.open ? newRequest : me);
     S.me = me;
     if (unchanged) return;
-    var oldStatuses = new Map(previous.requests.map(function(r) { return [r.id, r.status]; }));
     var focused = document.activeElement, focusId = focused.id, row = focused.getAttribute('data-open'), tab = focused.getAttribute('data-tab');
-    render();
-    document.querySelectorAll('[data-request-status]').forEach(function(badge) {
-      var id = Number(badge.getAttribute('data-request-status'));
-      var oldStatus = oldStatuses.get(id);
-      if (oldStatus && oldStatus !== badge.getAttribute('data-status')) badge.classList.add('status-changed');
-    });
+    renderUpdate(previous);
     var target = focusId && document.getElementById(focusId);
     if (row || tab) target = (row && $('[data-open="' + row + '"]')) || (tab && $('[data-tab="' + tab + '"]')) || $('.tab.on');
     if (!focused.isConnected && target) target.focus({ preventScroll: true });
   }).catch(function() { /* фоновую ошибку повторим при следующей проверке */ })
     .finally(function() { refreshing = false; });
+}
+function renderUpdate(previous) {
+  var counts = new Map(Array.from(document.querySelectorAll('[data-tab] .n'), function(count) {
+    return [count.parentElement.getAttribute('data-tab'), count.textContent];
+  }));
+  render();
+  if (!previous) return;
+  var oldStatuses = new Map(previous.requests.map(function(r) { return [r.id, r.status]; }));
+  document.querySelectorAll('[data-request-status]').forEach(function(badge) {
+    var oldStatus = oldStatuses.get(Number(badge.getAttribute('data-request-status')));
+    if (oldStatus && oldStatus !== badge.getAttribute('data-status')) badge.classList.add('status-changed');
+  });
+  document.querySelectorAll('[data-tab] .n').forEach(function(count) {
+    var oldCount = counts.get(count.parentElement.getAttribute('data-tab'));
+    if (oldCount !== undefined && oldCount !== count.textContent) count.classList.add('status-changed');
+  });
 }
 function render() {
   var me = S.me;

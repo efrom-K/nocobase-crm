@@ -38,9 +38,8 @@ function role(ctx) {
 }
 function canAccept(ctx) {
   const r = ctx.r, x = role(ctx);
-  if (r.accept_mode === 'tenant' && ctx.isAdmin) return true;
   if (x.resp || (ctx.doneBy && Number(ctx.doneBy) === Number(ctx.me))) return false;   // кто отметил «Решена», тот её и не принимает
-  if (r.accept_mode === 'tenant') return ctx.isRequestDirector || Number(ctx.seniorId) === Number(ctx.me);
+  if (r.accept_mode === 'tenant') return ctx.isAdmin || ctx.isRequestDirector || Number(ctx.seniorId) === Number(ctx.me);
   return x.boss || (r.accept_mode === 'user' && Number(r.accept_user_id) === Number(ctx.me));
 }
 
@@ -55,6 +54,7 @@ function actions(ctx) {
   if ((st === 'in_work' || st === 'waiting') && (x.resp || x.boss)) a.push('done');
   if (st === 'dept' && (x.dept || x.boss)) a.push('dept_back');
   if (st === 'done' && canAccept(ctx)) a.push('accept', 'reopen');
+  else if (st === 'done' && r.accept_mode === 'tenant' && ctx.isAdmin) a.push('accept');
   if (open && x.boss) a.push('due', 'assign', 'cancel');
   else if (open && x.resp) ['due', 'assign', 'cancel'].forEach(function(k) { if (ask(k)) a.push('ask_' + k); });
   if ((ctx.pending || []).some(function(p) { return p.status === 'pending' && Number(p.author_id) !== Number(ctx.me); }) && (ctx.isAdmin || ctx.isCtl) && !x.resp) a.push('decide');

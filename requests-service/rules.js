@@ -39,6 +39,7 @@ function role(ctx) {
 function canAccept(ctx) {
   const r = ctx.r, x = role(ctx);
   if (x.resp || (ctx.doneBy && Number(ctx.doneBy) === Number(ctx.me))) return false;   // кто отметил «Решена», тот её и не принимает
+  if (r.accept_mode === 'tenant') return Number(ctx.seniorId) === Number(ctx.me);
   return x.boss || (r.accept_mode === 'user' && Number(r.accept_user_id) === Number(ctx.me));
 }
 
@@ -132,6 +133,7 @@ function apply(ctx, a, inp, cfg, now, ap) {
     if (!v) return { err: 'Напишите, что сделано', field: 1 };
     st({ status: 'done', result: v, done_at: nowIso, wait_reason: null, waiting_since: null }, 'status', 'Решена: ' + v);
     if (r.accept_mode === 'user') out.notify.push([r.accept_user_id, 'Решена, проверьте и примите: ' + r.title]);
+    else if (r.accept_mode === 'tenant' && ctx.seniorId && Number(ctx.seniorId) !== Number(ctx.me) && Number(ctx.seniorId) !== Number(resp)) out.notify.push([ctx.seniorId, 'Решена, проверьте и примите: ' + r.title]);
     else out.notifyCtl = 'Решена, ждёт приёмки: ' + r.title;
   }
   if (a === 'accept') { st({ status: 'closed', closed_at: nowIso }, 'status', 'Работа принята, заявка закрыта'); out.notify.push([resp, 'Принята и закрыта: ' + r.title]); }
@@ -195,12 +197,12 @@ function change(r, kind, p, reason, note, nowIso) {
 
 // ---------- портал арендатора ----------
 // t: { contracts: [id договоров], email, name } — кто вошёл (по коду на почту из договора или по личной ссылке).
-// Арендатор видит заявки своих договоров, которые принимает он сам (accept_mode = tenant), — свои с портала и записанные со звонка.
+// Арендатор видит заявки своих договоров с портала и записанные со звонка (accept_mode = tenant).
 // Его события — видимость public (их показывает портал); внутренняя переписка сотрудников ему не видна.
 function tenantSees(t, r) { return !!r && r.accept_mode === 'tenant' && (t.contracts || []).indexOf(Number(r.contract_id)) !== -1; }
 function tenantActions(t, r) {
   if (!tenantSees(t, r)) return [];
-  if (r.status === 'done') return ['accept', 'reopen', 'comment'];
+  if (r.status === 'done') return ['reopen', 'comment'];
   return OPEN.indexOf(r.status) !== -1 ? ['comment'] : [];
 }
 // contract — договор (rental_contracts), obj — его объект (contract_objects), kinds — допустимые типы
@@ -235,13 +237,6 @@ function tenantApply(t, r, a, inp, now) {
     if (!v && !files) return { err: 'Напишите сообщение или приложите фото', field: 1 };
     if (v) out.events.push(['comment', v, null, 'public']);
     out.notify.push([resp, 'Арендатор пишет: ' + (v ? v.slice(0, 200) : 'приложил фото')]);
-  }
-  if (a === 'accept') {
-    const rating = Math.round(Number(inp && inp.rating));
-    out.upd = { status: 'closed', closed_at: now.toISOString() };
-    if (rating >= 1 && rating <= 5) { out.upd.rating = rating; out.upd.rating_note = v || null; }
-    out.events.push(['status', 'Работа принята, заявка закрыта' + (out.upd.rating ? ' · оценка ' + rating + ' из 5' : '') + (v ? ': ' + v : ''), null, 'public']);
-    out.notify.push([resp, 'Арендатор принял работу' + (out.upd.rating ? ', оценка ' + rating + ' из 5' : '') + ': ' + r.title]);
   }
   if (a === 'reopen') {
     if (!v) return { err: 'Напишите, что не так', field: 1 };

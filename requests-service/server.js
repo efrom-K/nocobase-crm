@@ -122,8 +122,8 @@ async function refs() {
   ref.at = Date.now();
   return ref;
 }
-function ctxFor(user, rf, r, pending, doneBy) {
-  return { me: user.id, readOnly: user.readOnly, isAdmin: user.isAdmin, isCtl: user.isCtl, depts: rf.depts[user.id] || [], r: r, pending: pending || [], doneBy: doneBy || null, userName: id => rf.names[id] || '#' + id };
+function ctxFor(user, rf, r, pending, doneBy, seniorId) {
+  return { me: user.id, readOnly: user.readOnly, isAdmin: user.isAdmin, isCtl: user.isCtl, depts: rf.depts[user.id] || [], r: r, pending: pending || [], doneBy: doneBy || null, seniorId, userName: id => rf.names[id] || '#' + id };
 }
 // кто отметил «Решена» (последнее такое событие) — по заявкам на приёмке; он же их принять не может
 async function doneByOf(ids) {
@@ -149,15 +149,24 @@ async function event(r, me, kind, text, fileId, visibility) {   // public — в
   return nb('POST', 'request_events:create', { request_id: r.id, author_id: me || null, kind: kind, text: text || '', file_id: fileId || null, visibility: visibility || 'internal' });
 }
 
+async function seniorsFor(requests) {
+  const names = [...new Set(requests.filter(r => r.accept_mode === 'tenant' && r.object_name).map(r => r.object_name))];
+  if (!names.length) return new Map();
+  const objects = await list('contract_objects', '&fields=name,senior_user_id&filter=' + q({ name: { $in: names } }));
+  return new Map((objects || []).map(o => [o.name, o.senior_user_id]));
+}
+
 // ---------- обработчики ----------
 async function acts(user) {
   const rf = await refs();
   const [reqs, aps] = await Promise.all([
-    list('object_requests', '&fields=' + ['id', 'status', 'responsible_id', 'author_id', 'accept_mode', 'accept_user_id', 'dept', 'dept_user_id'].join(',') + '&filter=' + q({ status: { $in: R.OPEN.concat(['done']) } })),
+    list('object_requests', '&fields=' + ['id', 'status', 'object_name', 'responsible_id', 'author_id', 'accept_mode', 'accept_user_id', 'dept', 'dept_user_id'].join(',') + '&filter=' + q({ status: { $in: R.OPEN.concat(['done']) } })),
     list('request_approvals', '&filter=' + q({ status: 'pending' }))
   ]);
-  const out = {}, by = await doneByOf((reqs || []).filter(r => r.status === 'done').map(r => r.id));
-  (reqs || []).forEach(r => { out[r.id] = R.actions(ctxFor(user, rf, r, (aps || []).filter(p => Number(p.request_id) === r.id), by[r.id])); });
+  const done = (reqs || []).filter(r => r.status === 'done');
+  const [by, seniors] = await Promise.all([doneByOf(done.map(r => r.id)), seniorsFor(done)]);
+  const out = {};
+  (reqs || []).forEach(r => { out[r.id] = R.actions(ctxFor(user, rf, r, (aps || []).filter(p => Number(p.request_id) === r.id), by[r.id], seniors.get(r.object_name))); });
   return { me: { isCtl: user.isCtl, isAdmin: user.isAdmin, depts: rf.depts[user.id] || [] }, acts: out, pending: aps || [] };
 }
 async function create(user, body) {
@@ -177,7 +186,8 @@ async function act(user, body) {
   if (!r) throw new ApiError(404, 'Заявка не найдена');
   const pending = await list('request_approvals', '&filter=' + q({ request_id: r.id, status: 'pending' }));
   const ap = body.a === 'decide' ? (pending || []).find(p => p.id === Number(body.approval_id)) : null;
-  const ctx = ctxFor(user, rf, r, pending, r.status === 'done' ? (await doneByOf([r.id]))[r.id] : null);
+  const [by, seniors] = await Promise.all([doneByOf(r.status === 'done' ? [r.id] : []), seniorsFor([r])]);
+  const ctx = ctxFor(user, rf, r, pending, by[r.id], seniors.get(r.object_name));
   const res = R.apply(ctx, body.a, body, rf.cfg, new Date(), ap);
   if (res.err) throw new ApiError(res.code || 400, res.err, res.field);
   if (res.upd) await nb('POST', 'object_requests:update?filterByTk=' + r.id, res.upd);
@@ -232,7 +242,7 @@ async function mailTenantAbout(r, after, reply) {
   else if (after.status !== r.status) {
     if (after.status === 'in_work' && r.status === 'new') text = 'Статус заявки изменился на «В работе». Подробности доступны на портале.';
     else if (after.status === 'waiting' && after.wait_reason === R.TENANT_WAIT) text = 'Нужен ваш ответ — напишите в заявке на портале.';
-    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nПроверьте и примите работу на портале (или верните, если что-то не так).';
+    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nРаботу проверяет старший управляющий. Если проблема осталась, сообщите об этом в карточке заявки.';
     else if (after.status === 'cancelled') text = 'Заявка отменена: ' + (after.result || '');
     else if (after.status === 'closed') text = 'Заявка закрыта.';
   }

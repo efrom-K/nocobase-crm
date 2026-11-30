@@ -61,8 +61,6 @@
   .btn:focus-visible, .lnk:focus-visible, .tab:focus-visible, .row:focus-visible, .drop:focus-visible { outline:2px solid var(--navy-d); outline-offset:2px; }
   .btn.pri { background:var(--navy); border-color:var(--navy); color:#fff; }
   .btn.pri:hover { background:var(--navy-d); border-color:var(--navy-d); }
-  .btn.okb { background:var(--ok); border-color:var(--ok); color:#fff; }
-  .btn.okb:hover { filter:brightness(1.08); }
   .btn.ghost-bad { color:var(--bad); border-color:#e7b9b9; }
   .btn.ghost-bad:hover { background:var(--bad-soft); border-color:var(--bad); }
   .btn.sm { height:36px; padding:0 16px; font-size:14px; }
@@ -125,10 +123,6 @@
   .accept { border:1px solid var(--ice); background:var(--navy-soft); border-radius:var(--r-sm); padding:22px; margin-bottom:24px; }
   .accept h2 { color:var(--navy); margin-bottom:6px; }
   .accept p { margin:0 0 14px; }
-  .stars { display:flex; gap:2px; margin:4px 0 14px; }
-  .stars button { border:0; background:none; padding:2px; cursor:pointer; color:var(--line-d); line-height:0; transition:color .1s; }
-  .stars button svg { width:28px; height:28px; fill:currentColor; stroke:none; }
-  .stars button.on, .stars button:hover { color:var(--navy); }
   .acts { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
   .side .sec { padding:24px; border-bottom:1px solid var(--line); }
   .side .sec:last-child { border-bottom:0; }
@@ -253,7 +247,7 @@
 // API — рядом со страницей: /portal/api (help.<домен>/) или /<префикс>/portal/api (через CRM)
 var i = location.pathname.indexOf('/portal'), API = (i === -1 ? '' : location.pathname.slice(0, i)) + '/portal/api';
 var KEY = 'help-token', S = { me: null, tab: 'open', open: null, view: 'list', email: '' };
-var ST = { new: ['Зарегистрирована', 'st-new'], in_work: ['В работе', 'st-work'], waiting: ['Ожидание', 'st-work'], dept: ['В работе', 'st-work'], done: ['Выполнена — проверьте', 'st-done'], closed: ['Закрыта', 'st-closed'], cancelled: ['Отменена', 'st-cancelled'] };
+var ST = { new: ['Зарегистрирована', 'st-new'], in_work: ['В работе', 'st-work'], waiting: ['Ожидание', 'st-work'], dept: ['В работе', 'st-work'], done: ['На проверке', 'st-done'], closed: ['Закрыта', 'st-closed'], cancelled: ['Отменена', 'st-cancelled'] };
 var OPEN = ['new', 'in_work', 'waiting', 'dept', 'done'];
 var ICO = {
   plus: '<path d="M12 5v14M5 12h14"/>', back: '<path d="M15 18l-6-6 6-6"/>', chev: '<path d="M9 18l6-6-6-6"/>', out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
@@ -261,7 +255,6 @@ var ICO = {
   clip: '<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>', send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', undo: '<path d="M9 14l-5-5 5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>', phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
-  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>'
 };
 function ico(n) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICO[n] + '</svg>'; }
 function $(s) { return document.querySelector(s); }
@@ -354,10 +347,9 @@ function renderOne(r) {
   var s = ST[r.status] || [r.status, 'st-new'], open = OPEN.indexOf(r.status) !== -1;
   var urg = (S.me.urgency.filter(function(u) { return u.k === r.urgency; })[0] || {}).l || '';
   var main = '<div class="card pad">';
-  if (r.acts.indexOf('accept') !== -1) main += '<div class="accept"><h2>Работа выполнена — проверьте</h2><p>Если всё в порядке, примите работу и оцените её. Если нет — верните заявку и напишите, что не так.</p>'
-    + '<div class="lbl">Оценка</div><div class="stars" id="stars">' + [1, 2, 3, 4, 5].map(function(n) { return '<button type="button" data-star="' + n + '" aria-label="Оценка ' + n + ' из 5"><svg viewBox="0 0 24 24">' + ICO.star + '</svg></button>'; }).join('') + '</div>'
-    + '<textarea id="note" placeholder="Комментарий — необязательно, а при возврате обязательно"></textarea><div class="err" id="err2"></div>'
-    + '<div class="acts"><button class="btn okb" id="acc">' + ico('check') + 'Принять работу</button><button class="btn ghost-bad" id="reo">' + ico('undo') + 'Вернуть в работу</button></div></div>';
+  if (r.acts.indexOf('reopen') !== -1) main += '<div class="accept"><h2>Работа на проверке</h2><p>Работу принимает старший управляющий. Если проблема осталась, опишите её и верните заявку в работу.</p>'
+    + '<label for="note" class="lbl">Что осталось исправить</label><textarea id="note"></textarea><div class="err" id="err2"></div>'
+    + '<div class="acts"><button class="btn ghost-bad" id="reo">' + ico('undo') + 'Вернуть в работу</button></div></div>';
   main += '<div class="detail-h"><span class="st ' + s[1] + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '<span class="muted small num">Заявка № ' + r.id + '</span></div>'
     + '<h1>' + esc(r.title) + '</h1>'
     + (r.description ? '<div class="desc">' + esc(r.description) + '</div>' : '')
@@ -383,16 +375,12 @@ function renderOne(r) {
     + '<div class="detail">' + main + side + '</div>';
   $('#back').onclick = function() { S.open = null; render(); };
   showFiles();
-  var getC = $('#cf') ? bindPicker('cf', $('#cf-add')) : null, stars = 0;
-  document.querySelectorAll('[data-star]').forEach(function(b) {
-    b.onclick = function() { stars = Number(b.getAttribute('data-star')); document.querySelectorAll('[data-star]').forEach(function(x) { x.classList.toggle('on', Number(x.getAttribute('data-star')) <= stars); }); };
-  });
+  var getC = $('#cf') ? bindPicker('cf', $('#cf-add')) : null;
   function act(a, body, btn, errEl) {
     busy(btn, true); errEl.textContent = '';
     api('/act', Object.assign({ id: r.id, a: a }, body)).then(load).catch(function(e) { errEl.textContent = e.message; busy(btn, false); });
   }
-  if ($('#acc')) {
-    $('#acc').onclick = function() { act('accept', { rating: stars || null, v: $('#note').value }, this, $('#err2')); };
+  if ($('#reo')) {
     $('#reo').onclick = function() { if (!$('#note').value.trim()) { $('#err2').textContent = 'Напишите, что не так — это увидит управляющий'; $('#note').focus(); return; } act('reopen', { v: $('#note').value }, this, $('#err2')); };
   }
   if ($('#send')) $('#send').onclick = function() {

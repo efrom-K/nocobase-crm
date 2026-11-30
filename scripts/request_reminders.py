@@ -33,7 +33,7 @@ def setting(key, default):   # значение со страницы «Наст
     if isinstance(default, int): return int(v) if isinstance(v, (int, float)) and v >= 0 else default
     if isinstance(default, list): return [int(x) for x in v if isinstance(x, (int, float)) and x > 0] or default if isinstance(v, list) else default
     return default if v is None else v
-AUTO_CLOSE = max(1, setting('requests.autoCloseDays', 3))  # «Выполнена» и автор не проверил — закрыть через N дней
+AUTO_CLOSE = max(1, setting('requests.autoCloseDays', 3))  # число дней до напоминания о приёмке
 ESCALATE = max(1, setting('requests.escalateDays', 3))    # просрочка N дней — старшему управляющему
 
 today = datetime.date.today()
@@ -76,12 +76,15 @@ for r in reqs:
     if r['status'] == 'done':
         done = datetime.datetime.fromisoformat(str(r['done_at'])[:19]).date() if r['done_at'] else None
         if not done or (today - done).days < AUTO_CLOSE: continue
-        if (r.get('accept_mode') or 'tenant') == 'tenant':   # арендатор не ответил — значит, всё в порядке (старые заявки без поля — так же)
+        if not r.get('accept_mode'):   # прежнее правило для старых заявок без режима приёмки
             stmts.append("update object_requests set status='closed', closed_at=now(), \"updatedAt\"=now() where id=%s;" % r['id'])
             event(r, 'Закрыта автоматически: работу не проверили за %d дн.' % AUTO_CLOSE)
             notify(r['responsible_id'], r, 'Закрыта автоматически (не проверили за %d дн.): ' % AUTO_CLOSE + r['title'])
         elif not mark(r, 'Напоминание о приёмке'):
-            who = [r['accept_user_id']] if r.get('accept_mode') == 'user' else CTL
+            who = {
+                'user': [r['accept_user_id']],
+                'tenant': [r['senior_user_id']],
+            }.get(r['accept_mode'], CTL)
             for uid in who: notify(uid, r, 'Решена %d дн. назад и ждёт вашей приёмки: ' % (today - done).days + r['title'])
             event(r, 'Напоминание о приёмке: %d дн. без проверки' % (today - done).days)
         continue

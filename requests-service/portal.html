@@ -378,7 +378,9 @@ function renderOne(r) {
     + '<dt>Срочность</dt><dd class="' + (r.urgency === 'emergency' ? 'urg-e' : r.urgency === 'urgent' ? 'urg-u' : '') + '">' + esc(urg || '—') + '</dd>'
     + '<dt>Подана</dt><dd class="num">' + dt(r.createdAt) + '</dd>' + (open && r.status !== 'done' && r.due_date ? '<dt>Ориентир по дате</dt><dd class="num">' + d(r.due_date) + '</dd>' : '')
     + (r.manager ? '<dt>Управляющий</dt><dd>' + esc(r.manager) + '</dd>' : '') + (r.rating ? '<dt>Ваша оценка</dt><dd>' + r.rating + ' из 5</dd>' : '') + '</dl></div></aside>';
-  $('#app').innerHTML = '<div class="crumb"><button class="lnk" id="back">' + ico('back') + 'Все заявки</button></div><div class="detail">' + main + side + '</div>';
+  $('#app').innerHTML = '<div class="crumb"><button class="lnk" id="back">' + ico('back') + 'Все заявки</button></div>'
+    + (r.status === 'new' ? '<p class="notice" id="registered" role="status" tabindex="-1">' + ico('check') + '<span><strong>Заявка № ' + r.id + ' зарегистрирована.</strong> Здесь появятся ответ управляющего и обновления статуса.</span></p>' : '')
+    + '<div class="detail">' + main + side + '</div>';
   $('#back').onclick = function() { S.open = null; render(); };
   showFiles();
   var getC = $('#cf') ? bindPicker('cf', $('#cf-add')) : null, stars = 0;
@@ -435,7 +437,14 @@ function renderNew() {
     uploadAll(getN()).then(function(ids) {
       return api('/create', { contract_id: $('#c') ? Number($('#c').value) : cs[0].id, kind: $('#k').value, title: $('#t').value, description: $('#ds').value, urgency: u ? u.value : 'normal',
         contact_name: $('#cn').value, contact_phone: $('#cp').value, file_ids: ids });
-    }).then(function(j) { S.view = 'list'; S.open = j.id; window.scrollTo(0, 0); return load(); })
+    }).then(function(j) {
+      S.view = 'list'; S.open = Number(j.id);
+      return load().then(function() {
+        window.scrollTo(0, 0);
+        var confirmation = $('#registered');
+        if (confirmation) confirmation.focus({ preventScroll: true });
+      });
+    })
       .catch(function(e) { $('#err').textContent = e.message; busy(b, false); var f = { kind: '#k', title: '#t' }[e.field]; if (f) { $(f).classList.add('is-err'); $(f).focus(); } });
   };
 }

@@ -253,7 +253,7 @@
 // API — рядом со страницей: /portal/api (help.<домен>/) или /<префикс>/portal/api (через CRM)
 var i = location.pathname.indexOf('/portal'), API = (i === -1 ? '' : location.pathname.slice(0, i)) + '/portal/api';
 var KEY = 'help-token', S = { me: null, tab: 'open', open: null, view: 'list', email: '' };
-var ST = { new: ['Новая', 'st-new'], in_work: ['В работе', 'st-work'], waiting: ['Ожидание', 'st-work'], dept: ['В работе', 'st-work'], done: ['Выполнена — проверьте', 'st-done'], closed: ['Закрыта', 'st-closed'], cancelled: ['Отменена', 'st-cancelled'] };
+var ST = { new: ['Зарегистрирована', 'st-new'], in_work: ['В работе', 'st-work'], waiting: ['Ожидание', 'st-work'], dept: ['В работе', 'st-work'], done: ['Выполнена — проверьте', 'st-done'], closed: ['Закрыта', 'st-closed'], cancelled: ['Отменена', 'st-cancelled'] };
 var OPEN = ['new', 'in_work', 'waiting', 'dept', 'done'];
 var ICO = {
   plus: '<path d="M12 5v14M5 12h14"/>', back: '<path d="M15 18l-6-6 6-6"/>', chev: '<path d="M9 18l6-6-6-6"/>', out: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/>',
@@ -285,7 +285,7 @@ function login(step, msg) {
     + '<div class="err" id="err">' + esc(msg || '') + '</div><button class="btn pri" id="go">Войти</button>'
     + '<div class="alt">Код приходит, только если эта почта указана в договоре аренды или в контактах по договору — обычно в течение минуты; проверьте папку «Спам». '
     + 'Нет письма — <button class="lnk" id="back">укажите другую почту</button> или попросите у управляющего личную ссылку.</div>';
-  else h += '<span class="eb">Портал арендатора</span><h1>Вход для арендаторов</h1><p>Подайте заявку управляющему, следите за её выполнением и принимайте работу.</p>'
+  else h += '<span class="eb">Портал арендатора</span><h1>Вход для арендаторов</h1><p>Сообщайте управляющему о ситуациях на объекте и следите за статусом обращений.</p>'
     + '<div class="fld"><label for="email">Электронная почта из договора аренды</label><input id="email" type="email" autocomplete="email" placeholder="name@company.ru" value="' + esc(S.email) + '"></div>'
     + '<div class="err" id="err">' + esc(msg || '') + '</div><button class="btn pri" id="go">Получить код</button>'
     + '<div class="alt">Если управляющий прислал вам личную ссылку на портал — просто откройте её, вводить почту не нужно.</div>';
@@ -325,13 +325,13 @@ function renderList() {
   if (!list.length) h += '<div class="card empty"><div class="ico">' + ico('inbox') + '</div><h2>' + (S.tab === 'open' ? 'Текущих заявок нет' : 'Закрытых заявок пока нет') + '</h2>'
     + '<p>' + (S.tab === 'open' ? 'Если что-то сломалось или нужна помощь управляющего — подайте заявку.' : 'Здесь появятся выполненные и закрытые заявки.') + '</p>'
     + (S.tab === 'open' ? '<button class="btn pri" id="new2">' + ico('plus') + 'Новая заявка</button>' : '') + '</div>';
-  else h += '<div class="card list"><div class="lh"><span>Статус</span><span>Заявка</span><span>Подана</span><span>' + (S.tab === 'open' ? 'Срок' : 'Закрыта') + '</span><span></span></div>'
+  else h += '<div class="card list"><div class="lh"><span>Статус</span><span>Заявка</span><span>Подана</span><span>' + (S.tab === 'open' ? 'Ориентир' : 'Закрыта') + '</span><span></span></div>'
     + list.map(function(r) {
         var s = ST[r.status] || [r.status, 'st-new'];
         var last = S.tab === 'open' ? (r.status !== 'done' && r.due_date ? d(r.due_date) : '') : d(r.closed_at || r.done_at);
         return '<button class="row" data-open="' + r.id + '"><span class="stc"><span class="st ' + s[1] + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '</span>'
           + '<span class="main"><div class="t">' + esc(r.title) + '</div><div class="m"><span class="num">№ ' + r.id + '</span> · ' + esc(r.kind || '') + (me.contracts.length > 1 ? ' · ' + esc(r.object || '') : '') + '</div></span>'
-          + '<span class="d">' + (window.innerWidth <= 900 ? 'Подана ' : '') + d(r.createdAt) + '</span><span class="d">' + (last ? (window.innerWidth <= 900 ? (S.tab === 'open' ? 'Срок ' : 'Закрыта ') : '') + last : '') + '</span>'
+          + '<span class="d">' + (window.innerWidth <= 900 ? 'Подана ' : '') + d(r.createdAt) + '</span><span class="d">' + (last ? (window.innerWidth <= 900 ? (S.tab === 'open' ? 'Ориентир ' : 'Закрыта ') : '') + last : '') + '</span>'
           + '<span class="chev">' + ico('chev') + '</span></button>';
       }).join('') + '</div>';
   $('#app').innerHTML = h;
@@ -344,7 +344,7 @@ function renderList() {
 function steps(r) {
   var st = r.status, cancelled = st === 'cancelled';
   var reached = { new: 0, in_work: 1, waiting: 1, dept: 1, done: 2, closed: 3, cancelled: 3 }[st] || 0;
-  var items = [['Подана', d(r.createdAt)], ['В работе', st === 'waiting' ? 'ожидание' + (r.waitingYou ? ' вашего ответа' : '') : ''], ['Выполнена', d(r.done_at)], [cancelled ? 'Отменена' : 'Закрыта', d(r.closed_at)]];
+  var items = [['Зарегистрирована', d(r.createdAt)], ['В работе', st === 'waiting' ? 'ожидание' + (r.waitingYou ? ' вашего ответа' : '') : ''], ['Выполнена', d(r.done_at)], [cancelled ? 'Отменена' : 'Закрыта', d(r.closed_at)]];
   return '<ol class="steps">' + items.map(function(x, n) {
     var cls = n < reached || (n === reached && n === 3) ? 'done' : n === reached ? 'cur' : '';
     return '<li class="' + cls + '">' + x[0] + (x[1] && (cls || n === reached) ? '<small>' + esc(x[1]) + '</small>' : '') + '</li>';
@@ -376,7 +376,7 @@ function renderOne(r) {
   var side = '<aside class="card side"><div class="sec"><h3>Ход заявки</h3>' + steps(r) + '</div><div class="sec"><h3>Детали</h3><dl class="kv">'
     + '<dt>Номер</dt><dd class="num">№ ' + r.id + '</dd><dt>Объект</dt><dd>' + esc(r.object || '—') + '</dd><dt>Тип</dt><dd>' + esc(r.kind || '—') + '</dd>'
     + '<dt>Срочность</dt><dd class="' + (r.urgency === 'emergency' ? 'urg-e' : r.urgency === 'urgent' ? 'urg-u' : '') + '">' + esc(urg || '—') + '</dd>'
-    + '<dt>Подана</dt><dd class="num">' + dt(r.createdAt) + '</dd>' + (open && r.status !== 'done' && r.due_date ? '<dt>Срок</dt><dd class="num">' + d(r.due_date) + '</dd>' : '')
+    + '<dt>Подана</dt><dd class="num">' + dt(r.createdAt) + '</dd>' + (open && r.status !== 'done' && r.due_date ? '<dt>Ориентир по дате</dt><dd class="num">' + d(r.due_date) + '</dd>' : '')
     + (r.manager ? '<dt>Управляющий</dt><dd>' + esc(r.manager) + '</dd>' : '') + (r.rating ? '<dt>Ваша оценка</dt><dd>' + r.rating + ' из 5</dd>' : '') + '</dl></div></aside>';
   $('#app').innerHTML = '<div class="crumb"><button class="lnk" id="back">' + ico('back') + 'Все заявки</button></div><div class="detail">' + main + side + '</div>';
   $('#back').onclick = function() { S.open = null; render(); };
@@ -405,7 +405,7 @@ function renderOne(r) {
 // ---------- новая заявка ----------
 function renderNew() {
   var me = S.me, cs = me.contracts;
-  var HINT = { normal: 'Решим в течение нескольких рабочих дней', urgent: 'Мешает работать — займёмся в течение рабочего дня', emergency: 'Протечка, нет света или тепла, угроза людям или имуществу' };
+  var HINT = { normal: 'Не мешает обычной работе', urgent: 'Мешает обычной работе', emergency: 'Протечка, нет света или тепла, угроза людям или имуществу' };
   $('#app').innerHTML = '<div class="crumb"><button class="lnk" id="back">' + ico('back') + 'Все заявки</button></div>'
     + '<div class="page-h"><div><span class="eb">Заявки</span><h1>Новая заявка</h1><p>Заявка уйдёт управляющему объекта. Статус и ответы — здесь' + (me.email ? ' и на почту ' + esc(me.email) : '') + '.</p></div></div>'
     + '<div class="card form">'
@@ -415,14 +415,15 @@ function renderNew() {
     + '<div class="fld"><label for="k">Тема</label><select id="k"><option value="">Выберите тему</option>' + me.kinds.map(function(k) { return '<option>' + esc(k) + '</option>'; }).join('') + '</select></div>'
     + '<div class="fld"><label for="t">Кратко</label><input id="t" type="text" maxlength="250" placeholder="Например: не работает освещение в коридоре"></div>'
     + '<div class="fld"><label for="ds">Подробности <span class="opt">— необязательно</span></label><textarea id="ds" placeholder="Где именно, с какого времени, что уже пробовали"></textarea></div></div>'
-    + '<div class="fs"><h2>Срочность</h2><p>От неё зависит срок выполнения.</p><div class="urg">' + me.urgency.map(function(u, n) {
+    + '<div class="fs"><h2>Срочность</h2><p>Помогает управляющему оценить ситуацию.</p><div class="urg">' + me.urgency.map(function(u, n) {
         return '<label><input type="radio" name="u" value="' + u.k + '"' + (n === 0 ? ' checked' : '') + '>' + esc(u.l) + '<small>' + (HINT[u.k] || '') + '</small></label>';
       }).join('') + '</div></div>'
     + '<div class="fs"><h2>Фото <span class="opt muted" style="font-weight:400;font-size:14px;">— необязательно</span></h2><p>Фото помогают быстрее понять, что произошло. До 5 файлов: JPG, PNG, HEIC или PDF.</p>'
     + '<input type="file" id="nf-in" accept="image/*,application/pdf" multiple hidden><button type="button" class="drop" id="nf-add"><span class="ico">' + ico('cam') + '</span><span><b>Добавить фото или файл</b><span class="muted small">Нажмите или перетащите сюда</span></span></button><div class="thumbs" id="nf"></div></div>'
     + '<div class="fs"><h2>Контакт</h2><p>Кому позвонить, если появятся вопросы.</p><div class="grid2"><div class="fld"><label for="cn">Контактное лицо</label><input id="cn" type="text" autocomplete="name"></div>'
     + '<div class="fld"><label for="cp">Телефон</label><input id="cp" type="tel" autocomplete="tel" placeholder="+7"></div></div><div class="err" id="err"></div></div>'
-    + '<div class="form-f"><button class="btn pri" id="go">Отправить заявку</button><button class="btn" id="cancel">Отмена</button><span class="note">' + ico('phone') + 'При аварии, кроме заявки, позвоните управляющему</span></div>'
+    + '<div class="fs"><p class="notice">Портал предназначен для оперативной связи с управляющим. Регистрация обращения подтверждает его поступление. Решение о работах и их сроках определяется отдельно с учётом договора аренды и требований закона. Даты в карточке служат ориентиром. Претензии и официальные уведомления направляйте способом, предусмотренным договором аренды.</p></div>'
+    + '<div class="form-f"><button class="btn pri" id="go">Отправить заявку</button><button class="btn" id="cancel">Отмена</button><span class="note">' + ico('phone') + 'При аварии сразу позвоните управляющему</span></div>'
     + '</div>';
   var back = function() { S.view = 'list'; render(); };
   $('#back').onclick = back; $('#cancel').onclick = back;

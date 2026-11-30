@@ -230,7 +230,7 @@ async function mailTenantAbout(r, after, reply) {
   let text = null;
   if (reply) text = 'Ответ по заявке:\n\n' + reply;
   else if (after.status !== r.status) {
-    if (after.status === 'in_work' && r.status === 'new') text = 'Заявка взята в работу. Срок — ' + String(after.due_date || '').slice(0, 10).split('-').reverse().join('.') + '.';
+    if (after.status === 'in_work' && r.status === 'new') text = 'Статус заявки изменился на «В работе». Подробности доступны на портале.';
     else if (after.status === 'waiting' && after.wait_reason === R.TENANT_WAIT) text = 'Нужен ваш ответ — напишите в заявке на портале.';
     else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nПроверьте и примите работу на портале (или верните, если что-то не так).';
     else if (after.status === 'cancelled') text = 'Заявка отменена: ' + (after.result || '');
@@ -398,7 +398,7 @@ async function portalCreate(t, body) {
   if (rec.demo) return { id: rec.id };
   for (const n of res.notify) await notify([n[0]], rec, n[1], null);
   if (res.notifyCtl) await notify(rf.ctl, rec, res.notifyCtl, null);
-  await mailTo(rec.contact_email, 'Заявка №' + rec.id + ' принята', 'Заявка «' + rec.title + '» принята. Срок — ' + String(rec.due_date).slice(0, 10).split('-').reverse().join('.') + '.');
+  await mailTo(rec.contact_email, 'Обращение №' + rec.id + ' зарегистрировано', 'Обращение «' + rec.title + '» зарегистрировано на портале. Статус доступен в карточке обращения.');
   return { id: rec.id };
 }
 async function portalAct(t, body) {

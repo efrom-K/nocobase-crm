@@ -222,7 +222,7 @@ function tenantCreate(t, input, contract, obj, kinds, cfg, now) {
   const head = (k === 'emergency' ? 'АВАРИЯ с портала: ' : k === 'urgent' ? 'Срочно, с портала: ' : 'Заявка с портала: ') + values.title;
   const notify = resp ? [[resp, head + ' (срок ' + ru(values.due_date) + ')']] : [];
   if (k === 'emergency' && obj && obj.senior_user_id && Number(obj.senior_user_id) !== resp) notify.push([obj.senior_user_id, head]);
-  return { values: values, event: 'Заявка подана арендатором на портале · срок ' + ru(values.due_date) + ' по срочности «' + u.l + '»' + (resp ? '' : ' · у объекта нет управляющего с учёткой'),
+  return { values: values, event: 'Заявка подана арендатором на портале · срочность «' + u.l + '»',
     notify: notify, notifyCtl: resp ? null : head + ' — некому назначить, назначьте ответственного' };
 }
 // in: { v, rating } ; результат как у apply: { err } | { upd, events: [[kind, text, file, visibility]], notify }

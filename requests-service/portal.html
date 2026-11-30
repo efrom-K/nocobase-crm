@@ -85,6 +85,10 @@
 
   /* статусы — капсулы; цвет только у статусов */
   .st { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 11px; border-radius:999px; font-size:13px; font-weight:500; white-space:nowrap; }
+  @media (prefers-reduced-motion: no-preference) {
+    .status-changed { animation:status-update .45s ease-out; }
+    @keyframes status-update { from { opacity:.55; transform:scale(.94); } }
+  }
   .st::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .st-new { color:var(--navy); background:var(--ice); }
   .st-work { color:var(--warn); background:var(--warn-soft); }
@@ -295,10 +299,45 @@ function login(step, msg) {
 }
 
 // ---------- данные ----------
+var loadRevision = 0, refreshing = false;
 function load() {
-  return api('/me').then(function(me) { S.me = me; render(); }).catch(function(e) {
+  var revision = ++loadRevision, token = tok();
+  return api('/me').then(function(me) {
+    if (revision === loadRevision && token === tok()) { S.me = me; render(); }
+  }).catch(function(e) {
+    if (revision !== loadRevision || token !== tok()) return;
     if (e.status === 401) { setTok(''); login('email'); } else $('#app').innerHTML = '<div class="card empty"><h2>Не удалось загрузить</h2><p>' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Обновить</button></div>';
   });
+}
+function canRefresh() {
+  return S.me && tok() && S.view !== 'new' && document.visibilityState === 'visible'
+    && !$('#app textarea:focus, #cf .th, #cf[data-preparing], #send:disabled, #reo:disabled')
+    && !Array.from(document.querySelectorAll('#app textarea')).some(function(field) { return field.value.length > 0; });
+}
+function refresh() {
+  if (refreshing || !canRefresh()) return;
+  var previous = S.me, revision = loadRevision, token = tok();
+  refreshing = true;
+  api('/me').then(function(me) {
+    if (revision !== loadRevision || token !== tok() || S.me !== previous || !canRefresh()) return;
+    var oldRequest = previous.requests.find(function(r) { return r.id === S.open; });
+    var newRequest = me.requests.find(function(r) { return r.id === S.open; });
+    var unchanged = JSON.stringify(S.open ? oldRequest : previous) === JSON.stringify(S.open ? newRequest : me);
+    S.me = me;
+    if (unchanged) return;
+    var oldStatuses = new Map(previous.requests.map(function(r) { return [r.id, r.status]; }));
+    var focused = document.activeElement, focusId = focused.id, row = focused.getAttribute('data-open'), tab = focused.getAttribute('data-tab');
+    render();
+    document.querySelectorAll('[data-request-status]').forEach(function(badge) {
+      var id = Number(badge.getAttribute('data-request-status'));
+      var oldStatus = oldStatuses.get(id);
+      if (oldStatus && oldStatus !== badge.getAttribute('data-status')) badge.classList.add('status-changed');
+    });
+    var target = focusId && document.getElementById(focusId);
+    if (row || tab) target = (row && $('[data-open="' + row + '"]')) || (tab && $('[data-tab="' + tab + '"]')) || $('.tab.on');
+    if (!focused.isConnected && target) target.focus({ preventScroll: true });
+  }).catch(function() { /* фоновую ошибку повторим при следующей проверке */ })
+    .finally(function() { refreshing = false; });
 }
 function render() {
   var me = S.me;
@@ -322,7 +361,7 @@ function renderList() {
     + list.map(function(r) {
         var s = ST[r.status] || [r.status, 'st-new'];
         var last = S.tab === 'open' ? (r.status !== 'done' && r.due_date ? d(r.due_date) : '') : d(r.closed_at || r.done_at);
-        return '<button class="row" data-open="' + r.id + '"><span class="stc"><span class="st ' + s[1] + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '</span>'
+        return '<button class="row" data-open="' + r.id + '"><span class="stc"><span class="st ' + s[1] + '" data-request-status="' + r.id + '" data-status="' + esc(r.status) + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '</span>'
           + '<span class="main"><div class="t">' + esc(r.title) + '</div><div class="m"><span class="num">№ ' + r.id + '</span> · ' + esc(r.kind || '') + (me.contracts.length > 1 ? ' · ' + esc(r.object || '') : '') + '</div></span>'
           + '<span class="d">' + (window.innerWidth <= 900 ? 'Подана ' : '') + d(r.createdAt) + '</span><span class="d">' + (last ? (window.innerWidth <= 900 ? (S.tab === 'open' ? 'Ориентир ' : 'Закрыта ') : '') + last : '') + '</span>'
           + '<span class="chev">' + ico('chev') + '</span></button>';
@@ -350,7 +389,7 @@ function renderOne(r) {
   if (r.acts.indexOf('reopen') !== -1) main += '<div class="accept"><h2>Работа на проверке</h2><p>Работу принимает старший управляющий объекта, директор управляющей компании или администратор. Если проблема осталась, опишите её и верните заявку в работу.</p>'
     + '<label for="note" class="lbl">Что осталось исправить</label><textarea id="note"></textarea><div class="err" id="err2"></div>'
     + '<div class="acts"><button class="btn ghost-bad" id="reo">' + ico('undo') + 'Вернуть в работу</button></div></div>';
-  main += '<div class="detail-h"><span class="st ' + s[1] + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '<span class="muted small num">Заявка № ' + r.id + '</span></div>'
+  main += '<div class="detail-h"><span class="st ' + s[1] + '" data-request-status="' + r.id + '" data-status="' + esc(r.status) + '">' + s[0] + '</span>' + (r.waitingYou ? '<span class="st st-you">Нужен ваш ответ</span>' : '') + '<span class="muted small num">Заявка № ' + r.id + '</span></div>'
     + '<h1>' + esc(r.title) + '</h1>'
     + (r.description ? '<div class="desc">' + esc(r.description) + '</div>' : '')
     + (r.result && (r.status === 'done' || r.status === 'closed') ? '<div class="result"><b>Что сделано:</b> ' + esc(r.result) + '</div>' : '')
@@ -441,15 +480,19 @@ function renderNew() {
 // Фото ужимаются в браузере до 1600 px (JPEG) — с телефона грузится быстро; PDF и то, что браузер не открыл (HEIC), — как есть
 var MAXF = 5, fileUrls = {};
 function bindPicker(id, addBtn) {
-  var list = [], box = $('#' + id), inp = $('#' + id + '-in');
+  var list = [], preparing = 0, box = $('#' + id), inp = $('#' + id + '-in');
   function draw() {
     box.innerHTML = list.map(function(f, i) { return '<span class="th">' + (f.url ? '<img src="' + f.url + '" alt="">' : (/pdf/.test(f.blob.type) ? 'PDF' : 'Фото')) + '<button type="button" data-rm="' + i + '" aria-label="Убрать файл">' + ico('x') + '</button></span>'; }).join('');
     box.querySelectorAll('[data-rm]').forEach(function(b) { b.onclick = function() { var f = list.splice(Number(b.getAttribute('data-rm')), 1)[0]; if (f.url) URL.revokeObjectURL(f.url); draw(); }; });
   }
   function add(files) {
-    Array.prototype.slice.call(files, 0, Math.max(0, MAXF - list.length)).forEach(function(f) {
-      shrink(f).then(function(b) { if (list.length < MAXF) { list.push({ blob: b, url: /^image\/(jpeg|png|webp)$/.test(b.type) ? URL.createObjectURL(b) : null }); draw(); } });
-    });
+    var selected = Array.prototype.slice.call(files, 0, Math.max(0, MAXF - list.length));
+    if (!selected.length) return;
+    preparing++;
+    box.setAttribute('data-preparing', '');
+    Promise.all(selected.map(function(f) {
+      return shrink(f).then(function(b) { if (list.length < MAXF) { list.push({ blob: b, url: /^image\/(jpeg|png|webp)$/.test(b.type) ? URL.createObjectURL(b) : null }); draw(); } });
+    })).finally(function() { if (--preparing === 0) box.removeAttribute('data-preparing'); });
   }
   addBtn.onclick = function() { inp.click(); };
   inp.onchange = function() { add(inp.files); inp.value = ''; };
@@ -494,7 +537,8 @@ $('#out').onclick = function() { setTok(''); S.me = null; S.open = null; S.view 
 var m = location.hash.match(/[#&]t=([\w.-]+)/);
 if (m) { setTok(m[1]); history.replaceState(null, '', location.pathname); }   // личная ссылка: запомнить и убрать из адресной строки
 if (tok()) load(); else login('email');
-setInterval(function() { if (S.me && document.visibilityState === 'visible' && S.view === 'list' && !S.open && !document.activeElement.matches('textarea, input')) load(); }, 60000);
+setInterval(refresh, 15000);
+document.addEventListener('visibilitychange', refresh);
 </script>
 </body>
 </html>

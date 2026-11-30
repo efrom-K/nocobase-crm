@@ -147,7 +147,15 @@
   .steps li::after { content:""; position:absolute; left:9px; top:20px; bottom:0; width:2px; background:var(--line); }
   .steps li:last-child::after { display:none; }
   .steps li.done { color:var(--ink); } .steps li.done::before { background:var(--navy); border-color:var(--navy); } .steps li.done::after { background:var(--navy); }
-  .steps li.cur { color:var(--ink); font-weight:500; } .steps li.cur::before { border-color:var(--navy); box-shadow:0 0 0 4px var(--ice); }
+  .steps li.cur { color:var(--ink); font-weight:500; } .steps li.cur::before { border-color:var(--navy); }
+  .steps [aria-current="step"]::before { box-shadow:0 0 0 4px var(--ice); }
+  @media (prefers-reduced-motion: no-preference) {
+    .steps .step-moving::before { animation:step-move .6s cubic-bezier(.22,.8,.28,1) both; }
+    @keyframes step-move {
+      from { transform:translateY(var(--step-offset)); }
+      to { transform:translateY(0); }
+    }
+  }
   .steps small { display:block; color:var(--muted); font:400 13px/1.5 var(--mono); }
 
   /* переписка */
@@ -339,11 +347,22 @@ function refresh() {
     .finally(function() { refreshing = false; });
 }
 function renderUpdate(previous) {
+  var activeStep = $('.steps [aria-current="step"]');
+  var previousStep = activeStep ? Array.prototype.indexOf.call(activeStep.parentElement.children, activeStep) : -1;
   var counts = new Map(Array.from(document.querySelectorAll('[data-tab] .n'), function(count) {
     return [count.parentElement.getAttribute('data-tab'), count.textContent];
   }));
   render();
   if (!previous) return;
+  activeStep = $('.steps [aria-current="step"]');
+  if (activeStep && previousStep >= 0) {
+    var fromStep = activeStep.parentElement.children[previousStep];
+    if (fromStep !== activeStep) {
+      var offset = fromStep.getBoundingClientRect().top - activeStep.getBoundingClientRect().top;
+      activeStep.style.setProperty('--step-offset', offset + 'px');
+      activeStep.classList.add('step-moving');
+    }
+  }
   var oldStatuses = new Map(previous.requests.map(function(r) { return [r.id, r.status]; }));
   document.querySelectorAll('[data-request-status]').forEach(function(badge) {
     var oldStatus = oldStatuses.get(Number(badge.getAttribute('data-request-status')));
@@ -394,7 +413,7 @@ function steps(r) {
   var items = [['Зарегистрирована', d(r.createdAt)], ['В работе', st === 'waiting' ? 'ожидание' + (r.waitingYou ? ' вашего ответа' : '') : ''], ['Выполнена', d(r.done_at)], [cancelled ? 'Отменена' : 'Закрыта', d(r.closed_at)]];
   return '<ol class="steps">' + items.map(function(x, n) {
     var cls = n < reached || (n === reached && n === 3) ? 'done' : n === reached ? 'cur' : '';
-    return '<li class="' + cls + '">' + x[0] + (x[1] && (cls || n === reached) ? '<small>' + esc(x[1]) + '</small>' : '') + '</li>';
+    return '<li class="' + cls + '"' + (n === reached ? ' aria-current="step"' : '') + '>' + x[0] + (x[1] && (cls || n === reached) ? '<small>' + esc(x[1]) + '</small>' : '') + '</li>';
   }).join('') + '</ol>';
 }
 function renderOne(r) {

@@ -30,7 +30,7 @@ function ru(v) { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); re
 function urg(cfg, k) { const u = Object.assign({}, DEF.urgency, (cfg && cfg.urgency) || {}); return Object.assign({}, DEF.urgency[k] || DEF.urgency.normal, u[k] || {}); }
 
 // ---------- кто есть кто ----------
-// ctx: { me, isAdmin, isCtl, depts: [названия отделов пользователя], r: заявка, pending: [запросы на решение по заявке], doneBy: кто отметил «Решена» }
+// ctx: { me, isAdmin, isCtl, seniorId, isRequestDirector, depts: [названия отделов пользователя], r: заявка, pending: [запросы на решение по заявке], doneBy: кто отметил «Решена» }
 function role(ctx) {
   const r = ctx.r || {}, me = Number(ctx.me);
   const resp = Number(r.responsible_id) === me;
@@ -39,7 +39,7 @@ function role(ctx) {
 function canAccept(ctx) {
   const r = ctx.r, x = role(ctx);
   if (x.resp || (ctx.doneBy && Number(ctx.doneBy) === Number(ctx.me))) return false;   // кто отметил «Решена», тот её и не принимает
-  if (r.accept_mode === 'tenant') return Number(ctx.seniorId) === Number(ctx.me);
+  if (r.accept_mode === 'tenant') return ctx.isRequestDirector || Number(ctx.seniorId) === Number(ctx.me);
   return x.boss || (r.accept_mode === 'user' && Number(r.accept_user_id) === Number(ctx.me));
 }
 

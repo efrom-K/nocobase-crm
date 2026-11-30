@@ -110,13 +110,16 @@ const has = (ctx, a) => R.actions(ctx).indexOf(a) !== -1;
   assert(!has(as(MGR, req({ accept_mode: 'user' })), 'reply'));
   assert.strictEqual(R.apply(as(MGR, req({ accept_mode: 'tenant' })), 'reply', { v: 'Мастер будет завтра' }, {}, now).events[0][3], 'public');
 }
-// По обращению арендатора принимает только старший объекта. Исполнитель сам себя не проверяет.
+// По обращению арендатора принимает старший объекта или директор управляющей компании. Исполнитель сам себя не проверяет.
 {
   const done = req({ status: 'done', accept_mode: 'tenant' });
   const context = { seniorId: ACC, doneBy: MGR };
   assert(has(as(ACC, done, context), 'accept'));
   assert.strictEqual(R.apply(as(ACC, done, context), 'accept', {}, {}, now).upd.status, 'closed');
-  assert.strictEqual(R.apply(as(KOLEDA, done, context), 'accept', {}, {}, now).code, 403);
+  assert.strictEqual(R.apply(as(KOLEDA, done, { ...context, isRequestDirector: true }), 'accept', {}, {}, now).upd.status, 'closed');
+  assert(has(as(KOLEDA, done, { isRequestDirector: true }), 'accept'));
+  assert(!has(as(KOLEDA, done, { ...context, doneBy: KOLEDA, isRequestDirector: true }), 'accept'));
+  assert.strictEqual(R.apply(as(OPDIR, done, context), 'accept', {}, {}, now).code, 403);
   assert(!has(as(OPDIR, done, { ...context, isAdmin: true }), 'accept'));
   assert(!has(as(ACC, done, { ...context, doneBy: ACC }), 'accept'));
   assert(!has(as(MGR, done, { seniorId: MGR }), 'accept'));

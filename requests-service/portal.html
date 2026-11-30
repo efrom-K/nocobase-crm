@@ -379,7 +379,7 @@ function renderOne(r) {
     + '<dt>Подана</dt><dd class="num">' + dt(r.createdAt) + '</dd>' + (open && r.status !== 'done' && r.due_date ? '<dt>Ориентир по дате</dt><dd class="num">' + d(r.due_date) + '</dd>' : '')
     + (r.manager ? '<dt>Управляющий</dt><dd>' + esc(r.manager) + '</dd>' : '') + (r.rating ? '<dt>Ваша оценка</dt><dd>' + r.rating + ' из 5</dd>' : '') + '</dl></div></aside>';
   $('#app').innerHTML = '<div class="crumb"><button class="lnk" id="back">' + ico('back') + 'Все заявки</button></div>'
-    + (r.status === 'new' ? '<p class="notice" id="registered" role="status" tabindex="-1">' + ico('check') + '<span><strong>Заявка № ' + r.id + ' зарегистрирована.</strong> Здесь появятся ответ управляющего и обновления статуса.</span></p>' : '')
+    + (r.status === 'new' ? '<p class="notice" id="registered" role="status" tabindex="-1">' + ico('check') + '<span><strong>Заявка № ' + r.id + ' зарегистрирована.</strong> Статус можно проверить в этой карточке. Решение о работах и сроках принимается отдельно.</span></p>' : '')
     + '<div class="detail">' + main + side + '</div>';
   $('#back').onclick = function() { S.open = null; render(); };
   showFiles();

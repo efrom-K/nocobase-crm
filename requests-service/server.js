@@ -96,12 +96,15 @@ async function refs() {
   (users || []).forEach(u => { ref.names[u.id] = u.nickname || u.username; if ((u.roles || []).some(x => x.name === CTL_ROLE)) ref.ctl.push(u.id); });
   const rolesByUser = new Map((users || []).map(u => [u.id,new Set((u.roles || []).map(role => role.name))]));
   ref.paymentManagers = new Set();
+  ref.requestDirectors = new Set();
   ref.activeEmployeeIds = new Set();
   const paymentObservers = new Map();
   for (const employee of emps || []) {
     const id = Number(employee.user_id), roles = rolesByUser.get(id);
     if (!id || employee.fired_on || employee.status === 'fired') continue;
     ref.activeEmployeeIds.add(id);
+    const position = String(employee.position || '').trim().replace(/\s+/g, ' ');
+    if (roles?.has(CTL_ROLE) && /^директор управляющей компании(?:, главный управляющий)?$/i.test(position)) ref.requestDirectors.add(id);
     if (paymentManagementPosition(employee.position)) ref.paymentManagers.add(id);
     if (employee.full_name && roles && !roles.has('crm_readonly') &&
       (ref.paymentManagers.has(id) || roles.has(CTL_ROLE) || roles.has('admin') || roles.has('root'))) {
@@ -123,7 +126,7 @@ async function refs() {
   return ref;
 }
 function ctxFor(user, rf, r, pending, doneBy, seniorId) {
-  return { me: user.id, readOnly: user.readOnly, isAdmin: user.isAdmin, isCtl: user.isCtl, depts: rf.depts[user.id] || [], r: r, pending: pending || [], doneBy: doneBy || null, seniorId, userName: id => rf.names[id] || '#' + id };
+  return { me: user.id, readOnly: user.readOnly, isAdmin: user.isAdmin, isCtl: user.isCtl, depts: rf.depts[user.id] || [], r: r, pending: pending || [], doneBy: doneBy || null, seniorId, isRequestDirector: rf.requestDirectors.has(user.id), userName: id => rf.names[id] || '#' + id };
 }
 // кто отметил «Решена» (последнее такое событие) — по заявкам на приёмке; он же их принять не может
 async function doneByOf(ids) {
@@ -242,7 +245,7 @@ async function mailTenantAbout(r, after, reply) {
   else if (after.status !== r.status) {
     if (after.status === 'in_work' && r.status === 'new') text = 'Статус заявки изменился на «В работе». Подробности доступны на портале.';
     else if (after.status === 'waiting' && after.wait_reason === R.TENANT_WAIT) text = 'Нужен ваш ответ — напишите в заявке на портале.';
-    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nРаботу проверяет старший управляющий. Если проблема осталась, сообщите об этом в карточке заявки.';
+    else if (after.status === 'done') text = 'Работа выполнена: ' + (after.result || '') + '\n\nРаботу принимает старший управляющий объекта или директор управляющей компании. Если проблема осталась, сообщите об этом в карточке заявки.';
     else if (after.status === 'cancelled') text = 'Заявка отменена: ' + (after.result || '');
     else if (after.status === 'closed') text = 'Заявка закрыта.';
   }

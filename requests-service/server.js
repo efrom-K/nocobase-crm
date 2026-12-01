@@ -233,7 +233,7 @@ const emailsIn = (s) => String(s || '').toLowerCase().split(/[\s,;]+/).filter(Bo
 
 async function mailTo(to, subject, text) {
   if (!mailer || !to) return;
-  await mailer.sendMail({ from: { name: 'Консалт Недвижимость — заявки', address: env.SMTP_USER }, to: to, subject: subject, text: text + '\n\nЗаявки и переписка: ' + PORTAL_URL })
+  await mailer.sendMail({ from: { name: 'Заявки арендаторов', address: env.SMTP_USER }, to: to, subject: subject, text: text + '\n\nЗаявки и переписка: ' + PORTAL_URL })
     .catch(e => console.error('mail', to, e.message));   // письмо не должно ломать действие
 }
 // арендатору — о том, что ему важно: ответ, взяли в работу, нужен его ответ, решена (принять), отменена, закрыта

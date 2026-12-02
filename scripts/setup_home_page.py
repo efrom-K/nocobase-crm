@@ -58,6 +58,64 @@ insert into "flowModelTreePath"(ancestor,descendant,depth,async,type,sort) value
 commit;""" % {'t': tab, 'g': grid_uid, 'b': block_uid, 'grid': json.dumps(grid, ensure_ascii=False), 'block': json.dumps(block, ensure_ascii=False)})
     print('models', tab, 'ok')
 
+if sys.argv[1:] in (['--prepare-it'], ['--publish-it']):
+    page = route('dashpage01')
+    if not page:
+        sys.exit('Home route is missing')
+    tab, block = 'hometabit01', 'itdashblk01'
+    collection = 'crm_it_work'
+    target = route(tab)
+
+    def checked(path, body=None):
+        response = call(path, body)
+        if 'error' in response:
+            sys.exit('IT dashboard setup failed at ' + path + ': ' + str(ok(response)))
+        return response.get('data')
+
+    roles = [row['name'] for row in checked('roles:list?paginate=false')]
+    if sys.argv[1:] == ['--prepare-it']:
+        if not checked('collections:list?filter=' + urllib.parse.quote(json.dumps({'name': collection}))):
+            fields = [
+                {'name': name, 'type': kind, 'interface': interface,
+                 'uiSchema': {'title': title, 'type': 'string'}}
+                for name, kind, interface, title in (
+                    ('title', 'string', 'input', 'Работа'),
+                    ('kind', 'string', 'input', 'Тип'),
+                    ('status', 'string', 'input', 'Статус'),
+                    ('work_on', 'dateOnly', 'date', 'Дата'),
+                    ('affected', 'string', 'input', 'Кого затронуло'),
+                    ('summary', 'text', 'textarea', 'Результат или следующий шаг'),
+                )
+            ]
+            checked('collections:create', {'name': collection, 'title': 'Журнал работ ИТ',
+                    'autoGenId': True, 'createdAt': True, 'updatedAt': True,
+                    'createdBy': True, 'fields': fields})
+        for role in sorted(set(roles) - {'admin', 'root'}):
+            endpoint = 'roles/' + urllib.parse.quote(role, safe='') + '/resources'
+            rows = checked(endpoint + ':list?filter=' + urllib.parse.quote(json.dumps({'name': collection})))
+            payload = {'name': collection, 'usingActionsConfig': True, 'actions': []}
+            if rows:
+                checked(endpoint + ':update?filterByTk=' + str(rows[0]['id']), payload)
+            else:
+                checked(endpoint + ':create', payload)
+        if not target:
+            target = checked('desktopRoutes:create', {'type': 'tabs', 'parentId': page['id'],
+                             'schemaUid': tab, 'title': 'ИТ', 'hidden': True, 'sort': 5})
+        for role in sorted(set(roles) - {'admin', 'root'}):
+            checked('roles/' + urllib.parse.quote(role, safe='') + '/desktopRoutes:remove', [target['id']])
+        make_models(tab, 'homegridit1', block)
+    else:
+        if not target or str(target['parentId']) != str(page['id']):
+            sys.exit('IT dashboard route is missing or has the wrong parent')
+        deployed = psql("""select coalesce(options::jsonb #>> '{stepParams,jsSettings,runJs,code}'
+                     like '%data-it-work%', false) from "flowModels" where uid='itdashblk01'""").strip()
+        if deployed != 't':
+            sys.exit('Deploy the IT dashboard block before publishing its route')
+        checked('roles/admin/desktopRoutes:add', [page['id'], target['id']])
+        checked('desktopRoutes:update?filterByTk=' + str(target['id']), {'hidden': False})
+        print('IT dashboard published')
+    sys.exit(0)
+
 if sys.argv[1:] in (['--prepare-payments'], ['--publish-payments']):
     page_uid, tab_uid, block_uid = 'payreqpage1', 'payreqtabs1', 'payreqblk01'
     target = route(page_uid)

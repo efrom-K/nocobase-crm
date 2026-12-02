@@ -22,3 +22,17 @@ assert.equal(groups.get('stage:5').cents, 20n);
 assert.equal(objects.get('A').cents, 30n);
 assert.equal(objects.get('Без объекта').rows[0].id, 4);
 assert.equal(paymentStats(rows, 0, now).groups.get('all').rows.length, 5);
+
+const paymentStatsExport = vm.runInNewContext(source + '\npaymentStatsExport');
+const report = paymentStats(rows, 7, now);
+assert.equal(report.months.get('2026-11').cents, 10n);
+assert.equal(report.months.get('2026-12').cents, 20n);
+assert.equal(report.groups.get('unpaid').rows.length, 2);
+const workbook = paymentStatsExport(report, { 3: 'Согласование', 4: 'Оплата', 5: 'Документы' });
+assert.equal(workbook.sheets.map((sheet) => sheet.name).join('|'), 'Сводка|По этапам|По объектам|Динамика|Реестр');
+const detail = workbook.sheets[4].rows;
+assert.equal(detail.length, 3);
+assert.equal(detail[0][5], '2026-11-26');
+assert.equal(detail[0][7], 0.1);
+assert.equal(detail[2][7], null);
+assert.equal(workbook.sheets[2].rows[0].join('|'), 'A|2|0.3|1|1|0');

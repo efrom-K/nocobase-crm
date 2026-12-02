@@ -114,6 +114,15 @@ function paymentStatsDashboard() {
     const style = document.createElement('style');
     style.id = 'pay-stats-style';
     style.textContent = `
+      [data-pay-dashboard].tk-btn.pri:hover, .pay-stats .tk-btn.pri:not(:disabled):hover { background:#2f4a8a; color:#fff; }
+      [data-pay-dashboard].tk-btn:focus-visible, .pay-stats button:focus-visible, .pay-stats select:focus-visible {
+        outline:2px solid #2f4a8a; outline-offset:2px;
+      }
+      .pay-stats .tk-filters { gap:8px; }
+      .pay-stats .tk-filters button { min-height:36px; }
+      @media (max-width:700px) {
+        [data-pay-dashboard].tk-btn, .pay-stats .tk-filters button, .pay-stats .tk-filters select { min-height:44px; }
+      }
       .pay-stats h3 { margin:0 0 10px; font-size:15px; color:#1c2d58; }
       .pay-stats-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:0 0 10px; }
       .pay-stats-head h3 { margin:0; }
@@ -176,7 +185,7 @@ function paymentStatsDashboard() {
       <select aria-label="Период по дате подачи" data-pay-period>${periods.map(([value, name]) =>
         `<option value="${value}"${value === days ? ' selected' : ''}>${name}</option>`).join('')}</select>
       <button type="button" class="tk-btn" data-pay-stats-refresh>Обновить</button>
-      <button type="button" class="tk-btn" data-pay-export${groups.get('all').rows.length ? '' : ' disabled'}>Выгрузить в Excel</button>
+      <button type="button" class="tk-btn pri" data-pay-export${groups.get('all').rows.length ? '' : ' disabled'}>Выгрузить в Excel</button>
     </div>
     <div role="status" data-pay-report-status></div>
     <section class="pay-report-card"><h3>Сводка</h3>

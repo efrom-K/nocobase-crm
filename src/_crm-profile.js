@@ -1071,7 +1071,7 @@
       };
     } catch (error) { status.textContent = error.message; }
   }
-  function paymentRegister(panel) {
+  function paymentRegister(panel, dashboard) {
     window.crmTaskStyles();
     workDialogStyles();
     panel.classList.add('tk','crm-pay-register');
@@ -1086,8 +1086,9 @@
       gear.onclick = () => openPaymentRoutes(gear);
     }
     let layout = 'list', filter = '', rows = [], statuses = {};
+    let showDashboard = false;
     try { if (localStorage.getItem(layoutKey) === 'board') layout = 'board'; } catch (error) { /* список по умолчанию */ }
-    function renderList(items) {
+    function renderList(items, empty = filter ? 'Под фильтр ничего не попало' : 'Заявок пока нет') {
       return '<div class="tk-list">' + (items.length ? items.map(x => {
         const color = paymentColors[x.status] || '#5b6478';
         return '<a class="tk-row" style="--c:' + color + '" draggable="false" data-pay-id="' + Number(x.id) + '" href="/admin/payreqpage1?payments='
@@ -1097,9 +1098,26 @@
           + '</span><span>' + e(paymentAmount(x.amount)) + '</span>' + (x.object ? '<span class="tk-tag">' + e(x.object) + '</span>' : '')
           + '</div></div><div class="tk-row-side"><span class="tk-pill" style="color:' + color + ';border-color:' + color + '55;background:' + color + '10;">'
           + e(statuses[x.status] || '—') + '</span><div class="tk-hint">№' + Number(x.id) + '</div></div></a>';
-      }).join('') : '<div class="tk-empty"><b>' + (filter ? 'Под фильтр ничего не попало' : 'Заявок пока нет') + '</b></div>') + '</div>';
+      }).join('') : '<div class="tk-empty"><b>' + empty + '</b></div>') + '</div>';
+    }
+    function bindCards() {
+      panel.querySelectorAll('[data-pay-id]').forEach(link => {
+        link.onclick = event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          openPaymentCard(Number(link.dataset.payId),link,refresh);
+        };
+      });
     }
     function render() {
+      if (showDashboard) {
+        dashboard(panel, {rows,statuses,renderList,bindCards,refresh,back() {
+          showDashboard = false;
+          render();
+          panel.querySelector('[data-pay-dashboard]').focus();
+        }});
+        return;
+      }
       const stages = Object.entries(statuses).filter(([id]) => id !== '0' || rows.some(x => x.status === 0));
       const items = filter ? rows.filter(x => String(x.status) === filter) : rows;
       const columns = stages.filter(([id]) => !filter || id === filter);
@@ -1107,6 +1125,7 @@
       panel.innerHTML = '<div class="tk-filters"><select aria-label="Статус" data-pay-filter><option value="">Все статусы</option>'
         + stages.map(([id,name]) => '<option value="' + id + '"' + (id === filter ? ' selected' : '') + '>' + e(name) + '</option>').join('')
         + '</select><button type="button" class="tk-btn" data-pay-refresh>Обновить</button>'
+        + (dashboard ? '<button type="button" class="tk-btn" data-pay-dashboard>Статистика</button>' : '')
         + window.crmTaskLayoutSwitch(layout) + '</div>'
         + (layout === 'list' ? renderList(items) : '<div class="kb" style="--n:'+columns.length+'" tabindex="0" role="region" aria-label="Канбан заявок">'
         + columns.map(([status,name]) => {
@@ -1128,6 +1147,11 @@
         panel.querySelector('[data-pay-filter]').focus();
       };
       panel.querySelector('[data-pay-refresh]').onclick = refresh;
+      if (dashboard) panel.querySelector('[data-pay-dashboard]').onclick = () => {
+        showDashboard = true;
+        render();
+        panel.querySelector('[data-pay-back]').focus();
+      };
       panel.querySelectorAll('[data-layout]').forEach(button => {
         button.onclick = () => {
           layout = button.dataset.layout;
@@ -1136,13 +1160,7 @@
           panel.querySelector('[data-layout="' + layout + '"]').focus();
         };
       });
-      panel.querySelectorAll('[data-pay-id]').forEach(link => {
-        link.onclick = event => {
-          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          openPaymentCard(Number(link.dataset.payId),link,refresh);
-        };
-      });
+      bindCards();
     }
     function bindBoard(board, scroll) {
       let dragged;

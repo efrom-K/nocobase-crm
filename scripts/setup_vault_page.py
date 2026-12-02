@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Страница «Пароли» (/admin/vaultpage01, JS-блок vaultblock01 ← src/vault.js) — Vaultwarden внутри CRM через /vault/ на домене CRM.
 Видна только admin; стоит перед «Почтой». Доступ к /vault/ режет Caddy (только роль admin NocoBase), см. src/vault.js.
+--access-only обновляет только права на маршрут существующей страницы.
 Убирает старую ссылку «Пароли (Vaultwarden)». Повторный запуск безопасен.
 
     NB_URL=http://localhost:13000 NB_TOKEN=<токен root> NB_SSH=user@server python3 setup_vault_page.py
@@ -29,15 +30,33 @@ def psql(sql):
     if r.returncode: sys.exit('SQL error: ' + r.stderr.decode()[:600])
     return r.stdout.decode()
 
+def grant_vault_routes():
+    routes = call('desktopRoutes:list?paginate=false&filter=' + q({
+        'schemaUid': {'$in': ['vaultpage01', 'vaulttabs01']},
+    }))
+    by_schema = {row['schemaUid']: row['id'] for row in routes['data']}
+    ids = [by_schema[schema] for schema in ('vaultpage01', 'vaulttabs01')]
+    service_roles = {'root', 'mail_service', 'requests_service'}
+    for role in call('roles:list?paginate=false')['data']:
+        name = role['name']
+        if name in service_roles:
+            continue
+        result = call('roles/%s/desktopRoutes:add' % name, ids)
+        if 'error' in result:
+            sys.exit('Vault menu grant failed for %s: %s' % (name, ok(result)))
+        print('Vault menu:', name)
+
+
+if sys.argv[1:] == ['--access-only']:
+    grant_vault_routes()
+    sys.exit()
+
 for old in call('desktopRoutes:list?paginate=false&filter=' + q({'title': 'Пароли (Vaultwarden)', 'type': 'link'})).get('data', []):
     print('old link removed', ok(call('desktopRoutes:destroy?filterByTk=%s' % old['id'], {})))
 if not call('desktopRoutes:list?paginate=false&filter=' + q({'schemaUid': 'vaultpage01'})).get('data'):
     print('route', ok(call('desktopRoutes:create', {'type': 'flowPage', 'title': 'Пароли', 'icon': 'LockOutlined', 'schemaUid': 'vaultpage01', 'menuSchemaUid': 'vaultmenu01',
                                                    'children': [{'type': 'tabs', 'schemaUid': 'vaulttabs01', 'hidden': True}]})))
-ids = [x['id'] for x in call('desktopRoutes:list?paginate=false&filter=' + q({'schemaUid': {'$in': ['vaultpage01', 'vaulttabs01']}}))['data']]
-for role in [r['name'] for r in call('roles:list?paginate=false').get('data', []) if r['name'] not in ('admin', 'root')]:
-    call('roles/%s/desktopRoutes:remove' % role, ids)
-print('menu admin', ok(call('roles/admin/desktopRoutes:add', ids)))
+grant_vault_routes()
 # порядок: перед «Почтой» и «Мессенджером» — они всегда последние
 top = call('desktopRoutes:list?paginate=false&sort=sort&filter=' + q({'parentId': None})).get('data', [])
 tail = [r for r in top if r['title'] in ('Почта', 'Мессенджер')]

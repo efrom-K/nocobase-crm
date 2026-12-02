@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createPayments, paymentManagementPosition } = require('./payments');
+const { createPayments, paymentManagementPosition, canViewPaymentDashboard } = require('./payments');
 
 const route = {id:19,name:'Тестовый объект',senior:2,chief:3,approver:4,accountant:5};
 const user = id => ({id,name:'Сотрудник ' + id});
@@ -232,4 +232,12 @@ test('only designated management job titles grant wide payment visibility', () =
   for (const position of [null,'Бухгалтер','Помощник управляющего','Менеджер по сдаче']) {
     assert.equal(paymentManagementPosition(position),false);
   }
+});
+
+test('payment dashboard is limited to administrators and the control role', () => {
+  assert.equal(canViewPaymentDashboard({ isAdmin: true }), true);
+  assert.equal(canViewPaymentDashboard({ isCtl: true }), true);
+  assert.equal(canViewPaymentDashboard({ isPaymentManager: true }), false);
+  assert.equal(canViewPaymentDashboard({}), false);
+  assert.equal(canViewPaymentDashboard({ isAdmin: true, readOnly: true }), false);
 });

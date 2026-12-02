@@ -1086,7 +1086,7 @@
       gear.onclick = () => openPaymentRoutes(gear);
     }
     let layout = 'list', filter = '', rows = [], statuses = {};
-    let showDashboard = false;
+    let showDashboard = false, canViewDashboard = false;
     try { if (localStorage.getItem(layoutKey) === 'board') layout = 'board'; } catch (error) { /* список по умолчанию */ }
     function renderList(items, empty = filter ? 'Под фильтр ничего не попало' : 'Заявок пока нет') {
       return '<div class="tk-list">' + (items.length ? items.map(x => {
@@ -1110,7 +1110,7 @@
       });
     }
     function render() {
-      if (showDashboard) {
+      if (showDashboard && canViewDashboard) {
         dashboard(panel, {rows,statuses,renderList,bindCards,refresh,back() {
           showDashboard = false;
           render();
@@ -1125,7 +1125,7 @@
       panel.innerHTML = '<div class="tk-filters"><select aria-label="Статус" data-pay-filter><option value="">Все статусы</option>'
         + stages.map(([id,name]) => '<option value="' + id + '"' + (id === filter ? ' selected' : '') + '>' + e(name) + '</option>').join('')
         + '</select><button type="button" class="tk-btn" data-pay-refresh>Обновить</button>'
-        + (dashboard ? '<button type="button" class="tk-btn" data-pay-dashboard>Статистика</button>' : '')
+        + (canViewDashboard ? '<button type="button" class="tk-btn pri" data-pay-dashboard>Статистика</button>' : '')
         + window.crmTaskLayoutSwitch(layout) + '</div>'
         + (layout === 'list' ? renderList(items) : '<div class="kb" style="--n:'+columns.length+'" tabindex="0" role="region" aria-label="Канбан заявок">'
         + columns.map(([status,name]) => {
@@ -1147,7 +1147,7 @@
         panel.querySelector('[data-pay-filter]').focus();
       };
       panel.querySelector('[data-pay-refresh]').onclick = refresh;
-      if (dashboard) panel.querySelector('[data-pay-dashboard]').onclick = () => {
+      if (canViewDashboard) panel.querySelector('[data-pay-dashboard]').onclick = () => {
         showDashboard = true;
         render();
         panel.querySelector('[data-pay-back]').focus();
@@ -1208,6 +1208,8 @@
       try {
         const data = await paymentApi('payments');
         ({rows,statuses} = data);
+        canViewDashboard = Boolean(dashboard && data.canViewDashboard === true);
+        if (!canViewDashboard) showDashboard = false;
         if (settings) settings.hidden = !data.canEditRoutes;
         if (submit) {
           submit.hidden = !data.canSubmit;

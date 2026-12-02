@@ -1,3 +1,4 @@
+// @include src/_crm-xlsx.js
 const resource = ctx.api.resource('crm_it_work');
 const kinds = { support: 'Обращение', incident: 'Инцидент', maintenance: 'Плановая работа' };
 const states = { open: 'В работе', waiting: 'Ждёт решения', done: 'Завершено' };
@@ -8,23 +9,41 @@ const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 ctx.render(`<style>
-  [data-it-work] { color:#1f2937; }
-  [data-it-work] .it-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
-  [data-it-work] .it-metrics, [data-it-work] .it-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; }
-  [data-it-work] .it-card { border:1px solid #e5e7eb; border-radius:8px; padding:14px; margin:10px 0; background:#fff; }
-  [data-it-work] .it-metrics strong { display:block; font-size:23px; }
-  [data-it-work] h2 { font-size:20px; margin:0; }
-  [data-it-work] h3 { font-size:16px; }
-  [data-it-work] label { display:block; }
-  [data-it-work] input, [data-it-work] select, [data-it-work] textarea { box-sizing:border-box; width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:6px; margin-top:4px; background:white; color:inherit; }
-  [data-it-work] button { padding:7px 12px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#1f2937; cursor:pointer; }
-  [data-it-work] button.it-primary { background:#1677ff; border-color:#1677ff; color:white; }
-  [data-it-work] .it-note { color:#475569; overflow-wrap:anywhere; white-space:pre-wrap; }
-  [data-it-work] .it-actions { display:flex; gap:8px; margin-top:12px; }
-  [data-it-work] [role=alert] { color:#b42318; margin-top:8px; }
+  [data-it-work] { color:#1f2433; }
+  [data-it-work] .it-head, [data-it-work] .it-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  [data-it-work] h2 { font:650 20px/1.25 var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); color:#1c2d58; margin:0 auto 0 0; }
+  [data-it-work] h3 { font-size:15px; margin:0 0 8px; }
+  [data-it-work] button, [data-it-work] input, [data-it-work] select, [data-it-work] textarea {
+    border:1px solid #c3cad8; border-radius:6px; padding:7px 10px; font:inherit; font-size:13.5px; background:#fff; color:inherit; box-sizing:border-box;
+  }
+  [data-it-work] button { cursor:pointer; }
+  [data-it-work] button:hover { border-color:#1c2d58; }
+  [data-it-work] .it-primary { background:#1c2d58; border-color:#1c2d58; border-radius:8px; color:#fff; font-weight:600; }
+  [data-it-work] .it-primary:hover { background:#2f4a8a; }
+  [data-it-work] .it-metrics, [data-it-work] .it-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; margin-bottom:14px; }
+  [data-it-work] .it-card, [data-it-work] .it-tile { border:1px solid #dfe3ec; border-radius:8px; padding:12px 14px; background:#fff; min-width:0; margin-bottom:12px; }
+  [data-it-work] .it-tile { border-radius:10px; display:flex; flex-direction:column; text-align:left; margin:0; }
+  [data-it-work] .it-tile:hover { box-shadow:0 2px 8px rgba(28,45,88,.08); }
+  [data-it-work] .it-tile b { font-size:24px; font-variant-numeric:tabular-nums; }
+  [data-it-work] .it-tile span { color:#3a4256; font-weight:600; }
+  [data-it-work] .it-tile small { color:#1c2d58; margin-top:6px; }
+  [data-it-work] .it-card label { display:block; }
+  [data-it-work] form label > :is(input, select, textarea) { width:100%; margin:4px 0 8px; }
+  [data-it-work] .it-note { color:#3a4256; white-space:pre-wrap; overflow-wrap:anywhere; }
+  [data-it-work] .it-empty { color:#5b6478; padding:28px 12px; text-align:center; background:#f3f5f9; border-radius:8px; }
+  [data-it-work] .it-table { overflow-x:auto; }
+  [data-it-work] table { width:100%; border-collapse:collapse; font-size:13px; }
+  [data-it-work] th, [data-it-work] td { text-align:left; padding:6px 8px; border-bottom:1px solid #f3f5f9; vertical-align:top; }
+  [data-it-work] th { color:#3a4256; border-color:#dfe3ec; }
+  [data-it-work] th, [data-it-work] td:first-child { white-space:nowrap; }
+  [data-it-work] td :is(strong, .it-note) { display:block; min-width:170px; }
+  [data-it-work] tr:hover td { background:#eef2f9; }
+  [data-it-work] .it-bar input { flex:1; min-width:min(100%,180px); }
+  [data-it-work] [role=alert] { color:#c23b3b; }
+  @media (max-width:640px) { [data-it-work] .it-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
 <section data-it-work aria-label="Работа ИТ">
-  <div class="it-head"><h2>Работа ИТ</h2><button class="it-primary" type="button" data-it-add>Записать работу</button></div>
+  <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add>+ Записать работу</button></div>
   <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>Загрузка…</div>
 </section>`);
 
@@ -35,37 +54,116 @@ const error = root.querySelector('[role=alert]');
 const add = root.querySelector('[data-it-add]');
 const options = (values, selected) => Object.entries(values).map(([key, label]) =>
   '<option value="' + key + '"' + (key === selected ? ' selected' : '') + '>' + label + '</option>').join('');
+const back = root.querySelector('[data-it-back]');
+const heading = root.querySelector('[data-it-title]');
+const exportButton = root.querySelector('[data-it-export]');
+const sections = { open: 'В работе', waiting: 'Требует решения', recent: 'Завершено за 7 дней', all: 'Журнал работ' };
 let entries = [];
+let section = '';
+let kind = '';
+let search = '';
 
-function row(item) {
-  return `<article class="it-card">
-    <div class="it-head"><strong>${escape(item.title)}</strong><button type="button" data-it-edit="${escape(item.id)}">Изменить</button></div>
-    <div class="it-note">${escape(item.work_on)} · ${escape(kinds[item.kind])} · ${escape(states[item.status])}${item.affected ? ' · ' + escape(item.affected) : ''}</div>
-    ${item.summary ? '<div class="it-note">' + escape(item.summary) + '</div>' : ''}
-  </article>`;
+function selected(key) {
+  if (key === 'all') return entries;
+  if (key === 'recent') return entries.filter((item) => item.status === 'done' && item.work_on >= from && item.work_on <= today);
+  return entries.filter((item) => item.status === key);
+}
+
+function filtered() {
+  const text = search.trim().toLocaleLowerCase('ru');
+  return selected(section || 'all').filter((item) =>
+    (!kind || item.kind === kind) &&
+    (!text || [item.title, item.affected, item.summary].some((value) => String(value ?? '').toLocaleLowerCase('ru').includes(text))));
+}
+
+function table(items, empty) {
+  if (!items.length) return '<div class="it-empty">' + empty + '</div>';
+  return `<div class="it-table"><table><thead><tr>
+    <th scope="col">Дата</th><th scope="col">Работа</th><th scope="col">Тип</th><th scope="col">Статус</th><th scope="col">Кого затронуло</th><th scope="col">Действие</th>
+  </tr></thead><tbody>${items.map((item) => `<tr>
+    <td>${escape(item.work_on)}</td><td><strong>${escape(item.title)}</strong><span class="it-note">${escape(item.summary)}</span></td>
+    <td>${escape(kinds[item.kind])}</td><td>${escape(states[item.status])}</td><td>${escape(item.affected)}</td>
+    <td><button type="button" data-it-edit="${escape(item.id)}" aria-label="Изменить: ${escape(item.title)}">Изменить</button></td>
+  </tr>`).join('')}</tbody></table></div>`;
+}
+
+function bindEdits() {
+  content.querySelectorAll('[data-it-edit]').forEach((button) => {
+    button.addEventListener('click', () =>
+      edit(entries.find((item) => String(item.id) === button.getAttribute('data-it-edit'))));
+  });
+}
+
+function paintTable() {
+  const items = filtered();
+  content.querySelector('[data-it-rows]').innerHTML = table(items, 'Работ по этим фильтрам нет.');
+  exportButton.disabled = !items.length;
+  bindEdits();
+}
+
+function render() {
+  back.hidden = !section;
+  heading.textContent = sections[section] || 'Работа ИТ';
+  if (!section) {
+    exportButton.disabled = !entries.length;
+    content.innerHTML = '<div class="it-metrics">' + Object.entries(sections).map(([key, label]) =>
+      `<button type="button" class="it-tile" data-it-section="${key}"><span>${label}</span><b>${selected(key).length}</b><small>Открыть →</small></button>`).join('') +
+      '</div><div class="it-card"><h3>Требует внимания</h3>' + table(selected('waiting').slice(0, 5), 'Работ, требующих решения, нет.') + '</div>';
+    content.querySelectorAll('[data-it-section]').forEach((button) =>
+      button.addEventListener('click', () => go(button.getAttribute('data-it-section'))));
+    bindEdits();
+    return;
+  }
+  content.innerHTML = `<div class="it-bar">
+    <input type="search" data-it-search aria-label="Поиск по журналу" placeholder="Поиск по журналу" value="${escape(search)}">
+    <select data-it-kind aria-label="Тип работы">${options({ '': 'Все типы', ...kinds }, kind)}</select>
+  </div><div class="it-card" data-it-rows></div>`;
+  content.querySelector('[data-it-search]').addEventListener('input', (event) => {
+    search = event.target.value;
+    paintTable();
+  });
+  content.querySelector('[data-it-kind]').addEventListener('change', (event) => {
+    kind = event.target.value;
+    paintTable();
+  });
+  paintTable();
 }
 
 async function load() {
   const response = await resource.list({ paginate: false, sort: ['-work_on', '-id'] });
   entries = response.data.data;
-  const weekly = entries.filter((item) => item.work_on >= from && item.work_on <= today);
-  const open = entries.filter((item) => item.status !== 'done');
-  function section(title, rows, empty) {
-    return '<h3>' + title + '</h3>' + (rows.length ? rows.map(row).join('') : '<p class="it-note">' + empty + '</p>');
+  render();
+}
+
+function go(key) {
+  section = key;
+  kind = '';
+  search = '';
+  render();
+  if (key) back.focus();
+  else content.querySelector('[data-it-section]').focus();
+}
+
+function exportJournal() {
+  error.textContent = '';
+  try {
+    crmXlsx('Журнал работ ИТ', {
+      title: 'Журнал работ ИТ',
+      filters: [['Раздел', sections[section] || sections.all], ['Тип', kinds[kind] || 'Все'], ['Поиск', search]],
+      sheets: [{ name: 'Работы ИТ', cols: [
+        { h: 'Дата', t: 'date' }, { h: 'Работа', w: 32 }, { h: 'Тип' }, { h: 'Статус' },
+        { h: 'Кого затронуло', w: 25 }, { h: 'Результат или следующий шаг', t: 'long', w: 48 },
+      ], rows: filtered().map((item) => [item.work_on, item.title, kinds[item.kind], states[item.status], item.affected, item.summary]) }],
+    });
+  } catch (e) {
+    error.textContent = 'Не удалось выгрузить журнал.';
   }
-  content.innerHTML = `<div class="it-metrics">
-    <div class="it-card"><strong>${weekly.filter((item) => item.status === 'done').length}</strong>Завершено за 7 дней</div>
-    <div class="it-card"><strong>${open.filter((item) => item.status === 'open').length}</strong>В работе</div>
-    <div class="it-card"><strong>${open.filter((item) => item.status === 'waiting').length}</strong>Ждёт решения</div>
-  </div>` + section('Открытые работы', open, 'Открытых работ нет.')
-    + section('Завершённые работы', entries.filter((item) => item.status === 'done'), 'Завершённых работ пока нет.');
-  content.querySelectorAll('[data-it-edit]').forEach((button) => button.addEventListener('click', () =>
-    edit(entries.find((item) => String(item.id) === button.getAttribute('data-it-edit')))));
 }
 
 function edit(item = {}) {
   error.textContent = '';
   editor.innerHTML = `<form class="it-card">
+    <h3>${item.id ? 'Редактирование работы' : 'Новая работа'}</h3>
     <label>Работа<input name="title" maxlength="160" required value="${escape(item.title)}"></label>
     <div class="it-fields">
       <label>Тип<select name="kind">${options(kinds, item.kind || 'maintenance')}</select></label>
@@ -112,5 +210,7 @@ function edit(item = {}) {
   });
 }
 
+back.addEventListener('click', () => go(''));
+exportButton.addEventListener('click', exportJournal);
 add.addEventListener('click', () => edit());
 load().catch(() => { content.textContent = 'Не удалось загрузить журнал ИТ.'; });

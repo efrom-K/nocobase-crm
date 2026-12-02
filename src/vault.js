@@ -1,7 +1,7 @@
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // «Пароли» (/admin/vaultpage01, блок vaultblock01) — Vaultwarden внутри CRM: /vault/ на том же домене.
-// Caddy (svc /opt/crm-gateway/caddy/Caddyfile) пускает на /vault/ только роль admin NocoBase, панель /vault/admin закрыта.
+// Caddy (svc /opt/crm-gateway/caddy/Caddyfile) требует входа в NocoBase для /vault/, панель /vault/admin закрыта.
 // В офисе по адресу :13000 пути /vault/ нет — ведём на домен.
 if (location.port) {
   ctx.render('<div style="padding:40px;text-align:center;color:#1f2433;">Пароли открываются на <a href="https://crm.ykinvest.ru/vault/" target="_blank" rel="noopener">crm.ykinvest.ru/vault</a></div>');

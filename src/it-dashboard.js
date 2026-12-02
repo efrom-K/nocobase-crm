@@ -8,7 +8,10 @@ const from = dateFormat.format(new Date(Date.now() - 6 * 86400000));
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
-ctx.render(`<style>
+if (!document.getElementById('crm-it-dashboard-style')) {
+  const style = document.createElement('style');
+  style.id = 'crm-it-dashboard-style';
+  style.textContent = `
   [data-it-work] { color:#1f2433; }
   [data-it-work] .it-head, [data-it-work] .it-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
   [data-it-work] h2 { font:650 20px/1.25 var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); color:#1c2d58; margin:0 auto 0 0; }
@@ -41,8 +44,11 @@ ctx.render(`<style>
   [data-it-work] .it-bar input { flex:1; min-width:min(100%,180px); }
   [data-it-work] [role=alert] { color:#c23b3b; }
   @media (max-width:640px) { [data-it-work] .it-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-</style>
-<section data-it-work aria-label="Работа ИТ">
+  `;
+  document.head.appendChild(style);
+}
+
+ctx.render(`<section data-it-work aria-label="Работа ИТ">
   <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add>+ Записать работу</button></div>
   <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>Загрузка…</div>
 </section>`);

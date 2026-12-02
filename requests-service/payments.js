@@ -22,6 +22,9 @@ const MANAGEMENT_POSITIONS = new Set([
 function paymentManagementPosition(position) {
   return MANAGEMENT_POSITIONS.has(String(position ?? '').trim().toLowerCase().replace(/\s+/g,' '));
 }
+function canViewPaymentDashboard(user) {
+  return !user.readOnly && Boolean(user.isAdmin || user.isCtl);
+}
 const FILE_LABELS = { 11: 'Счёт', 19: 'Платёжное поручение', 21: 'Акт / накладная / счёт-фактура', 22: 'Дополнения', 23: 'Вложение к сообщению' };
 class PaymentError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -294,4 +297,4 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
       .filter(r => canRead(r,user)).sort((a,b) => String(b.created || '').localeCompare(String(a.created || '')) || b.id - a.id)
       .map(r => summary(r,user)); } };
 }
-module.exports = { createPayments, paymentManagementPosition, PaymentError, MAX_FILE, STATUS, FILE_LABELS };
+module.exports = { createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE, STATUS, FILE_LABELS };

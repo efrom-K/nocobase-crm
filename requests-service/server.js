@@ -14,7 +14,7 @@ const path = require('path');
 const R = require('./rules');
 const { validContractPdf, contractPdf, parseContractPdf, MAX_CONTRACT_PDF_BYTES, MAX_CONTRACT_PDF_METADATA_BYTES } = require('./contract-pdf');
 const {objectRoute, RouteError} = require('./routes');
-const {createPayments, paymentManagementPosition, PaymentError, MAX_FILE: MAX_PAYMENT_FILE, STATUS: PAYMENT_STATUS, FILE_LABELS: PAYMENT_FILES} = require('./payments');
+const {createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE: MAX_PAYMENT_FILE, STATUS: PAYMENT_STATUS, FILE_LABELS: PAYMENT_FILES} = require('./payments');
 const {createKnowledge, KnowledgeError, topics, audiences} = require('./knowledge');
 let knowledge;
 const OBJECT_MAP_HTML = fs.readFileSync(path.join(__dirname, 'object-map.html'));
@@ -618,7 +618,7 @@ http.createServer(async (req, res) => {
             watchEmployees:record.canWatch ? rf.paymentObservers : [], observerExclusions }, origin);
         }
         return send(res, 200, {rows:paymentStore().browse(actor), statuses:PAYMENT_STATUS,
-          canEditRoutes:!!user.isAdmin, canSubmit:!!user.isAdmin || rf.activeEmployeeIds.has(user.id)}, origin);
+          canViewDashboard:canViewPaymentDashboard(user), canEditRoutes:!!user.isAdmin, canSubmit:!!user.isAdmin || rf.activeEmployeeIds.has(user.id)}, origin);
       }
       if (!id || fileId) throw new ApiError(404, 'Заявка не найдена');
       limit('payment-action:' + user.id, 30, 600000);

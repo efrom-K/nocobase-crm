@@ -86,7 +86,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   function summary(r, user) {
     const next = nextStatus(r,actionRoles(r,user));
     return { id:r.id, legacyId:r.legacyId, purpose:r.purpose, object:r.object, counterparty:r.counterparty, amount:r.amount,
-      due:r.due, status:r.status, created:r.created, author:r.author, needsAction:allowed(r,user).length > 0, nextStatus:next };
+      due:r.due, status:r.status, created:r.created, author:r.author, isAuthor:r.authorId === user.id, needsAction:allowed(r,user).length > 0, nextStatus:next };
   }
   const readRoute = db.prepare('SELECT route FROM payment_routes WHERE id=?');
   const routeRows = () => db.prepare('SELECT id,route FROM payment_routes ORDER BY id').all()

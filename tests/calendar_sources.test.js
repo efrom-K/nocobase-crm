@@ -30,20 +30,26 @@ const context = {
   localStorage: {getItem: () => null},
   fetch: async url => ({ok:true, json:async () => url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
     {id:6, status:4, due:'2099-01-01', needsAction:true}, {id:7, status:5, due:'2099-01-01'},
+    {id:8, status:3, due:'2099-01-01', isAuthor:true},
+    {id:9, status:4, due:'2099-01-01'},
   ]}}),
 };
 const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible})', context);
 (async () => {
   await app.cLoad();
+  assert.equal(app.cal.mine, true);
   assert.ok(!calls.includes('rental_contracts'));
   assert.ok(!calls.includes('crm_employees'));
   assert.deepEqual(Array.from(app.cal.items, event => event.url), [
     '/admin/j3a32zo1jzo?open=req:2', '/admin/j3a32zo1jzo?open=req:3',
     '/admin/tskpage01?open=task:5', '/admin/payreqpage1?payments=6',
+    '/admin/payreqpage1?payments=8', '/admin/payreqpage1?payments=9',
   ]);
   assert.equal(app.cal.items[1].date, '2099-01-02');
-  app.cal.mine = true;
-  assert.equal(app.cVisible().length, 2);
+  assert.equal(app.cVisible().length, 5);
+  assert.ok(!app.cVisible().some(event => event.url.endsWith("payments=9")));
+  app.cal.mine = false;
+  assert.equal(app.cVisible().length, 6);
   routes.push('b5znz7yxpy3');
   await app.cLoad();
   assert.equal(app.cal.items.filter(event => event.group === 'contracts').length, 2);

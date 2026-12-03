@@ -48,7 +48,7 @@ function paymentStats(rows, days, now, range) {
 }
 
 const paymentSummaryLabels = {
-  current: 'Текущие', all: 'Новые', completed: 'Завершённые',
+  all: 'Новые', completed: 'Завершённые',
   late: 'Просроченные', ontime: 'Непросроченные', near: 'Срок близко',
 };
 const paymentSummaryCurrent = (row) => row.status !== 6;
@@ -95,7 +95,6 @@ function paymentSummary(rows, report) {
     if (completed) add(groups, 'completed', row);
     if (!current && !closedDate) unknownClosed.push(row);
     if (current) {
-      add(groups, 'current', row);
       add(stages, 'stage:' + row.status, row);
       const due = row.due?.slice(0, 10);
       if (paymentStatsWaiting(row) && due) {

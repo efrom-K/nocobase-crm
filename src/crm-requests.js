@@ -1,3 +1,4 @@
+// @include src/_crm-object-request-visibility.js
 // @include src/_crm-request-row.js
 // «Тестовая страница» (/admin/j3a32zo1jzo, блок crmblock001): заявки по объектам — ремонт, эксплуатация, вопросы
 // арендаторов, расторжения, платежи, проверки. Тестовый контур CRM; коллекции — scripts/setup_crm_requests.py.
@@ -290,14 +291,9 @@ async function rqLoad() {
   rq.data = { reqs: rqRows(all[0]), users: users, objects: rqRows(all[2]), contracts: rqRows(all[3]), acts: all[4].acts || {}, pending: all[4].pending || [], svcDown: !!all[4].down,
     depts: rqRows(all[5]).map(function(d) { return d.name; }).filter(function(n) { return n && n !== 'Руководство компании'; }) };
   rq.me.__isCtl = !!(all[4].me && all[4].me.isCtl); rq.me.__depts = (all[4].me && all[4].me.depts) || [];
-  if (!rqIsBoss()) {   // управляющий — заявки своих объектов, остальные — свои и своего отдела; контролёр и админ — все
-    // ponytail: фильтр только на странице, читать заявки через API могут все роли — ограничить правами роли, если заявки станут закрытыми
-    const me = Number(rq.me.id), mine = {};
-    rq.data.objects.forEach(function(o) { if (Number(o.manager_user_id) === me || Number(o.senior_user_id) === me) mine[o.name] = 1; });
-    rq.data.reqs = rq.data.reqs.filter(function(r) {
-      return mine[r.object_name] || [r.responsible_id, r.author_id, r.accept_user_id, r.dept_user_id].some(function(x) { return Number(x) === me; }) || (r.dept && rq.me.__depts.indexOf(r.dept) !== -1);
-    });
-  }
+  rq.data.reqs = rq.data.reqs.filter(r => crmObjectRequestVisible(r, rq.data.objects, {
+    id: rq.me.id, isAdmin: rqIsAdmin(), isCtl: rq.me.__isCtl, depts: rq.me.__depts,
+  }));
 }
 function rqIsBoss() { return rqIsAdmin() || !!(rq.me && rq.me.__isCtl); }
 function rqPending(r) { return rq.data.pending.filter(function(p) { return Number(p.request_id) === r.id && p.status === 'pending'; }); }

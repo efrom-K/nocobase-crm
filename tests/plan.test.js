@@ -60,6 +60,7 @@ console.log('ok');
   const lines = [{ area, rate }];
   assert.strictEqual(planContractMonth({ ...rec, area_lines: lines }, 'active', [], nov).rent, 10649);
   assert.strictEqual(planContractMonth({ ...rec, area_lines: lines, rent_amount: 169 }, 'active', [], nov).rent, 10703);
+  assert.strictEqual(planContractMonth({ ...rec, area_lines: lines, base_rent_amount: null, base_rent_per_sqm: null, rent_amount: 169 }, 'active', [], nov).rent, 10649);
 }
 
 // При изменении арендуемой площади базовый сбор за метр следует за площадью.

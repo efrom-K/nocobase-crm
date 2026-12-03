@@ -151,13 +151,23 @@ def target(c, iso):
             texts.append('%s по периоду %s: %s' % (title.capitalize(), prange(p), comp_label(comp, p)))
             warn.append('%s %s' % (title, comp_label(comp, p)))
         else:
-            if (base_per and c[base_per] is not None) or c[base_amt] is not None:
+            base_lines = lines_of(c.get('area_lines'))
+            line_rent = lines_totals(base_lines)[1] if key == 'rent' and base_lines and c[base_per] is None and c[base_amt] is None else None
+            if line_rent is not None:
+                new[per_f], new[amt_f] = None, line_rent
+            elif (base_per and c[base_per] is not None) or c[base_amt] is not None:
                 if per_f: new[per_f] = c[base_per]
                 new[amt_f] = c[base_amt]
                 # основная цена за метр при нескольких площадях — от площади на эту дату
                 if ea and ea[1] and base_per and c[base_per] is not None and area > 0: new[amt_f] = mul_money(c[base_per], area)
-            utility = lines_utility(lines_of(c.get('area_lines'))) if key == 'utility' else None
+            utility = lines_utility(base_lines) if key == 'utility' else None
             if utility is not None: new[per_f], new[amt_f] = None, utility
+            if line_rent is not None:
+                text = '%s по площадям: %s ₽ в месяц' % (title, fmt(line_rent))
+                sig.append('%s:lines|%s' % (key, line_rent))
+                texts.append(text)
+                warn.append(text)
+                continue
             sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', c[base_amt]))
             texts.append('%s: основное значение %s' % (title.capitalize(), base_text(comp, c)))
             warn.append('%s вернётся к основному значению %s' % (title, base_text(comp, c)))

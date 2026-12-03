@@ -26,7 +26,7 @@ function cToken() { try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch
 function cGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function cSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не запомним — не страшно */ } }
 
-const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v2') === '1',
+const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v3') !== '0',
   refreshing: false, failed: false, groups: null, month: null, day: null, lateOpen: false, openDays: {} };
 function cDefaultGroups() {
   const saved = cGet('crm-cal-groups-v2');
@@ -62,13 +62,13 @@ async function cLoad() {
   const allowed = {
     contracts: routes.has('b5znz7yxpy3'), requests: routes.has('j3a32zo1jzo'),
     tasks: routes.has('tskpage01'), payments: routes.has('payreqpage1'),
-    aho: routes.has('hometabaho1'), hr: routes.has('hrpage01') || routes.has('hometabhr01'),
+    aho: routes.has('hometabaho1'), hr: routes.has('hometabhr01'),
   };
   const roles = (cal.me.roles || []).map(role => role.name);
   const admin = roles.includes('admin') || roles.includes('root');
   const list = (group, collection, params) => allowed[group] ? cList(collection, params) : null;
   const r = await Promise.all([
-    list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date'] }),
+    list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date', 'author_id'] }),
     list('contracts', 'contract_price_periods', { fields: ['id', 'contract_ref_id', 'date_from'], filter: { contract_type: 'active' } }),
     list('requests', 'object_requests', { fields: ['id', 'title', 'object_name', 'due_date', 'status', 'responsible_id', 'author_id', 'accept_user_id', 'dept_user_id', 'dept', 'dept_due'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'dept'] } } }),
     list('tasks', 'crm_tasks', { fields: ['id', 'title', 'due_date', 'status', 'executor_id', 'controller_id', 'author_id', 'object_name', 'done_at'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'done'] } } }),
@@ -87,8 +87,8 @@ async function cLoad() {
     list('hr', 'crm_lna', { fields: ['id', 'title', 'review_on'] }),
     list('hr', 'crm_candidates', { fields: ['id', 'full_name', 'stage', 'interview_on', 'interview_time', 'start_on'] }),
     list('hr', 'crm_vacancies', { fields: ['id', 'title', 'due_on', 'status'] }),
-    list('requests', 'contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}),
-    allowed.requests && !admin ? cService('acts') : null,
+    (allowed.requests || allowed.contracts) ? cList('contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}) : null,
+    allowed.requests ? cService('acts') : null,
     allowed.payments ? cService('payments') : null,
   ]);
   const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies, objects, requestAccess, payments] = r;
@@ -96,11 +96,14 @@ async function cLoad() {
   const add = function(group, date, title, url, o) { if (/^\d{4}-\d{2}-\d{2}$/.test(cD(date))) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true }, o || {})); };
   const empName = {}; (emps || []).forEach(function(e) { empName[e.id] = e.full_name; });
   const contractById = new Map((contracts || []).map(c => [Number(c.id), c]));
+  const assignedObjects = new Set((objects || []).filter(object =>
+    [object.manager_user_id, object.senior_user_id].some(value => Number(value) === me)).map(object => object.name));
   function contractEvent(contract, when, label) {
     add('contracts', when, label + ': ' + (contract.tenant_name || 'договор №' + contract.id),
       P_REG + '?open=active:' + Number(contract.id), {
         sub: [contract.object_name, contract.contract_number && '№' + contract.contract_number].filter(Boolean).join(' · '),
         canLate: false,
+        mine: roles.includes('contract_registry_clerk') || Number(contract.author_id) === me || assignedObjects.has(contract.object_name),
       });
   }
   if (contracts) {
@@ -121,8 +124,7 @@ async function cLoad() {
     const actor = {id: me, isAdmin: admin, isCtl: requestAccess?.me?.isCtl, depts: requestAccess?.me?.depts};
     for (const request of reqs) {
       if (!crmObjectRequestVisible(request, objects || [], actor)) continue;
-      const mine = [request.responsible_id, request.author_id, request.accept_user_id, request.dept_user_id]
-        .some(value => Number(value) === me);
+      const mine = crmObjectRequestVisible(request, objects || [], {id: me, depts: actor.depts});
       add('requests', request.status === 'dept' && request.dept_due || request.due_date,
         request.title || 'Заявка №' + request.id, P_REQ + '?open=req:' + Number(request.id),
         {sub: [request.object_name, request.status === 'dept' && request.dept].filter(Boolean).join(' · '), mine});
@@ -144,7 +146,7 @@ async function cLoad() {
     for (const row of payments.rows) {
       if (![2, 3, 4].includes(row.status)) continue;
       add('payments', row.due, row.purpose || 'Платёж №' + row.id, P_PAY + '?payments=' + Number(row.id),
-        {sub: [row.object, payments.statuses?.[row.status]].filter(Boolean).join(' · '), mine: row.needsAction === true});
+        {sub: [row.object, payments.statuses?.[row.status]].filter(Boolean).join(' · '), mine: row.needsAction === true || row.isAuthor === true});
     }
   }
   if (routines || exps || subs) avail.aho = 1;
@@ -244,7 +246,7 @@ function cRender(slot) {
         const on = cal.groups.indexOf(g) !== -1;
         return '<button class="cal-chip' + (on ? ' on' : '') + '" data-group="' + g + '" aria-pressed="' + on + '" style="--c:' + CAL_GROUPS[g].c + ';">' + CAL_GROUPS[g].l + '</button>';
       }).join('') + '</div>'
-    + ((cal.avail.tasks || cal.avail.requests || cal.avail.payments) ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? ' checked' : '') + '> только с моим участием</label>' : '')
+    + ((cal.avail.tasks || cal.avail.requests || cal.avail.payments || cal.avail.contracts) ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? '' : ' checked') + '> Все доступные события</label>' : '')
     + '<button type="button" class="cal-chip" data-act="refresh"' + (cal.refreshing ? ' disabled' : '') + '>Обновить</button>'
     + '<div class="cal-seg">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) { return '<button data-v="' + v[0] + '"' + (cal.view === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>'; }).join('') + '</div></div>'
     + (cal.failed ? '<div class="cal-empty" role="status">Не удалось обновить календарь.</div>' : '')
@@ -276,7 +278,7 @@ function cWire(slot) {
     if (act === 'mnow') { cal.month = null; cal.day = null; return cRenderAll(); }
   });
   slot.addEventListener('change', function(e) {
-    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = e.target.checked; cSet('crm-cal-mine-v2', cal.mine ? '1' : '0'); cRenderAll(); }
+    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = !e.target.checked; cSet('crm-cal-mine-v3', cal.mine ? '1' : '0'); cRenderAll(); }
   });
 }
 function cRenderAll() {

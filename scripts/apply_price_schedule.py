@@ -76,7 +76,9 @@ T = TODAY.isoformat()
 contracts = jrows("select id, contract_number, object_name, area_sqm, base_area_sqm, area_lines, rent_per_sqm, rent_amount, base_rent_per_sqm, base_rent_amount, "
                   "utility_per_sqm, utility_amount, base_utility_per_sqm, base_utility_amount, deposit_amount, base_deposit_amount, total_amount from rental_contracts "
                   "where (termination_date is null or termination_date >= current_date) and (id in (select contract_ref_id from contract_price_periods where contract_type='active') "
-                  "or id in (select contract_id from contract_price_applied))")
+                  "or id in (select contract_id from contract_price_applied) "
+                  "or (base_rent_amount is null and base_rent_per_sqm is null "
+                  "and jsonb_typeof(area_lines::jsonb) = 'array' and area_lines::jsonb <> '[]'::jsonb))")
 if ONLY is not None: contracts = [c for c in contracts if c['id'] == ONLY]
 periods = {}
 for p in jrows("select id, contract_ref_id, date_from::text, date_to::text, basis, unit, amount, rent_lines, rent_on, utility_on, utility_basis, utility_value, deposit_on, deposit_value "

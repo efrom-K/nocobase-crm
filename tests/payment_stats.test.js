@@ -36,3 +36,21 @@ assert.equal(detail[0][5], '2026-11-26');
 assert.equal(detail[0][7], 0.1);
 assert.equal(detail[2][7], null);
 assert.equal(workbook.sheets[2].rows[0].join('|'), 'A|2|0.3|1|1|0');
+
+const paymentSummary = vm.runInNewContext(source + '\npaymentSummary');
+const summaryRows = [
+  { id: 11, status: 4, amount: 10, created: '2026-10-01', due: '2026-11-25', responsible: ['A', 'B'] },
+  { id: 12, status: 6, amount: 20, created: '2026-11-20', closed: '2026-12-01',
+    initialStage: 2, transitions: [{fromStage: 2, stage: 6, date: '2026-12-01'}] },
+  { id: 13, status: 3, amount: 30, created: '2026-12-01', due: '2026-12-05' },
+];
+const customReport = paymentStats(summaryRows, 30, now, {start:'2026-11-30', end:'2026-12-01'});
+const summary = paymentSummary(summaryRows, customReport);
+assert.equal(summary.groups.get('current').rows.length, 2);
+assert.equal(summary.groups.get('late').rows[0].id, 11);
+assert.equal(summary.deadlines.get('6–10 дней').rows[0].id, 11);
+assert.equal(summary.groups.get('all').rows[0].id, 13);
+assert.equal(summary.groups.get('completed').rows[0].id, 12);
+assert.equal(summary.groups.get('near').rows[0].id, 13);
+assert.equal(summary.byApprover.get(4).size, 2);
+assert.equal(summary.duration.get(2)[0], 264);

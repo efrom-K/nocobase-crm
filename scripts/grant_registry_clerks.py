@@ -13,7 +13,7 @@ COLLECTIONS = (
     'rentalContractsMembers', 'formingContractsMembers', 'completedContractsMembers',
     'completedContractsAttachments',
 )
-ROUTES = ('b5znz7yxpy3', 'n3u0ryxmh0a')
+ROUTES = ('b5znz7yxpy3', 'n3u0ryxmh0a', 'calpage01', 'caltabs01')
 
 
 def main():
@@ -66,8 +66,7 @@ def main():
         action = 'update?filterByTk=' + str(resources[name]['id']) if name in resources else 'create'
         call(f'roles/{ROLE}/resources:{action}', values)
     call(f'roles/{ROLE}/desktopRoutes:add', [r['id'] for r in routes])
-    for uid in users:
-        call(f'users/{uid}/roles:add', [ROLE])
+    call(f'roles/{ROLE}/users:add', users)
 
 
 if __name__ == '__main__':

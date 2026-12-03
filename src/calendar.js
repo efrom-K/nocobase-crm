@@ -1,21 +1,18 @@
-// Страница «Календарь (тест)» (/admin/calpage01, блок calblock01; scripts/setup_calendar.py) — сроки всех разделов в одном месте.
-// Сроки берутся из разделов через API с правами пользователя: нет доступа к разделу — его сроков просто нет.
-// Какие разделы показывать по умолчанию — по роли (CAL_DEFAULTS), человек может включить/выключить, выбор запоминается.
+// Календарь сроков доступных разделов CRM.
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // @include src/_crm-mobile.js
+// @include src/_crm-object-request-visibility.js
 const CAL_GROUPS = {
-  contracts: { l: 'Договоры', c: '#1c2d58' }, requests: { l: 'Заявки', c: '#8a5a00' }, tasks: { l: 'Задачи', c: '#13a8a8' },
+  contracts: { l: 'Договоры', c: '#1c2d58' }, requests: { l: 'Объекты', c: '#8a5a00' }, payments: { l: 'Оплата', c: '#aa5428' }, tasks: { l: 'Задачи', c: '#13a8a8' },
   aho: { l: 'АХО', c: '#722ed1' }, hr: { l: 'Кадры', c: '#2f7d4f' }
 };
-const CAL_DEFAULTS = { hr: ['hr', 'tasks'], aho: ['aho', 'tasks', 'requests'] };   // по роли; остальным (и администратору) — все разделы
 const CAL_AHEAD = cfg('calendar.ahead');           // «Ближайшие»: на сколько дней вперёд (дальше — «Месяц»)
 const CAL_DAY_MAX = cfg('calendar.dayMax');          // строк в дне, остальное — по клику «ещё N»
-const CAL_REFRESH_MS = 5 * 60 * 1000;
-const P_REG = '/admin/b5znz7yxpy3', P_REQ = '/admin/j3a32zo1jzo', P_TSK = '/admin/tskpage01', P_AHO = '/admin/dashpage01/tab/hometabaho1', P_HRD = '/admin/dashpage01/tab/hometabhr01', P_HR = '/admin/hrpage01';
+const P_REG = '/admin/b5znz7yxpy3', P_REQ = '/admin/j3a32zo1jzo', P_TSK = '/admin/tskpage01', P_PAY = '/admin/payreqpage1', P_AHO = '/admin/dashpage01/tab/hometabaho1', P_HRD = '/admin/dashpage01/tab/hometabhr01', P_HR = '/admin/hrpage01';
 
 function cEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function cIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -29,60 +26,127 @@ function cToken() { try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch
 function cGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function cSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не запомним — не страшно */ } }
 
-const cal = { me: null, items: null, avail: {}, loadedAt: 0, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine') !== '0',
-  groups: null, month: null, day: null, lateOpen: false, openDays: {} };
+const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v2') === '1',
+  refreshing: false, failed: false, groups: null, month: null, day: null, lateOpen: false, openDays: {} };
 function cDefaultGroups() {
-  const saved = cGet('crm-cal-groups');
-  if (saved !== null) return saved.split(',').filter(function(g) { return CAL_GROUPS[g]; });
-  const roles = ((cal.me && cal.me.roles) || []).map(function(r) { return r.name; });
-  if (roles.indexOf('admin') === -1 && roles.indexOf('root') === -1) {
-    const k = Object.keys(CAL_DEFAULTS).find(function(r) { return roles.indexOf(r) !== -1; });
-    if (k) return CAL_DEFAULTS[k].slice();
-  }
-  return Object.keys(CAL_GROUPS);
+  const saved = cGet('crm-cal-groups-v2');
+  return saved === null ? Object.keys(CAL_GROUPS) : saved.split(',').filter(g => CAL_GROUPS[g]);
 }
 
 // ---------- данные ----------
 async function cList(coll, params) {
   try { return cRows(await ctx.api.resource(coll).list(Object.assign({ paginate: false }, params || {}))); } catch (e) { return null; }   // нет прав — раздела нет
 }
+async function cService(path) {
+  try {
+    const response = await fetch('/rqsvc/' + path, {headers: {Authorization: 'Bearer ' + cToken()}});
+    return response.ok ? response.json().catch(() => null) : null;
+  } catch (e) { return null; }
+}
 async function cLoad() {
   const t = cToday();
-  if (!cal.me) {
-    try { cal.me = ((await (await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + cToken() } })).json()) || {}).data || {}; } catch (e) { cal.me = {}; }
-    cal.groups = cDefaultGroups();
-  }
-  const r = await Promise.all([
-    cList('rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date'] }),
-    cList('contract_price_periods', { fields: ['id', 'contract_ref_id', 'date_from'], filter: { contract_type: 'active' } }),
-    cList('object_requests', { fields: ['id', 'title', 'object_name', 'due_date', 'status', 'responsible_id', 'author_id'], filter: { status: { $in: ['new', 'in_work', 'waiting'] } } }),
-    cList('crm_tasks', { fields: ['id', 'title', 'due_date', 'status', 'executor_id', 'controller_id', 'author_id'], filter: { status: { $in: ['new', 'in_work', 'waiting'] } } }),
-    cList('crm_aho_routines', { fields: ['id', 'title', 'next_on', 'period', 'active'] }),
-    cList('crm_aho_subs', { fields: ['id', 'title', 'next_pay_on', 'amount', 'active'] }),
-    cList('crm_aho_expenses', { fields: ['id', 'title', 'due_on', 'amount', 'status'], filter: { status: { $in: ['new', 'approval', 'approved'] } } }),
-    cList('crm_aho_poa', { fields: ['id', 'to_whom', 'purpose', 'valid_until', 'status'] }),
-    cList('crm_aho_fire', { fields: ['id', 'object_name', 'tenant', 'deadline_on', 'fixed_on'] }),
-    cList('crm_aho_mail', { fields: ['id', 'subject', 'due_on', 'status'] }),
-    cList('crm_aho_fines', { fields: ['id', 'amount', 'discount_until', 'paid_on'] }),
-    cList('crm_employees', { fields: ['id', 'full_name', 'birthday', 'contract_until', 'status', 'employment_type'] }),
-    cList('crm_vacations', { fields: ['id', 'employee_id', 'start_date', 'end_date', 'kind'] }),
-    cList('crm_hr_events', { fields: ['id', 'title', 'event_date'] }),
-    cList('crm_safety', { fields: ['id', 'employee_id', 'kind', 'area', 'next_on'] }),
-    cList('crm_sout', { fields: ['id', 'workplace', 'next_on'] }),
-    cList('crm_lna', { fields: ['id', 'title', 'review_on'] }),
-    cList('crm_candidates', { fields: ['id', 'full_name', 'stage', 'interview_on', 'interview_time', 'start_on'] }),
-    cList('crm_vacancies', { fields: ['id', 'title', 'due_on', 'status'] })
+  const [user, menu] = await Promise.all([
+    ctx.api.request({url: 'auth:check'}),
+    ctx.api.request({url: 'desktopRoutes:listAccessible', params: {paginate: false}}),
   ]);
-  const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies] = r;
+  cal.me = cRows(user)[0] || {};
+  cal.groups = cal.groups || cDefaultGroups();
+  const routes = new Set();
+  function addRoutes(items) {
+    for (const route of items) {
+      routes.add(route.schemaUid);
+      if (Array.isArray(route.children)) addRoutes(route.children);
+    }
+  }
+  addRoutes(cRows(menu));
+  const allowed = {
+    contracts: routes.has('b5znz7yxpy3'), requests: routes.has('j3a32zo1jzo'),
+    tasks: routes.has('tskpage01'), payments: routes.has('payreqpage1'),
+    aho: routes.has('hometabaho1'), hr: routes.has('hrpage01') || routes.has('hometabhr01'),
+  };
+  const roles = (cal.me.roles || []).map(role => role.name);
+  const admin = roles.includes('admin') || roles.includes('root');
+  const list = (group, collection, params) => allowed[group] ? cList(collection, params) : null;
+  const r = await Promise.all([
+    list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date'] }),
+    list('contracts', 'contract_price_periods', { fields: ['id', 'contract_ref_id', 'date_from'], filter: { contract_type: 'active' } }),
+    list('requests', 'object_requests', { fields: ['id', 'title', 'object_name', 'due_date', 'status', 'responsible_id', 'author_id', 'accept_user_id', 'dept_user_id', 'dept', 'dept_due'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'dept'] } } }),
+    list('tasks', 'crm_tasks', { fields: ['id', 'title', 'due_date', 'status', 'executor_id', 'controller_id', 'author_id', 'object_name', 'done_at'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'done'] } } }),
+    list('aho', 'crm_aho_routines', { fields: ['id', 'title', 'next_on', 'period', 'active'] }),
+    list('aho', 'crm_aho_subs', { fields: ['id', 'title', 'next_pay_on', 'amount', 'active'] }),
+    list('aho', 'crm_aho_expenses', { fields: ['id', 'title', 'due_on', 'amount', 'status'], filter: { status: { $in: ['new', 'approval', 'approved'] } } }),
+    list('aho', 'crm_aho_poa', { fields: ['id', 'to_whom', 'purpose', 'valid_until', 'status'] }),
+    list('aho', 'crm_aho_fire', { fields: ['id', 'object_name', 'tenant', 'deadline_on', 'fixed_on'] }),
+    list('aho', 'crm_aho_mail', { fields: ['id', 'subject', 'due_on', 'status'] }),
+    list('aho', 'crm_aho_fines', { fields: ['id', 'amount', 'discount_until', 'paid_on'] }),
+    list('hr', 'crm_employees', { fields: ['id', 'full_name', 'birthday', 'contract_until', 'status', 'employment_type'] }),
+    list('hr', 'crm_vacations', { fields: ['id', 'employee_id', 'start_date', 'end_date', 'kind'] }),
+    list('hr', 'crm_hr_events', { fields: ['id', 'title', 'event_date'] }),
+    list('hr', 'crm_safety', { fields: ['id', 'employee_id', 'kind', 'area', 'next_on'] }),
+    list('hr', 'crm_sout', { fields: ['id', 'workplace', 'next_on'] }),
+    list('hr', 'crm_lna', { fields: ['id', 'title', 'review_on'] }),
+    list('hr', 'crm_candidates', { fields: ['id', 'full_name', 'stage', 'interview_on', 'interview_time', 'start_on'] }),
+    list('hr', 'crm_vacancies', { fields: ['id', 'title', 'due_on', 'status'] }),
+    list('requests', 'contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}),
+    allowed.requests && !admin ? cService('acts') : null,
+    allowed.payments ? cService('payments') : null,
+  ]);
+  const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies, objects, requestAccess, payments] = r;
   const me = Number(cal.me.id), items = [], avail = {};
-  const add = function(group, date, title, url, o) { if (date) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true }, o || {})); };
+  const add = function(group, date, title, url, o) { if (/^\d{4}-\d{2}-\d{2}$/.test(cD(date))) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true }, o || {})); };
   const empName = {}; (emps || []).forEach(function(e) { empName[e.id] = e.full_name; });
-  const tenantOf = {}; (contracts || []).forEach(function(c) { tenantOf[c.id] = c.tenant_name || c.object_name; });
-
-  if (contracts) { avail.contracts = 1; contracts.forEach(function(c) { add('contracts', c.termination_date, 'Расторжение: ' + (c.tenant_name || 'договор #' + c.id), P_REG + '?open=active:' + c.id, { sub: [c.object_name, c.contract_number ? '№' + c.contract_number : ''].filter(Boolean).join(' · '), canLate: false }); }); }
-  if (prices) prices.forEach(function(p) { add('contracts', p.date_from, 'Новая ставка' + (tenantOf[p.contract_ref_id] ? ': ' + tenantOf[p.contract_ref_id] : ''), P_REG + '?open=active:' + p.contract_ref_id, { canLate: false }); });
-  if (reqs) { avail.requests = 1; reqs.forEach(function(x) { add('requests', x.due_date, 'Заявка №' + x.id + ': ' + (x.title || ''), P_REQ + '?open=req:' + x.id, { sub: x.object_name, mine: Number(x.responsible_id) === me || Number(x.author_id) === me }); }); }
-  if (tasks) { avail.tasks = 1; tasks.forEach(function(x) { add('tasks', x.due_date, 'Задача №' + x.id + ': ' + (x.title || ''), P_TSK + '?open=task:' + x.id, { mine: [x.executor_id, x.controller_id, x.author_id].map(Number).indexOf(me) !== -1 }); }); }
+  const contractById = new Map((contracts || []).map(c => [Number(c.id), c]));
+  function contractEvent(contract, when, label) {
+    add('contracts', when, label + ': ' + (contract.tenant_name || 'договор №' + contract.id),
+      P_REG + '?open=active:' + Number(contract.id), {
+        sub: [contract.object_name, contract.contract_number && '№' + contract.contract_number].filter(Boolean).join(' · '),
+        canLate: false,
+      });
+  }
+  if (contracts) {
+    avail.contracts = 1;
+    for (const contract of contracts) {
+      contractEvent(contract, contract.termination_date, 'Расторжение');
+      if (!contract.termination_date || cD(contract.end_date) < cD(contract.termination_date)) {
+        contractEvent(contract, contract.end_date, 'Окончание договора');
+      }
+    }
+    for (const price of prices || []) {
+      const contract = contractById.get(Number(price.contract_ref_id));
+      if (contract) contractEvent(contract, price.date_from, 'Новая ставка');
+    }
+  }
+  if (reqs) {
+    avail.requests = 1;
+    const actor = {id: me, isAdmin: admin, isCtl: requestAccess?.me?.isCtl, depts: requestAccess?.me?.depts};
+    for (const request of reqs) {
+      if (!crmObjectRequestVisible(request, objects || [], actor)) continue;
+      const mine = [request.responsible_id, request.author_id, request.accept_user_id, request.dept_user_id]
+        .some(value => Number(value) === me);
+      add('requests', request.status === 'dept' && request.dept_due || request.due_date,
+        request.title || 'Заявка №' + request.id, P_REQ + '?open=req:' + Number(request.id),
+        {sub: [request.object_name, request.status === 'dept' && request.dept].filter(Boolean).join(' · '), mine});
+    }
+  }
+  if (tasks) {
+    avail.tasks = 1;
+    for (const task of tasks) {
+      const checking = task.status === 'done';
+      add('tasks', checking ? task.done_at : task.due_date,
+        (checking ? 'Проверить: ' : '') + (task.title || 'Задача №' + task.id),
+        P_TSK + '?open=task:' + Number(task.id),
+        {sub: task.object_name, mine: checking ? Number(task.controller_id || task.author_id) === me
+          : [task.executor_id, task.controller_id, task.author_id].some(value => Number(value) === me)});
+    }
+  }
+  if (Array.isArray(payments?.rows)) {
+    avail.payments = 1;
+    for (const row of payments.rows) {
+      if (![2, 3, 4].includes(row.status)) continue;
+      add('payments', row.due, row.purpose || 'Платёж №' + row.id, P_PAY + '?payments=' + Number(row.id),
+        {sub: [row.object, payments.statuses?.[row.status]].filter(Boolean).join(' · '), mine: row.needsAction === true});
+    }
+  }
   if (routines || exps || subs) avail.aho = 1;
   (routines || []).forEach(function(x) { if (x.active !== false && x.period !== 'daily') add('aho', x.next_on, x.title, P_AHO + '?open=routine:' + x.id, { sub: 'по регламенту' }); });
   (subs || []).forEach(function(x) { if (x.active !== false) add('aho', x.next_pay_on, 'Оплатить: ' + x.title, P_AHO + '?open=sub:' + x.id); });
@@ -115,7 +179,9 @@ async function cLoad() {
   items.forEach(function(x) { x.late = x.canLate && x.date < t; });
   cal.items = items.filter(function(x) { return x.late || x.date >= t; });
   cal.avail = avail;
-  cal.loadedAt = Date.now();
+  cal.unavailable = [allowed.payments && !payments && 'оплата',
+    allowed.requests && (!reqs || (!admin && !requestAccess)) && 'объекты',
+    allowed.tasks && !tasks && 'задачи', allowed.contracts && !contracts && 'договоры'].filter(Boolean);
 }
 
 // ---------- отрисовка ----------
@@ -124,9 +190,9 @@ function cVisible() {
 }
 function cItem(x, withDate) {
   const g = CAL_GROUPS[x.group];
-  return '<div class="cal-it' + (x.late ? ' late' : '') + '" data-url="' + cEsc(x.url) + '" style="--c:' + g.c + ';">'
+  return '<a class="cal-it' + (x.late ? ' late' : '') + '" href="' + cEsc(x.url) + '" style="--c:' + g.c + ';">'
     + (withDate ? '<span class="cal-d">' + cDM(x.date) + '</span>' : '') + '<span class="cal-t">' + cEsc(x.title) + '</span>'
-    + (x.sub ? '<span class="cal-s">' + cEsc(x.sub) + '</span>' : '') + '</div>';
+    + '<span class="cal-s">' + cEsc([g.l, x.sub].filter(Boolean).join(' · ')) + '</span></a>';
 }
 function cDayTitle(iso) {
   const n = cDays(cToday(), iso);
@@ -176,22 +242,23 @@ function cRender(slot) {
   slot.innerHTML = '<div class="cal"><div class="cal-head"><div class="cal-title">Календарь сроков</div>' + crmSettingsGear('Календарь') + ''
     + '<div class="cal-chips">' + avail.map(function(g) {
         const on = cal.groups.indexOf(g) !== -1;
-        return '<button class="cal-chip' + (on ? ' on' : '') + '" data-group="' + g + '" style="--c:' + CAL_GROUPS[g].c + ';">' + CAL_GROUPS[g].l + '</button>';
+        return '<button class="cal-chip' + (on ? ' on' : '') + '" data-group="' + g + '" aria-pressed="' + on + '" style="--c:' + CAL_GROUPS[g].c + ';">' + CAL_GROUPS[g].l + '</button>';
       }).join('') + '</div>'
-    + ((cal.avail.tasks || cal.avail.requests) ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? ' checked' : '') + '> только мои задачи и заявки</label>' : '')
+    + ((cal.avail.tasks || cal.avail.requests || cal.avail.payments) ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? ' checked' : '') + '> только с моим участием</label>' : '')
+    + '<button type="button" class="cal-chip" data-act="refresh"' + (cal.refreshing ? ' disabled' : '') + '>Обновить</button>'
     + '<div class="cal-seg">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) { return '<button data-v="' + v[0] + '"' + (cal.view === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>'; }).join('') + '</div></div>'
+    + (cal.failed ? '<div class="cal-empty" role="status">Не удалось обновить календарь.</div>' : '')
+    + (cal.unavailable.length ? '<div class="cal-empty" role="status">Не удалось полностью обновить: ' + cEsc(cal.unavailable.join(', ')) + '.</div>' : '')
     + (cal.view === 'month' ? cMonth(list) : cAgenda(list)) + '</div>';
 }
 function cWire(slot) {
   slot.addEventListener('click', function(e) {
     const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
-    const it = c('[data-url]');
-    if (it) { location.href = it.getAttribute('data-url'); return; }
     const g = c('[data-group]');
     if (g) {
       const k = g.getAttribute('data-group'), i = cal.groups.indexOf(k);
       if (i === -1) cal.groups.push(k); else cal.groups.splice(i, 1);
-      cSet('crm-cal-groups', cal.groups.join(','));
+      cSet('crm-cal-groups-v2', cal.groups.join(','));
       return cRenderAll();
     }
     const v = c('[data-v]');
@@ -200,6 +267,7 @@ function cWire(slot) {
     if (day) { cal.day = cal.day === day.getAttribute('data-day') ? null : day.getAttribute('data-day'); return cRenderAll(); }
     const a = c('[data-act]'), act = a && a.getAttribute('data-act');
     if (act === 'dayall') { cal.openDays[a.getAttribute('data-d')] = true; return cRenderAll(); }
+    if (act === 'refresh') { cRefresh(); return; }
     if (act === 'late') { cal.lateOpen = !cal.lateOpen; return cRenderAll(); }
     if (act === 'mprev' || act === 'mnext') {
       const d = new Date((cal.month || cToday().slice(0, 7)) + '-01T00:00:00'); d.setMonth(d.getMonth() + (act === 'mnext' ? 1 : -1));
@@ -208,7 +276,7 @@ function cWire(slot) {
     if (act === 'mnow') { cal.month = null; cal.day = null; return cRenderAll(); }
   });
   slot.addEventListener('change', function(e) {
-    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = e.target.checked; cSet('crm-cal-mine', cal.mine ? '1' : '0'); cRenderAll(); }
+    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = e.target.checked; cSet('crm-cal-mine-v2', cal.mine ? '1' : '0'); cRenderAll(); }
   });
 }
 function cRenderAll() {
@@ -238,7 +306,7 @@ if (!document.getElementById('crm-cal-style')) {
     .cal-day { margin-bottom:10px; min-width:0; }
     .cal-more-b { border:none; background:none; color:#1c2d58; font:inherit; font-size:12.5px; cursor:pointer; padding:2px 10px; text-decoration:underline; }
     .cal-day-h { font-size:12px; font-weight:600; color:#5b6478; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px; }
-    .cal-it { display:flex; align-items:baseline; gap:8px; padding:5px 8px 5px 10px; border-left:3px solid var(--c); border-radius:4px; cursor:pointer; margin-bottom:3px; background:#f3f5f9; }
+    .cal-it { display:flex; align-items:baseline; gap:8px; padding:5px 8px 5px 10px; border-left:3px solid var(--c); border-radius:4px; cursor:pointer; margin-bottom:3px; background:#f3f5f9; color:inherit; text-decoration:none; }
     .cal-it:hover { background:#eef2f9; }
     .cal-it.late .cal-t { color:#c23b3b; }
     .cal-d { font-variant-numeric:tabular-nums; color:#c23b3b; font-size:12px; min-width:38px; }
@@ -264,7 +332,10 @@ if (!document.getElementById('crm-cal-style')) {
     @media (max-width: 700px) {
       .cal-seg { margin-left:0; }
       .cal-cell { min-height:44px; }
-      .cal-dot { display:none; }
+      .cal-dot { font-size:0; line-height:3px; height:3px; }
+      .cal-it { flex-wrap:wrap; gap:4px 8px; }
+      .cal-t { white-space:normal; }
+      .cal-s { max-width:100%; }
       .cal-cell .cal-n::after { content:''; }
     }
   `;
@@ -272,6 +343,21 @@ if (!document.getElementById('crm-cal-style')) {
 }
 ctx.render('<div id="crm-cal" data-crm-calendar></div>');
 cRenderAll();
-cLoad().then(cRenderAll).catch(function() {
-  document.querySelectorAll('[data-crm-calendar]').forEach(function(s) { s.innerHTML = '<div class="cal"><div class="cal-empty" style="color:#c23b3b;">Не удалось загрузить календарь</div></div>'; });
-});
+async function cRefresh() {
+  if (cal.refreshing) return;
+  cal.refreshing = true;
+  cal.failed = false;
+  cRenderAll();
+  try {
+    await cLoad();
+  } catch (error) {
+    cal.items = [];
+    cal.avail = {};
+    cal.unavailable = [];
+    cal.failed = true;
+  } finally {
+    cal.refreshing = false;
+    cRenderAll();
+  }
+}
+cRefresh();

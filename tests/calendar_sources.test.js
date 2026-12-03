@@ -1,0 +1,51 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = name => fs.readFileSync(path.join(__dirname, '../src/', name), 'utf8');
+const apiData = data => ({data: {data}});
+const calls = [];
+const collections = {
+  rental_contracts: [{id: 1, tenant_name: 'Tenant', end_date: '2099-01-02'}],
+  contract_price_periods: [{contract_ref_id: 1, date_from: '2099-01-01'}, {contract_ref_id: 9, date_from: '2099-01-03'}],
+  contract_objects: [{name: 'Own', manager_user_id: 42}],
+  object_requests: [
+    {id: 2, object_name: 'Own', due_date: '2099-01-01'},
+    {id: 3, object_name: 'Other', dept: 'Allowed', dept_due: '2099-01-02', status: 'dept'},
+    {id: 4, object_name: 'Other', dept: 'Hidden', due_date: '2099-01-03'},
+  ],
+  crm_tasks: [{id: 5, due_date: '2099-01-01', executor_id: 42}],
+};
+const routes = ['j3a32zo1jzo', 'tskpage01', 'payreqpage1'];
+const calendar = source('calendar.js').split('// ---------- запуск ----------')[0];
+const context = {
+  ctx: {
+    api: {
+      request: async ({url}) => apiData(url === 'auth:check' ? {id:42} : routes.map(schemaUid => ({schemaUid}))),
+      resource: name => ({list: async () => { calls.push(name); return apiData(collections[name] || []); }}),
+    },
+  },
+  cfg: () => 30,
+  localStorage: {getItem: () => null},
+  fetch: async url => ({ok:true, json:async () => url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
+    {id:6, status:4, due:'2099-01-01', needsAction:true}, {id:7, status:5, due:'2099-01-01'},
+  ]}}),
+};
+const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible})', context);
+(async () => {
+  await app.cLoad();
+  assert.ok(!calls.includes('rental_contracts'));
+  assert.ok(!calls.includes('crm_employees'));
+  assert.deepEqual(Array.from(app.cal.items, event => event.url), [
+    '/admin/j3a32zo1jzo?open=req:2', '/admin/j3a32zo1jzo?open=req:3',
+    '/admin/tskpage01?open=task:5', '/admin/payreqpage1?payments=6',
+  ]);
+  assert.equal(app.cal.items[1].date, '2099-01-02');
+  app.cal.mine = true;
+  assert.equal(app.cVisible().length, 2);
+  routes.push('b5znz7yxpy3');
+  await app.cLoad();
+  assert.equal(app.cal.items.filter(event => event.group === 'contracts').length, 2);
+  assert.ok(!app.cal.items.some(event => event.url.endsWith('active:9')));
+})().catch(error => { console.error(error); process.exitCode = 1; });

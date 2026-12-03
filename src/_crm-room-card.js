@@ -19,7 +19,7 @@ const CRM_ROOM_CARD_CSS = `    .op-acts { display:flex; flex-wrap:wrap; gap:6px;
     .op-btn:hover { border-color:var(--brand); color:var(--brand); background:#f3f5f9; }
     .op-btn.on, .op-btn.pri { background:var(--brand); border-color:var(--brand); color:#fff; }
 `;
-const OP_CST = { '1_problem': ['Проблема', '#c23b3b'], '2_terminating': ['На расторжении', '#722ed1'], '2_docs': ['Не хватает документов', '#1c2d58'], '2_attention': ['Требует внимания', '#8a5a00'], '3_ok': ['В порядке', '#2f7d4f'] };
+const OP_CST = { '1_problem': ['Проблема', '#c23b3b'], '2_terminating': ['На расторжении', '#722ed1'], '2_changes': ['Изменения', '#1c2d58'], '2_docs': ['Не хватает документов', '#1c2d58'], '2_attention': ['Требует внимания', '#8a5a00'], '3_ok': ['В порядке', '#2f7d4f'] };
 const OP_RQST = { new: 'Новая', in_work: 'В работе', waiting: 'Ждёт', done: 'На проверке', closed: 'Закрыта', cancelled: 'Отменена' };
 const OP_REG = '/admin/b5znz7yxpy3', OP_REQ = '/admin/j3a32zo1jzo';
 function opRub(n) { return n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽'; }

@@ -71,9 +71,10 @@ function planPrice(r, per, iso) {
   const rentByLines = planLineAmount(pricedLines, 'rate');
   const roundedLines = pricedLines.reduce(function(sum, l) { return sum + Math.round(planMul(l.rate, l.area)); }, 0);
   const storedRent = plKop(rp ? rp.amount : r[baseField('rent') + '_amount']);
+  const missingBaseRent = !rp && r.base_rent_amount === null && plKop(r.base_rent_per_sqm) === null;
   const utilityByLines = planLineAmount(up ? planLines(up.rent_lines) : baseLines, 'utility_rate');
   return {
-    rent: rentByLines !== null && storedRent === roundedLines ? rentByLines : rp ? val(rp, rp.basis || 'per_sqm', rp.amount) : base('rent'),
+    rent: rentByLines !== null && (storedRent === roundedLines || missingBaseRent) ? rentByLines : rp ? val(rp, rp.basis || 'per_sqm', rp.amount) : base('rent'),
     util: utilityByLines !== null ? utilityByLines : up ? val(up, up.utility_basis || 'per_sqm', up.utility_value) : base('utility'),
     byPeriod: !!(rp || up)
   };

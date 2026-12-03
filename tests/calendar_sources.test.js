@@ -27,6 +27,7 @@ const context = {
     },
   },
   cfg: () => 30,
+  crmSettingsGear: () => "",
   localStorage: {getItem: () => null},
   fetch: async url => ({ok:true, json:async () => url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
     {id:6, status:4, due:'2099-01-01', needsAction:true}, {id:7, status:5, due:'2099-01-01'},
@@ -34,7 +35,7 @@ const context = {
     {id:9, status:4, due:'2099-01-01'},
   ]}}),
 };
-const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible})', context);
+const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible, cRender})', context);
 (async () => {
   await app.cLoad();
   assert.equal(app.cal.mine, true);
@@ -47,6 +48,16 @@ const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + cal
   ]);
   assert.equal(app.cal.items[1].date, '2099-01-02');
   assert.equal(app.cVisible().length, 5);
+  const slot = {};
+  app.cRender(slot);
+  assert.match(slot.innerHTML, /<h2 class="cal-title">Мои события/);
+  assert.match(slot.innerHTML, /aria-pressed="true"/);
+  app.cal.view = 'month';
+  app.cal.month = '2099-01';
+  app.cal.day = '2099-01-01';
+  app.cRender(slot);
+  assert.match(slot.innerHTML, /<button type="button" class="cal-cell sel"/);
+  assert.match(slot.innerHTML, /payreqpage1\?payments=6/);
   assert.ok(!app.cVisible().some(event => event.url.endsWith("payments=9")));
   app.cal.mine = false;
   assert.equal(app.cVisible().length, 6);

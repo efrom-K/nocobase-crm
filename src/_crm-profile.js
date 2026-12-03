@@ -1125,7 +1125,7 @@
       panel.innerHTML = '<div class="tk-filters"><select aria-label="Статус" data-pay-filter><option value="">Все статусы</option>'
         + stages.map(([id,name]) => '<option value="' + id + '"' + (id === filter ? ' selected' : '') + '>' + e(name) + '</option>').join('')
         + '</select><button type="button" class="tk-btn" data-pay-refresh>Обновить</button>'
-        + (canViewDashboard ? '<button type="button" class="tk-btn pri" data-pay-dashboard>Статистика</button>' : '')
+        + (canViewDashboard ? '<button type="button" class="tk-btn pri" data-pay-dashboard>Сводка</button>' : '')
         + window.crmTaskLayoutSwitch(layout) + '</div>'
         + (layout === 'list' ? renderList(items) : '<div class="kb" style="--n:'+columns.length+'" tabindex="0" role="region" aria-label="Канбан заявок">'
         + columns.map(([status,name]) => {

@@ -169,7 +169,9 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
       r.status = nextStage;
       r.localUpdated = true;
       const details = [roles.some(([,person]) => person !== user.id) ? 'действие администратора' : '', note].filter(Boolean);
-      r.history.push({date:clock(), author:user.name, authorId:user.id,
+      const date = clock();
+      if (nextStage === 6) r.closed = date;
+      r.history.push({date, fromStage:oldStatus, toStage:nextStage, author:user.name, authorId:user.id,
         text:action[oldStatus] + (details.length ? ': ' + details.join(' · ') : '')});
       db.prepare('UPDATE payments SET record=? WHERE id=?').run(JSON.stringify(r),id);
       const next = r.status === oldStatus ? [] : pending(r).map(([,person]) => person);
@@ -212,7 +214,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
         recipients = pending(r).map(([,person]) => person);
       } else throw new PaymentError(400,'Выберите действие');
       r.localUpdated = true;
-      r.history.push({date:clock(), author:user.name, text:event + '. ' + reason});
+      r.history.push({date:clock(), ...(input.action === "return" && {fromStage:input.status, toStage:r.status}), author:user.name, text:event + '. ' + reason});
       db.prepare('UPDATE payments SET record=? WHERE id=?').run(JSON.stringify(r),id);
       return {id,status:r.status,pending:recipients,message:event};
     });
@@ -295,6 +297,15 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   return { objects, routes, saveRoute, submit, act, manage, discuss, detail, file, loadSnapshot,
     browse(user) { return db.prepare('SELECT id,record FROM payments ORDER BY id DESC').all().map(unpack)
       .filter(r => canRead(r,user)).sort((a,b) => String(b.created || '').localeCompare(String(a.created || '')) || b.id - a.id)
-      .map(r => summary(r,user)); } };
+      .map(r => {
+        const row = summary(r,user);
+        if (!canViewPaymentDashboard(user)) return row;
+        const closed = r.status === 6 && (r.closed || r.history.findLast(event =>
+          event.text === 'Заявка закрыта' || /^Закрывающие документы проверены(?::|$)/.test(event.text))?.date);
+        return {...row, closed:closed || null, initialStage:r.legacyId ? null : 2,
+          transitions:r.history.filter(event => Number.isInteger(event.toStage) && event.fromStage !== event.toStage)
+            .map(({date, fromStage, toStage}) => ({date, fromStage, stage:toStage})),
+          responsibleIds:[...new Set(pending(r).map(([,id]) => id).filter(Boolean))]};
+      }); } };
 }
 module.exports = { createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE, STATUS, FILE_LABELS };

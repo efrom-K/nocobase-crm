@@ -617,7 +617,10 @@ http.createServer(async (req, res) => {
             statuses:PAYMENT_STATUS, fileLabels:PAYMENT_FILES, employees:record.canManage ? await paymentEmployees() : [],
             watchEmployees:record.canWatch ? rf.paymentObservers : [], observerExclusions }, origin);
         }
-        return send(res, 200, {rows:paymentStore().browse(actor), statuses:PAYMENT_STATUS,
+        const rows = paymentStore().browse(actor).map(({responsibleIds, ...row}) => responsibleIds
+          ? {...row, responsible:responsibleIds.map(id => rf.names[id] || 'Сотрудник № ' + id)}
+          : row);
+        return send(res, 200, {rows, statuses:PAYMENT_STATUS,
           canViewDashboard:canViewPaymentDashboard(user), canEditRoutes:!!user.isAdmin, canSubmit:!!user.isAdmin || rf.activeEmployeeIds.has(user.id)}, origin);
       }
       if (!id || fileId) throw new ApiError(404, 'Заявка не найдена');

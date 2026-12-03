@@ -36,6 +36,7 @@ for coll in ('rental_contracts', 'completed_contracts'):
 
 ENUM = [{'value': '1_problem', 'label': 'Проблема', 'color': 'red'},
         {'value': '2_attention', 'label': 'Требует внимания', 'color': 'gold'},
+        {'value': '2_changes', 'label': 'Изменения', 'color': 'blue'},
         {'value': '2_docs', 'label': 'Не хватает документов', 'color': 'blue'},
         {'value': '2_terminating', 'label': 'На расторжении', 'color': 'purple'},
         {'value': '3_ok', 'label': 'В порядке', 'color': 'green'}]

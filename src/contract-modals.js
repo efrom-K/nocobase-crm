@@ -2313,6 +2313,7 @@ const STATUS_OPTIONS = {
   contract_status: [
     { value: '3_ok', label: 'В порядке', tone: 'green' },
     { value: '2_attention', label: 'Требует внимания', tone: 'amber' },
+    { value: '2_changes', label: 'Изменения', tone: 'blue' },
     { value: '2_docs', label: 'Не хватает документов', tone: 'blue' },
     { value: '2_terminating', label: 'На расторжении', tone: 'purple' },   // ставится сам за 90 дней до даты расторжения
     { value: '1_problem', label: 'Проблема', tone: 'red' }

@@ -190,10 +190,10 @@ if (!window.__registryMenuResetBound) {
 }
 
 // фильтр по статусу (переход с дашборда «Требуют внимания»): метка над списком объектов, ✕ снимает
-const STATUS_LABELS = { '1_problem': 'Проблема', '2_terminating': 'На расторжении', '2_docs': 'Не хватает документов', '2_attention': 'Требует внимания', '3_ok': 'В порядке', 'none': 'Статус не задан', 'attention': 'Все, кроме «В порядке»' };
+const STATUS_LABELS = { '1_problem': 'Проблема', '2_terminating': 'На расторжении', '2_changes': 'Изменения', '2_docs': 'Не хватает документов', '2_attention': 'Требует внимания', '3_ok': 'В порядке', 'none': 'Статус не задан', 'attention': 'Все, кроме «В порядке»' };
 function applyStatusFilter(v, refresh) {
   const f = !v ? null : v === 'none' ? { contract_status: { $empty: true } }
-    : v === 'attention' ? { contract_status: { $in: ['1_problem', '2_terminating', '2_docs', '2_attention'] } } : { contract_status: v };
+    : v === 'attention' ? { contract_status: { $in: ['1_problem', '2_terminating', '2_changes', '2_docs', '2_attention'] } } : { contract_status: v };
   return applyExtraFilter('ozazmpm4o4v', f, 'Статус', STATUS_LABELS[v] || v, refresh);
 }
 const STAGE_LABELS = ['1. Заявка на аренду', '2. Размещение объявления', '3. Согласование условий', '4. Подписание договора', '5. Оплата счетов', '6. Финал (акт и скан)'];

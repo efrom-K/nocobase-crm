@@ -268,7 +268,7 @@ function ceoRender() {
   const head = '<div class="c-head"><div class="c-title">Сводка руководителя</div><div class="c-sub">' + now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
     + ', данные на ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + '</div><button class="c-btn" data-act="refresh">↻ Обновить</button></div>';
   // договоры и деньги
-  const stChips = [['1_problem', 'Проблема', '#c23b3b'], ['2_terminating', 'На расторжении', '#722ed1'], ['2_docs', 'Не хватает документов', '#1c2d58'], ['2_attention', 'Требует внимания', '#8a5a00'], ['3_ok', 'В порядке', '#2f7d4f']]
+  const stChips = [['1_problem', 'Проблема', '#c23b3b'], ['2_terminating', 'На расторжении', '#722ed1'], ['2_changes', 'Изменения', '#1c2d58'], ['2_docs', 'Не хватает документов', '#1c2d58'], ['2_attention', 'Требует внимания', '#8a5a00'], ['3_ok', 'В порядке', '#2f7d4f']]
     .map(function(x) { return c.status[x[0]] ? cChip(' ' + x[1], x[2], c.status[x[0]], CEO_URL.registry + '?status=' + x[0]) : ''; }).join('');
   const contracts = cCard('Аренда и договоры', CEO_URL.company,
     '<div class="c-tiles">' + cTile('Доход в месяц', cMoney(c.rentKop + c.utilKop), 'аренда ' + cMoney(c.rentKop) + '<br>сбор ' + cMoney(c.utilKop), '', CEO_URL.company)

@@ -152,6 +152,7 @@ if (!document.getElementById('cm-dash-style')) {
 const DASH_STATUS = [
   { v: '1_problem', label: 'Проблема', color: '#c23b3b' },
   { v: '2_terminating', label: 'На расторжении', color: '#722ed1' },
+  { v: '2_changes', label: 'Изменения', color: '#1c2d58' },
   { v: '2_docs', label: 'Не хватает документов', color: '#1c2d58' },
   { v: '2_attention', label: 'Требует внимания', color: '#8a5a00' },
   { v: '3_ok', label: 'В порядке', color: '#2f7d4f' },
@@ -423,6 +424,7 @@ function objectCard(o) {
   if (st['1_problem']) chips.push(dChip(' проблема', '#c23b3b', st['1_problem'], go('1_problem')));
   if (term) chips.push(dChip((term.days < 0 ? 'расторжение прошло ' + dDateTxt(term.t) : 'расторжение ' + dDateTxt(term.t)), '#722ed1', undefined, go('2_terminating')));
   else if (st['2_terminating']) chips.push(dChip(' на расторжении', '#722ed1', st['2_terminating'], go('2_terminating')));
+  if (st['2_changes']) chips.push(dChip(' изменения', '#1c2d58', st['2_changes'], go('2_changes')));
   if (st['2_docs']) chips.push(dChip(' нет документов', '#1c2d58', st['2_docs'], go('2_docs')));
   if (st['2_attention']) chips.push(dChip(' требуют внимания', '#8a5a00', st['2_attention'], go('2_attention')));
   if (noPrice) chips.push(dChip(' без цены', '#8a5a00', noPrice));

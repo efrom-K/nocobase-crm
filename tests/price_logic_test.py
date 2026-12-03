@@ -126,6 +126,11 @@ case('сбор по площадям: после периода возврат',
 case('сбор по площадям: ставки периода', MU, [P(1, '2026-10-01', None, util=999, util_basis='fixed', lines=[{'area': 100, 'rate': 100, 'utility_rate': 0}, {'area': 45, 'rate': 50, 'utility_rate': 20}])], '2026-10-02', {'utility_per_sqm': None, 'utility_amount': 900})
 case('сбор по площадям: нулевые ставки', dict(MU, area_lines=[{'area': 100, 'rate': 100, 'utility_rate': 0}]), [], '2026-10-02', {'utility_amount': 0})
 case('сбор по площадям: копейки по каждой строке', dict(MU, area_lines=[{'area': 10.05, 'rate': 1, 'utility_rate': 33.33}, {'area': 0.1, 'rate': 1, 'utility_rate': 26.75}]), [], '2026-10-02', {'utility_amount': 337.65})
+legacy_lines = dict(ML, base_rent_amount=None, rent_amount=11000)
+case('площади: пустая базовая сумма, устаревшая текущая', legacy_lines, [], '2026-10-02',
+     {'rent_amount': 12250, 'rent_per_sqm': None})
+case('площади: действующий период важнее бессрочных строк', legacy_lines,
+     [P(1, '2026-10-01', '2026-10-31', rent=750, rent_basis='fixed')], '2026-10-02', {'rent_amount': 750})
 case('площади: без периодов', ML, [], '2026-10-02', {'area_sqm': 145, 'rent_per_sqm': None, 'rent_amount': 12250, 'utility_amount': 4350})
 case('площади: период вернул 45 м² — аренда и сбор от 100 м²', ML, [P(1, '2026-10-01', None, lines=[{'area': 100, 'rate': 100}])], '2026-10-02',
      {'area_sqm': 100, 'rent_amount': 10000, 'utility_amount': 3000})

@@ -1894,7 +1894,11 @@ function compValues(comp, p, rec, iso) {
   }
   if (!p) {
     const per = comp.basePer ? numOf(rec[comp.basePer]) : null, amt = numOf(rec[comp.baseAmt]);
-    if (per === null && amt === null) return out;
+    if (per === null && amt === null) {
+      const lines = comp.key === 'rent' && areaLinesOf(rec.area_lines);
+      if (lines && lines.length) return { rent_per_sqm: null, rent_amount: areaLinesTotals(lines).rent };
+      return out;
+    }
     if (comp.perField) out[comp.perField] = per;
     out[comp.amtField] = amt;
     return out;
@@ -1930,6 +1934,10 @@ function priceLabel(p) {
   return PRICE_COMPONENTS.filter(function(c) { return c.on(p); }).map(function(c) { return c.lower + ' ' + compLabel(c, p); }).join('; ');
 }
 function baseLabel(comp, rec) {
+  if (comp.key === 'rent' && numOf(rec.base_rent_per_sqm) === null && numOf(rec.base_rent_amount) === null) {
+    const lines = areaLinesOf(rec.area_lines);
+    if (lines && lines.length) return formatNum(areaLinesTotals(lines).rent) + ' ₽ в месяц (по площадям)';
+  }
   if (comp.key === 'utility') { const u = areaLinesTotals(areaLinesOf(rec.area_lines)).utility; if (u !== null) return formatNum(u) + ' ₽ в месяц (по площадям)'; }
   const per = comp.basePer ? numOf(rec[comp.basePer]) : null, amt = numOf(rec[comp.baseAmt]);
   if (per !== null) return formatNum(per) + ' ₽ за 1 квадратный метр в месяц';
@@ -2093,11 +2101,12 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     catch (e) { listEl.innerHTML = '<span style="color:#c23b3b;font-size:12px;">Не удалось загрузить дополнительные расчёты</span>'; return; }
     renderList(); renderSummary();
     if (overlay.__cmRefreshStatus) overlay.__cmRefreshStatus();
+    return true;
   }
   overlay.__cmPricePeriods = function() { return items; };
   overlay.__cmAfterPriceChange = async function() { await applySchedule(); renderSummary(); };
-  await refresh();
-  if (type === 'active') await applySchedule();   // карточку открыли в день смены периода раньше ночного скрипта
+  const loaded = await refresh();
+  if (loaded && type === 'active') await applySchedule();   // карточку открыли в день смены периода раньше ночного скрипта
   overlay.addEventListener('input', function(e) { if (items.length && !(e.target && e.target.closest && e.target.closest('.cm-price-form'))) { renderList(); renderSummary(); } });
   if (!canEdit || !addBtn) return;
   addBtn.style.display = '';

@@ -76,7 +76,9 @@ T = TODAY.isoformat()
 contracts = jrows("select id, contract_number, object_name, area_sqm, base_area_sqm, area_lines, rent_per_sqm, rent_amount, base_rent_per_sqm, base_rent_amount, "
                   "utility_per_sqm, utility_amount, base_utility_per_sqm, base_utility_amount, deposit_amount, base_deposit_amount, total_amount from rental_contracts "
                   "where (termination_date is null or termination_date >= current_date) and (id in (select contract_ref_id from contract_price_periods where contract_type='active') "
-                  "or id in (select contract_id from contract_price_applied))")
+                  "or id in (select contract_id from contract_price_applied) "
+                  "or (base_rent_amount is null and base_rent_per_sqm is null "
+                  "and jsonb_typeof(area_lines::jsonb) = 'array' and area_lines::jsonb <> '[]'::jsonb))")
 if ONLY is not None: contracts = [c for c in contracts if c['id'] == ONLY]
 periods = {}
 for p in jrows("select id, contract_ref_id, date_from::text, date_to::text, basis, unit, amount, rent_lines, rent_on, utility_on, utility_basis, utility_value, deposit_on, deposit_value "
@@ -151,13 +153,23 @@ def target(c, iso):
             texts.append('%s по периоду %s: %s' % (title.capitalize(), prange(p), comp_label(comp, p)))
             warn.append('%s %s' % (title, comp_label(comp, p)))
         else:
-            if (base_per and c[base_per] is not None) or c[base_amt] is not None:
+            base_lines = lines_of(c.get('area_lines'))
+            line_rent = lines_totals(base_lines)[1] if key == 'rent' and base_lines and c[base_per] is None and c[base_amt] is None else None
+            if line_rent is not None:
+                new[per_f], new[amt_f] = None, line_rent
+            elif (base_per and c[base_per] is not None) or c[base_amt] is not None:
                 if per_f: new[per_f] = c[base_per]
                 new[amt_f] = c[base_amt]
                 # основная цена за метр при нескольких площадях — от площади на эту дату
                 if ea and ea[1] and base_per and c[base_per] is not None and area > 0: new[amt_f] = mul_money(c[base_per], area)
-            utility = lines_utility(lines_of(c.get('area_lines'))) if key == 'utility' else None
+            utility = lines_utility(base_lines) if key == 'utility' else None
             if utility is not None: new[per_f], new[amt_f] = None, utility
+            if line_rent is not None:
+                text = '%s по площадям: %s ₽ в месяц' % (title, fmt(line_rent))
+                sig.append('%s:lines|%s' % (key, line_rent))
+                texts.append(text)
+                warn.append(text)
+                continue
             sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', c[base_amt]))
             texts.append('%s: основное значение %s' % (title.capitalize(), base_text(comp, c)))
             warn.append('%s вернётся к основному значению %s' % (title, base_text(comp, c)))

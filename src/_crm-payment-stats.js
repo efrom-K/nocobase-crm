@@ -48,7 +48,7 @@ function paymentStats(rows, days, now, range) {
 }
 
 const paymentSummaryLabels = {
-  all: 'Новые', completed: 'Завершённые',
+  current: 'Текущие', all: 'Новые', completed: 'Завершённые',
   late: 'Просроченные', ontime: 'Непросроченные', near: 'Срок близко',
 };
 const paymentSummaryCurrent = (row) => row.status !== 6;
@@ -95,6 +95,7 @@ function paymentSummary(rows, report) {
     if (completed) add(groups, 'completed', row);
     if (!current && !closedDate) unknownClosed.push(row);
     if (current) {
+      add(groups, 'current', row);
       add(stages, 'stage:' + row.status, row);
       const due = row.due?.slice(0, 10);
       if (paymentStatsWaiting(row) && due) {
@@ -214,8 +215,6 @@ function paymentStatsDashboard() {
       .pay-stats-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); gap:12px; }
       .pay-report-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px; margin-bottom:12px; min-width:0; background:#fff; }
       .pay-chart-row { display:block; width:100%; padding:5px 0; color:#1f2433; font:inherit; text-align:left; border:none; background:none; }
-      button.pay-chart-row { cursor:pointer; }
-      button.pay-chart-row:hover, .pay-chart-row[aria-pressed=true] { color:#1c2d58; background:#eef2f9; }
       .pay-chart-label { display:flex; justify-content:space-between; gap:6px; font-size:12.5px; }
       .pay-chart-label b { white-space:nowrap; }
       .pay-chart-track { display:block; margin-top:4px; background:#eef2f9; border-radius:3px; height:7px; }
@@ -231,13 +230,12 @@ function paymentStatsDashboard() {
   }
   const periods = [[0, 'За всё время'], [7, 'За 7 дней'], [30, 'За 30 дней'], [90, 'За 90 дней']];
   let days = 30;
-  let selection = '';
   let range;
   let object = '';
   let showMoney = true;
 
   return function mount(panel, model) {
-    const {rows, statuses, renderList, bindCards, refresh, back} = model;
+    const {rows, statuses, refresh, back} = model;
     const objectNames = [...new Set(rows.map(row => row.object || 'Без объекта'))].sort((a,b) => a.localeCompare(b,'ru'));
     const filteredRows = object ? rows.filter(row => (row.object || 'Без объекта') === object) : rows;
     const report = paymentStats(filteredRows, days, new Date(), range);
@@ -246,26 +244,22 @@ function paymentStatsDashboard() {
     const {groups} = summary;
     const stages = Object.entries(statuses).filter(([id]) => id !== '0' || summary.stages.has('stage:0'));
     const objectRows = [...objects].sort(([name, a], [other, b]) => b.rows.length - a.rows.length || name.localeCompare(other, 'ru'));
-    const stageSeries = stages.map(([id, label]) => [label, summary.stages.get('stage:' + id) || paymentStatsEmpty, 'stage:' + id]);
+    const stageSeries = stages.map(([id, label]) => [label, summary.stages.get('stage:' + id) || paymentStatsEmpty]);
     const monthSeries = [...months].sort(([a], [b]) => a.localeCompare(b)).map(([month, group]) => [month, group]);
-    const group = groups.get(selection) || summary.stages.get(selection) || summary.deadlines.get(selection) || paymentStatsEmpty;
-    const title = paymentSummaryLabels[selection] || statuses[selection.slice(6)] || selection;
     const tile = (key, label) => {
       const result = groups.get(key) || paymentStatsEmpty;
-      return `<button type="button" class="tk-view${selection === key ? ' on' : ''}${key === 'overdue' && result.rows.length ? ' bad' : ''}"
-        data-pay-stat="${key}" aria-pressed="${selection === key}"><span class="l">${escape(label)}</span><b class="n">${money(result.cents)}</b><span class="l">${result.rows.length} заявок · ${['all','completed'].includes(key) ? 'За период' : 'Сейчас'}</span></button>`;
+      return `<div class="tk-view${key === 'late' && result.rows.length ? ' bad' : ''}"><span class="l">${escape(label)}</span><b class="n">${money(result.cents)}</b><span class="l">${result.rows.length} заявок · ${['all','completed'].includes(key) ? 'За период' : 'Сейчас'}</span></div>`;
     };
 
     function chart(series, emptyText) {
       if (!series.length) return '<div class="tk-empty">' + emptyText + '</div>';
       const value = (item) => showMoney ? Number(item.cents) : item.rows.length;
       const scale = series.reduce((max, [, item]) => Math.max(max, Math.abs(value(item))), 1);
-      return series.map(([label, item, key]) => {
-        const tag = key ? 'button' : 'div';
-        return `<${tag} class="pay-chart-row"${key ? ` type="button" data-pay-chart="${escape(key)}" aria-pressed="${selection === key}"` : ''}>
+      return series.map(([label, item]) => {
+        return `<div class="pay-chart-row">
           <span class="pay-chart-label"><span>${escape(label)}</span><b>${showMoney ? money(item.cents) : item.rows.length}</b></span>
           <span aria-hidden="true" class="pay-chart-track"><span class="pay-chart-bar" style="width:${Math.abs(value(item)) / scale * 100}%"></span></span>
-        </${tag}>`;
+        </div>`;
       }).join('');
     }
 
@@ -287,7 +281,6 @@ function paymentStatsDashboard() {
       <div class="tk-views">${Object.entries(paymentSummaryLabels).map(([key, label]) => tile(key, label)).join('')}</div>
       ${summary.unknownClosed ? `<p class="tk-hint">У ${summary.unknownClosed} закрытых заявок дата закрытия неизвестна.</p>` : ''}
     </section>
-    ${selection ? `<section class="pay-report-card"><h3>${escape(title)} · ${group.rows.length}</h3>${renderList(group.rows, 'Заявок в этой группе нет')}</section>` : ''}
     <section class="pay-report-card"><h3>Ответственные</h3>
       <div class="pay-stats-scroll"><table><thead><tr><th scope="col">Ответственный</th><th scope="col">Текущие</th><th scope="col">Новые</th><th scope="col">Завершённые</th></tr></thead>
       <tbody>${[...summary.people].sort(([a],[b]) => a.localeCompare(b, 'ru')).map(([name, counts]) =>
@@ -298,7 +291,7 @@ function paymentStatsDashboard() {
       <option value="count"${showMoney ? '' : ' selected'}>Количество заявок</option><option value="sum"${showMoney ? ' selected' : ''}>Сумма заявок, ₽</option></select></div>
     <div class="pay-stats-charts">
       <section class="pay-report-card"><h3>По этапам · Сейчас</h3>${chart(stageSeries, 'Этапов нет')}</section>
-      <section class="pay-report-card"><h3>Просрочка по сроку · Сейчас</h3>${chart(["Больше 30 дней", "16–30 дней", "11–15 дней", "6–10 дней", "1–5 дней"].map(key => [key, summary.deadlines.get(key) || paymentStatsEmpty, key]), "")}</section>
+      <section class="pay-report-card"><h3>Просрочка по сроку · Сейчас</h3>${chart(["Больше 30 дней", "16–30 дней", "11–15 дней", "6–10 дней", "1–5 дней"].map(key => [key, summary.deadlines.get(key) || paymentStatsEmpty]), "")}</section>
       <section class="pay-report-card"><h3>Подача по месяцам</h3>${chart(monthSeries, 'За этот период заявок нет')}</section>
     </div>
     <section class="pay-report-card"><h3>Статус · Воронка за период</h3>
@@ -362,15 +355,5 @@ function paymentStatsDashboard() {
       mount(panel, model);
       panel.querySelector('[data-pay-metric]').focus();
     };
-    panel.querySelectorAll('[data-pay-stat], [data-pay-chart]').forEach((button) => {
-      button.onclick = () => {
-        const attr = button.hasAttribute('data-pay-stat') ? 'data-pay-stat' : 'data-pay-chart';
-        const key = button.getAttribute(attr);
-        selection = selection === key ? '' : key;
-        mount(panel, model);
-        panel.querySelector('[' + attr + '="' + key + '"]').focus();
-      };
-    });
-    bindCards();
   };
 }

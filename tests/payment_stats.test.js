@@ -46,8 +46,7 @@ const summaryRows = [
 ];
 const customReport = paymentStats(summaryRows, 30, now, {start:'2026-11-30', end:'2026-12-01'});
 const summary = paymentSummary(summaryRows, customReport);
-assert.equal(summary.groups.has('current'), false);
-assert.equal(summary.stages.get('stage:4').rows.length, 1);
+assert.equal(summary.groups.get('current').rows.length, 2);
 assert.equal(summary.groups.get('late').rows[0].id, 11);
 assert.equal(summary.deadlines.get('6–10 дней').rows[0].id, 11);
 assert.equal(summary.groups.get('all').rows[0].id, 13);

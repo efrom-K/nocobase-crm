@@ -26,7 +26,7 @@ function cToken() { try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch
 function cGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function cSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не запомним — не страшно */ } }
 
-const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v2') === '1',
+const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v3') !== '0',
   refreshing: false, failed: false, groups: null, month: null, day: null, lateOpen: false, openDays: {} };
 function cDefaultGroups() {
   const saved = cGet('crm-cal-groups-v2');
@@ -62,13 +62,13 @@ async function cLoad() {
   const allowed = {
     contracts: routes.has('b5znz7yxpy3'), requests: routes.has('j3a32zo1jzo'),
     tasks: routes.has('tskpage01'), payments: routes.has('payreqpage1'),
-    aho: routes.has('hometabaho1'), hr: routes.has('hrpage01') || routes.has('hometabhr01'),
+    aho: routes.has('hometabaho1'), hr: routes.has('hometabhr01'),
   };
   const roles = (cal.me.roles || []).map(role => role.name);
   const admin = roles.includes('admin') || roles.includes('root');
   const list = (group, collection, params) => allowed[group] ? cList(collection, params) : null;
   const r = await Promise.all([
-    list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date'] }),
+    list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date', 'author_id'] }),
     list('contracts', 'contract_price_periods', { fields: ['id', 'contract_ref_id', 'date_from'], filter: { contract_type: 'active' } }),
     list('requests', 'object_requests', { fields: ['id', 'title', 'object_name', 'due_date', 'status', 'responsible_id', 'author_id', 'accept_user_id', 'dept_user_id', 'dept', 'dept_due'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'dept'] } } }),
     list('tasks', 'crm_tasks', { fields: ['id', 'title', 'due_date', 'status', 'executor_id', 'controller_id', 'author_id', 'object_name', 'done_at'], filter: { status: { $in: ['new', 'in_work', 'waiting', 'done'] } } }),
@@ -87,20 +87,24 @@ async function cLoad() {
     list('hr', 'crm_lna', { fields: ['id', 'title', 'review_on'] }),
     list('hr', 'crm_candidates', { fields: ['id', 'full_name', 'stage', 'interview_on', 'interview_time', 'start_on'] }),
     list('hr', 'crm_vacancies', { fields: ['id', 'title', 'due_on', 'status'] }),
-    list('requests', 'contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}),
-    allowed.requests && !admin ? cService('acts') : null,
+    (allowed.requests || allowed.contracts) ? cList('contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}) : null,
+    allowed.requests ? cService('acts') : null,
     allowed.payments ? cService('payments') : null,
   ]);
   const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies, objects, requestAccess, payments] = r;
   const me = Number(cal.me.id), items = [], avail = {};
-  const add = function(group, date, title, url, o) { if (/^\d{4}-\d{2}-\d{2}$/.test(cD(date))) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true }, o || {})); };
+  const add = function(group, date, title, url, o) { if (/^\d{4}-\d{2}-\d{2}$/.test(cD(date))) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true,
+    mine: !['aho', 'hr'].includes(group) || roles.includes(group) }, o || {})); };
   const empName = {}; (emps || []).forEach(function(e) { empName[e.id] = e.full_name; });
   const contractById = new Map((contracts || []).map(c => [Number(c.id), c]));
+  const assignedObjects = new Set((objects || []).filter(object =>
+    [object.manager_user_id, object.senior_user_id].some(value => Number(value) === me)).map(object => object.name));
   function contractEvent(contract, when, label) {
     add('contracts', when, label + ': ' + (contract.tenant_name || 'договор №' + contract.id),
       P_REG + '?open=active:' + Number(contract.id), {
         sub: [contract.object_name, contract.contract_number && '№' + contract.contract_number].filter(Boolean).join(' · '),
         canLate: false,
+        mine: roles.includes('contract_registry_clerk') || Number(contract.author_id) === me || assignedObjects.has(contract.object_name),
       });
   }
   if (contracts) {
@@ -121,8 +125,7 @@ async function cLoad() {
     const actor = {id: me, isAdmin: admin, isCtl: requestAccess?.me?.isCtl, depts: requestAccess?.me?.depts};
     for (const request of reqs) {
       if (!crmObjectRequestVisible(request, objects || [], actor)) continue;
-      const mine = [request.responsible_id, request.author_id, request.accept_user_id, request.dept_user_id]
-        .some(value => Number(value) === me);
+      const mine = crmObjectRequestVisible(request, objects || [], {id: me, depts: actor.depts});
       add('requests', request.status === 'dept' && request.dept_due || request.due_date,
         request.title || 'Заявка №' + request.id, P_REQ + '?open=req:' + Number(request.id),
         {sub: [request.object_name, request.status === 'dept' && request.dept].filter(Boolean).join(' · '), mine});
@@ -144,7 +147,7 @@ async function cLoad() {
     for (const row of payments.rows) {
       if (![2, 3, 4].includes(row.status)) continue;
       add('payments', row.due, row.purpose || 'Платёж №' + row.id, P_PAY + '?payments=' + Number(row.id),
-        {sub: [row.object, payments.statuses?.[row.status]].filter(Boolean).join(' · '), mine: row.needsAction === true});
+        {sub: [row.object, payments.statuses?.[row.status]].filter(Boolean).join(' · '), mine: row.needsAction === true || row.isAuthor === true});
     }
   }
   if (routines || exps || subs) avail.aho = 1;
@@ -191,13 +194,15 @@ function cVisible() {
 function cItem(x, withDate) {
   const g = CAL_GROUPS[x.group];
   return '<a class="cal-it' + (x.late ? ' late' : '') + '" href="' + cEsc(x.url) + '" style="--c:' + g.c + ';">'
-    + (withDate ? '<span class="cal-d">' + cDM(x.date) + '</span>' : '') + '<span class="cal-t">' + cEsc(x.title) + '</span>'
-    + '<span class="cal-s">' + cEsc([g.l, x.sub].filter(Boolean).join(' · ')) + '</span></a>';
+    + (withDate ? '<time class="cal-d" datetime="' + cEsc(x.date) + '">' + cDM(x.date) + '</time>' : '')
+    + '<span class="cal-copy"><span class="cal-t">' + cEsc(x.title) + '</span>'
+    + '<span class="cal-s">' + cEsc([g.l, x.sub].filter(Boolean).join(' · ')) + '</span></span></a>';
 }
 function cDayTitle(iso) {
   const n = cDays(cToday(), iso);
-  const wd = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][new Date(iso + 'T00:00:00').getDay()];
-  return n === 0 ? 'Сегодня' : n === 1 ? 'Завтра' : wd + ', ' + cDM(iso);
+  const date = new Date(iso + 'T00:00:00');
+  const label = date.toLocaleDateString('ru-RU', {weekday: 'short', day: 'numeric', month: 'long'});
+  return n === 0 ? 'Сегодня, ' + cDM(iso) : n === 1 ? 'Завтра, ' + cDM(iso) : label;
 }
 function cByDate(list) {
   const by = {};
@@ -209,12 +214,13 @@ function cAgenda(list) {
   const late = list.filter(function(x) { return x.late; }).sort(function(a, b) { return a.date.localeCompare(b.date); });
   const by = cByDate(list.filter(function(x) { return !x.late && x.date <= until; }));
   const days = Object.keys(by).sort();
-  return (late.length ? '<div class="cal-late"><button class="cal-late-h" data-act="late">⚠ Просрочено: ' + late.length + ' <span>' + (cal.lateOpen ? 'скрыть' : 'показать') + '</span></button>'
+  return (late.length ? '<div class="cal-late"><button class="cal-late-h" data-act="late" aria-expanded="' + cal.lateOpen + '">Просрочено: ' + late.length + ' <span>' + (cal.lateOpen ? 'скрыть' : 'показать') + '</span></button>'
       + (cal.lateOpen ? late.map(function(x) { return cItem(x, true); }).join('') : '') + '</div>' : '')
     + (days.length ? '<div class="cal-days">' + days.map(function(d) {
-        const its = by[d], all = cal.openDays[d] || its.length <= CAL_DAY_MAX + 1;
-        return '<div class="cal-day"><div class="cal-day-h">' + cDayTitle(d) + '</div>' + (all ? its : its.slice(0, CAL_DAY_MAX)).map(function(x) { return cItem(x, false); }).join('')
-          + (all ? '' : '<button class="cal-more-b" data-act="dayall" data-d="' + d + '">ещё ' + (its.length - CAL_DAY_MAX) + '</button>') + '</div>';
+        const its = by[d], all = cal.openDays[d] || its.length <= CAL_DAY_MAX;
+        return '<section class="cal-day"><h3 class="cal-day-h"><time datetime="' + d + '">' + cDayTitle(d) + '</time></h3>'
+          + '<div class="cal-day-events">' + (all ? its : its.slice(0, CAL_DAY_MAX)).map(function(x) { return cItem(x, false); }).join('')
+          + (all ? '' : '<button type="button" class="cal-more-b" data-act="dayall" data-d="' + d + '">Показать ещё ' + (its.length - CAL_DAY_MAX) + '</button>') + '</div></section>';
       }).join('') + '</div>'
       : '<div class="cal-empty">В ближайшие ' + CAL_AHEAD + ' дней сроков нет</div>');
 }
@@ -222,31 +228,36 @@ function cMonth(list) {
   const t = cToday(), m = cal.month || t.slice(0, 7);
   const first = new Date(m + '-01T00:00:00'), shift = (first.getDay() + 6) % 7;
   const start = cAdd(m + '-01', -shift);
-  const by = cByDate(list.filter(function(x) { return !x.late; }));
+  const by = cByDate(list);
   const name = first.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
   let cells = '';
   for (let i = 0; i < 42; i++) {
     const d = cAdd(start, i), its = by[d] || [];
     if (i === 35 && d.slice(0, 7) !== m) break;   // шестая неделя целиком из следующего месяца — не рисуем
-    cells += '<div class="cal-cell' + (d.slice(0, 7) !== m ? ' out' : '') + (d === t ? ' today' : '') + (d === cal.day ? ' sel' : '') + '" data-day="' + d + '"><div class="cal-n">' + Number(d.slice(8)) + '</div>'
-      + its.slice(0, 3).map(function(x) { return '<div class="cal-dot" style="--c:' + CAL_GROUPS[x.group].c + ';">' + cEsc(x.title) + '</div>'; }).join('')
-      + (its.length > 3 ? '<div class="cal-more">ещё ' + (its.length - 3) + '</div>' : '') + '</div>';
+    cells += '<button type="button" class="cal-cell' + (d.slice(0, 7) !== m ? ' out' : '') + (d === t ? ' today' : '') + (d === cal.day ? ' sel' : '') + '" data-day="' + d
+      + '" aria-pressed="' + (d === cal.day) + '" aria-label="' + cEsc(cDayTitle(d) + ', событий: ' + its.length) + '">'
+      + '<span class="cal-cell-top"><span class="cal-n">' + Number(d.slice(8)) + '</span>'
+      + (its.length ? '<span class="cal-count">' + its.length + '</span>' : '') + '</span>'
+      + its.slice(0, 2).map(function(x) { return '<span class="cal-dot" style="--c:' + CAL_GROUPS[x.group].c + ';">' + cEsc(x.title) + '</span>'; }).join('')
+      + '</button>';
   }
-  const sel = cal.day && by[cal.day] ? '<div class="cal-day" style="margin-top:10px;"><div class="cal-day-h">' + cDayTitle(cal.day) + '</div>' + by[cal.day].map(function(x) { return cItem(x, false); }).join('') + '</div>' : '';
-  return '<div class="cal-mh"><button data-act="mprev">‹</button><b>' + name.charAt(0).toUpperCase() + name.slice(1) + '</b><button data-act="mnext">›</button>' + (m !== t.slice(0, 7) ? '<button data-act="mnow" class="cal-link">сегодня</button>' : '') + '</div>'
+  const sel = cal.day ? '<section class="cal-day cal-month-day"><h3 class="cal-day-h">' + cDayTitle(cal.day) + '</h3><div class="cal-day-events">'
+    + ((by[cal.day] || []).map(x => cItem(x, false)).join('') || '<div class="cal-empty">На этот день событий нет</div>') + '</div></section>' : '';
+  return '<div class="cal-mh"><button type="button" data-act="mprev" aria-label="Предыдущий месяц">‹</button><b>' + name.charAt(0).toUpperCase() + name.slice(1) + '</b><button type="button" data-act="mnext" aria-label="Следующий месяц">›</button>' + (m !== t.slice(0, 7) ? '<button data-act="mnow" class="cal-link">Сегодня</button>' : '') + '</div>'
     + '<div class="cal-grid">' + ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(function(w) { return '<div class="cal-wd">' + w + '</div>'; }).join('') + cells + '</div>' + sel;
 }
 function cRender(slot) {
   if (!cal.items) { slot.innerHTML = '<div class="cal"><div class="cal-empty">Загрузка календаря…</div></div>'; return; }
   const list = cVisible(), avail = Object.keys(CAL_GROUPS).filter(function(g) { return cal.avail[g]; });
-  slot.innerHTML = '<div class="cal"><div class="cal-head"><div class="cal-title">Календарь сроков</div>' + crmSettingsGear('Календарь') + ''
-    + '<div class="cal-chips">' + avail.map(function(g) {
+  slot.innerHTML = '<div class="cal"><div class="cal-head"><div class="cal-heading"><h2 class="cal-title">' + (cal.mine ? 'Мои события' : 'Все доступные события') + '</h2>' + crmSettingsGear('Календарь') + '</div>'
+    + '<div class="cal-seg" aria-label="Вид календаря">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) {
+      return '<button type="button" data-v="' + v[0] + '" aria-pressed="' + (cal.view === v[0]) + '"' + (cal.view === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>';
+    }).join('') + '</div></div><div class="cal-tools"><div class="cal-chips" aria-label="Источники событий">' + avail.map(function(g) {
         const on = cal.groups.indexOf(g) !== -1;
         return '<button class="cal-chip' + (on ? ' on' : '') + '" data-group="' + g + '" aria-pressed="' + on + '" style="--c:' + CAL_GROUPS[g].c + ';">' + CAL_GROUPS[g].l + '</button>';
       }).join('') + '</div>'
-    + ((cal.avail.tasks || cal.avail.requests || cal.avail.payments) ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? ' checked' : '') + '> только с моим участием</label>' : '')
-    + '<button type="button" class="cal-chip" data-act="refresh"' + (cal.refreshing ? ' disabled' : '') + '>Обновить</button>'
-    + '<div class="cal-seg">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) { return '<button data-v="' + v[0] + '"' + (cal.view === v[0] ? ' class="on"' : '') + '>' + v[1] + '</button>'; }).join('') + '</div></div>'
+    + (avail.length ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? '' : ' checked') + '> Все доступные события</label>' : '')
+    + '<button type="button" class="cal-chip cal-refresh" data-act="refresh"' + (cal.refreshing ? ' disabled' : '') + '>Обновить</button></div>'
     + (cal.failed ? '<div class="cal-empty" role="status">Не удалось обновить календарь.</div>' : '')
     + (cal.unavailable.length ? '<div class="cal-empty" role="status">Не удалось полностью обновить: ' + cEsc(cal.unavailable.join(', ')) + '.</div>' : '')
     + (cal.view === 'month' ? cMonth(list) : cAgenda(list)) + '</div>';
@@ -264,7 +275,13 @@ function cWire(slot) {
     const v = c('[data-v]');
     if (v) { cal.view = v.getAttribute('data-v'); cSet('crm-cal-view', cal.view); return cRenderAll(); }
     const day = c('[data-day]');
-    if (day) { cal.day = cal.day === day.getAttribute('data-day') ? null : day.getAttribute('data-day'); return cRenderAll(); }
+    if (day) {
+      const date = day.getAttribute('data-day');
+      cal.day = cal.day === date ? null : date;
+      cRenderAll();
+      slot.querySelector('[data-day="' + date + '"]')?.focus();
+      return;
+    }
     const a = c('[data-act]'), act = a && a.getAttribute('data-act');
     if (act === 'dayall') { cal.openDays[a.getAttribute('data-d')] = true; return cRenderAll(); }
     if (act === 'refresh') { cRefresh(); return; }
@@ -276,7 +293,7 @@ function cWire(slot) {
     if (act === 'mnow') { cal.month = null; cal.day = null; return cRenderAll(); }
   });
   slot.addEventListener('change', function(e) {
-    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = e.target.checked; cSet('crm-cal-mine-v2', cal.mine ? '1' : '0'); cRenderAll(); }
+    if (e.target.getAttribute('data-act') === 'mine') { cal.mine = !e.target.checked; cSet('crm-cal-mine-v3', cal.mine ? '1' : '0'); cRenderAll(); }
   });
 }
 function cRenderAll() {
@@ -293,50 +310,63 @@ if (!document.getElementById('crm-cal-style')) {
   st.textContent = `
     .cal { color:#1f2433; font-size:14px; }
     [aria-label="Открыть ИИ-чат"] { display:none !important; }
-    .cal-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
-    .cal-title { font-size:18px; font-weight:700; margin-right:6px; }
-    .cal-chips { display:flex; gap:6px; flex-wrap:wrap; }
-    .cal-chip { border:1px solid #c3cad8; background:#fff; border-radius:14px; padding:3px 11px; font:inherit; font-size:12.5px; cursor:pointer; color:#5b6478; }
-    .cal-chip.on { border-color:var(--c); color:var(--c); background:#fff; font-weight:600; box-shadow:inset 0 0 0 1px var(--c); }
-    .cal-mine { font-size:12.5px; color:#3a4256; display:flex; align-items:center; gap:5px; cursor:pointer; }
-    .cal-seg { margin-left:auto; display:flex; gap:2px; background:#f3f5f9; border-radius:6px; padding:2px; }
-    .cal-seg button { border:none; background:transparent; padding:4px 12px; border-radius:5px; font:inherit; font-size:13px; cursor:pointer; color:#3a4256; }
-    .cal-seg button.on { background:#fff; color:#1f2433; font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
-    .cal-days { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:4px 20px; align-items:start; }
-    .cal-day { margin-bottom:10px; min-width:0; }
-    .cal-more-b { border:none; background:none; color:#1c2d58; font:inherit; font-size:12.5px; cursor:pointer; padding:2px 10px; text-decoration:underline; }
-    .cal-day-h { font-size:12px; font-weight:600; color:#5b6478; text-transform:uppercase; letter-spacing:.03em; margin-bottom:4px; }
-    .cal-it { display:flex; align-items:baseline; gap:8px; padding:5px 8px 5px 10px; border-left:3px solid var(--c); border-radius:4px; cursor:pointer; margin-bottom:3px; background:#f3f5f9; color:inherit; text-decoration:none; }
-    .cal-it:hover { background:#eef2f9; }
-    .cal-it.late .cal-t { color:#c23b3b; }
-    .cal-d { font-variant-numeric:tabular-nums; color:#c23b3b; font-size:12px; min-width:38px; }
-    .cal-t { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .cal-s { color:#5b6478; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .cal-late { margin-bottom:12px; }
-    .cal-late-h { border:1px solid #e7b9b9; background:#f9e6e6; color:#c23b3b; border-radius:6px; padding:5px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; margin-bottom:6px; }
-    .cal-late-h span { font-weight:400; text-decoration:underline; margin-left:6px; }
-    .cal-empty { color:#8a92a3; padding:16px 0; text-align:center; }
-    .cal-mh { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
-    .cal-mh button { border:1px solid #c3cad8; background:#fff; border-radius:6px; padding:2px 10px; font:inherit; cursor:pointer; }
+    .cal-head, .cal-tools, .cal-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .cal-head { justify-content:space-between; margin-bottom:12px; }
+    .cal-tools { padding:0 0 16px; margin-bottom:16px; border-bottom:1px solid #dfe3ec; gap:8px 16px; }
+    .cal-title { margin:0; color:#1c2d58; font-size:20px; font-weight:700; line-height:1.35; }
+    .cal-chips { display:flex; gap:8px; flex-wrap:wrap; }
+    .cal-chip, .cal-seg button, .cal-mh button { min-height:36px; border:1px solid #c3cad8; background:#fff; border-radius:6px; padding:4px 12px; font:inherit; font-size:13px; cursor:pointer; color:#3a4256; }
+    .cal-chip.on { background:#f3f5f9; color:#1c2d58; font-weight:600; }
+    .cal-chip[data-group]::before { content:''; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--c); vertical-align:1px; }
+    .cal-chip[data-group]:not(.on)::before { opacity:.35; }
+    .cal-refresh:disabled { opacity:.65; cursor:default; }
+    .cal-mine { color:#3a4256; display:flex; align-items:center; gap:8px; min-height:36px; cursor:pointer; }
+    .cal-mine input { accent-color:#1c2d58; }
+    .cal-seg { display:flex; gap:4px; background:#f3f5f9; border-radius:8px; padding:4px; }
+    .cal-seg button { background:transparent; border-color:transparent; }
+    .cal-seg button.on { background:#fff; color:#1c2d58; font-weight:600; border-color:#dfe3ec; }
+    .cal-days, .cal-late { max-width:1100px; }
+    .cal-day { display:grid; grid-template-columns:144px minmax(0,1fr); align-items:start; gap:12px; min-width:0; padding:12px 0; border-top:1px solid #dfe3ec; }
+    .cal-days .cal-day:first-child { border-top:0; padding-top:0; }
+    .cal-day-h { font-size:15px; font-weight:700; color:#1c2d58; margin:8px 0 0; }
+    .cal-day-events { display:grid; gap:8px; min-width:0; }
+    .cal-more-b { justify-self:start; border:none; background:none; color:#1c2d58; font:inherit; font-size:13px; cursor:pointer; min-height:36px; padding:4px 8px; text-decoration:underline; }
+    .cal-it { display:flex; align-items:flex-start; gap:12px; min-width:0; padding:8px 12px; border:1px solid #e7ebf3; border-left:3px solid var(--c); border-radius:6px; cursor:pointer; background:#f8f9fc; color:inherit; text-decoration:none; }
+    .cal-it:hover { background:#eef2f9; color:#1c2d58; }
+    .cal-copy { display:grid; gap:4px; min-width:0; }
+    .cal-d { font-variant-numeric:tabular-nums; color:#a83232; font-size:13px; min-width:40px; }
+    .cal-t { font-weight:600; line-height:1.4; overflow-wrap:anywhere; }
+    .cal-s { color:#505d74; font-size:13px; line-height:1.35; overflow-wrap:anywhere; }
+    .cal-late { margin-bottom:16px; }
+    .cal-late .cal-it { margin-bottom:8px; }
+    .cal-late-h { min-height:36px; border:1px solid #e7b9b9; background:#f9eded; color:#a83232; border-radius:6px; padding:4px 12px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; margin-bottom:8px; }
+    .cal-late-h span { font-weight:500; text-decoration:underline; margin-left:8px; }
+    .cal-empty { color:#505d74; padding:16px 0; text-align:center; }
+    .cal-mh { display:flex; align-items:center; gap:8px; margin-bottom:12px; color:#1c2d58; }
+    .cal-mh button { min-width:36px; }
     .cal-mh .cal-link { border:none; color:#1c2d58; text-decoration:underline; }
-    .cal-grid { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); border-top:1px solid #dfe3ec; border-left:1px solid #dfe3ec; }
-    .cal-wd { font-size:11.5px; color:#5b6478; padding:4px 6px; border-right:1px solid #dfe3ec; border-bottom:1px solid #dfe3ec; background:#f3f5f9; }
-    .cal-cell { min-height:78px; padding:3px 4px; border-right:1px solid #dfe3ec; border-bottom:1px solid #dfe3ec; cursor:pointer; min-width:0; }
-    .cal-cell:hover { background:#eef2f9; }
-    .cal-cell.out { background:#f3f5f9; color:#8a92a3; }
-    .cal-cell.sel { background:#eef2f9; }
-    .cal-cell.today .cal-n { background:#1c2d58; color:#fff; border-radius:10px; padding:0 6px; display:inline-block; }
-    .cal-n { font-size:12px; font-weight:600; margin-bottom:2px; }
-    .cal-dot { font-size:11px; line-height:15px; border-left:3px solid var(--c); padding-left:4px; margin-bottom:1px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#3a4256; }
-    .cal-more { font-size:11px; color:#5b6478; }
-    @media (max-width: 700px) {
-      .cal-seg { margin-left:0; }
-      .cal-cell { min-height:44px; }
-      .cal-dot { font-size:0; line-height:3px; height:3px; }
-      .cal-it { flex-wrap:wrap; gap:4px 8px; }
-      .cal-t { white-space:normal; }
-      .cal-s { max-width:100%; }
-      .cal-cell .cal-n::after { content:''; }
+    .cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-top:1px solid #dfe3ec; border-left:1px solid #dfe3ec; }
+    .cal-wd { font-size:13px; font-weight:600; color:#505d74; padding:8px; border-right:1px solid #dfe3ec; border-bottom:1px solid #dfe3ec; background:#f3f5f9; }
+    .cal-cell { min-height:88px; padding:4px 8px; display:flex; flex-direction:column; gap:4px; border:0; border-right:1px solid #dfe3ec; border-bottom:1px solid #dfe3ec; background:#fff; cursor:pointer; min-width:0; text-align:left; color:#1f2433; font:inherit; }
+    .cal-cell.out { background:#f8f9fc; color:#68748a; }
+    .cal-cell:hover, .cal-cell.sel { background:#eef2f9; }
+    .cal-cell-top { display:flex; width:100%; align-items:center; justify-content:space-between; gap:4px; }
+    .cal-cell.today .cal-n { background:#1c2d58; color:#fff; border-radius:6px; }
+    .cal-n { font-size:13px; font-weight:700; padding:2px 4px; }
+    .cal-count { font-size:12px; color:#505d74; background:#e9edf5; border-radius:4px; padding:0 4px; }
+    .cal-dot { width:100%; font-size:12px; line-height:16px; border-left:2px solid var(--c); padding-left:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#3a4256; box-sizing:border-box; }
+    .cal-month-day { max-width:1100px; margin-top:16px; }
+    .cal button:focus-visible, .cal a:focus-visible, .cal input:focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
+    @media (max-width:700px) {
+      .cal-head { align-items:flex-start; }
+      .cal-title { font-size:18px; }
+      .cal-chip, .cal-seg button, .cal-mh button { min-height:44px; }
+      .cal-day { grid-template-columns:minmax(0,1fr); gap:8px; }
+      .cal-day-h { margin:0; }
+      .cal-wd { padding:4px; text-align:center; }
+      .cal-cell { min-height:52px; padding:4px; }
+      .cal-cell-top { flex-direction:column; gap:2px; }
+      .cal-dot { display:none; }
     }
   `;
   document.head.appendChild(st);

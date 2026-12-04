@@ -4,7 +4,7 @@ if (!document.getElementById('cm-reg-search-style')) {
   style.id = 'cm-reg-search-style';
   style.textContent = `
     .cm-reg-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
-    #global-search-input { flex:1 1 240px; min-width:0; max-width:420px; min-height:38px; border-color:#c3cad8; border-radius:6px; }
+    #global-search-input { flex:1 1 240px; min-width:0; max-width:420px; min-height:38px; appearance:none; padding:6px 12px; border:1px solid #c3cad8; border-radius:6px; }
     .cm-reg-create { display:flex; flex-wrap:wrap; gap:8px; }
     .cm-reg-create button { min-height:38px; border:1px solid #c3cad8; background:#fff; color:#1c2d58; border-radius:6px; padding:6px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
     .cm-reg-create #cm-create-btn { border-color:#1c2d58; background:#1c2d58; color:#fff; }

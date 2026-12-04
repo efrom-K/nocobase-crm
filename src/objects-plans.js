@@ -43,7 +43,12 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-cap { font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:#5b6478; }
     /* объекты */
     #crm-objplan .op-objs { padding:12px 8px 8px; position:sticky; top:8px; max-height:calc(100vh - 150px); overflow:auto; }
-    #crm-objplan .op-objs .op-cap { padding:0 8px 8px; }
+    #crm-objplan .op-objs summary { cursor:pointer; padding:0 8px 8px; color:var(--brand); font-weight:650; overflow-wrap:anywhere; }
+    #crm-objplan .op-objs:not([open]) summary { padding-bottom:0; }
+    #crm-objplan .op-objs summary small { font-size:12px; color:var(--muted); font-weight:500; }
+    #crm-objplan .op-objs .op-obj { width:100%; border:0; background:transparent; color:inherit; font:inherit; text-align:left; }
+    #crm-objplan .op-objs .op-obj:hover { background:var(--soft); }
+    #crm-objplan .op-objs .op-obj.on { background:var(--brand); color:#fff; }
     #crm-objplan .op-search { width:100%; box-sizing:border-box; border:1px solid var(--line); background:var(--soft); border-radius:7px; padding:6px 10px; font:inherit; font-size:13px; color:var(--ink); margin-bottom:6px; }
     #crm-objplan .op-search:focus { outline:none; border-color:var(--brand); background:#fff; }
     #crm-objplan .op-obj { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 10px; border-radius:7px; cursor:pointer; font-weight:500; }
@@ -98,6 +103,7 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-detail p, #crm-objplan .op-map-empty p { line-height:1.5; }
     #crm-objplan .op-map-note, #crm-objplan .op-map-count { font-size:11px; color:var(--muted); line-height:1.5; }
     #crm-objplan .op-map-count { padding:10px 8px 2px; border-top:1px solid #edf0f5; margin:4px 0 0; }
+    #crm-objplan .op-map-card { grid-column:3; grid-row:1; }
     #crm-objplan .op-map-facts { display:flex; gap:26px; padding:14px 0; margin:14px 0 0; border-top:1px solid #edf0f5; color:var(--muted); font-size:11px; }
     #crm-objplan .op-map-facts b { display:block; color:var(--ink); font-size:19px; }
     #crm-objplan .op-map-directions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 14px; }
@@ -109,7 +115,7 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-plans:hover { background:var(--brand2); color:#fff; }
     #crm-objplan .op-map-plans span { margin-left:auto; }
     @media(max-width:1100px) { #crm-objplan .op-map-wrap { grid-template-columns:234px minmax(0,1fr) 250px; gap:12px; padding:14px; } #crm-objplan .op-route { left:260px; right:276px; top:14px; } #crm-objplan .op-map-detail { padding:16px; } }
-    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:260px; flex:none; } #crm-objplan .op-map-center { position:relative; height:460px; flex:none; order:2; } #crm-objplan .op-map-card { max-height:none; order:3; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
+    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:260px; flex:none; } #crm-objplan .op-map-center { grid-column:2; grid-row:1; position:relative; height:460px; flex:none; order:2; } #crm-objplan .op-map-card { max-height:none; order:3; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
     /* шапка */
     #crm-objplan .op-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:10px; }
     #crm-objplan .op-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-size:20px; font-weight:650; line-height:1.25; color:#1c2d58; margin-right:4px; }
@@ -227,7 +233,52 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-canvas:not(.edit) svg .op-stair[data-go] { pointer-events:auto; cursor:pointer; }
     #crm-objplan .op-canvas.tool, #crm-objplan .op-canvas.tool svg .op-room, #crm-objplan .op-canvas.tool svg .op-it { cursor:crosshair; }
     @media (max-width: 1250px) { #crm-objplan .op-wrap { grid-template-columns:200px minmax(0,1fr); } #crm-objplan .op-side { grid-column:1 / -1; position:static; max-height:none; } }
-    @media (max-width: 800px) { #crm-objplan .op-wrap { grid-template-columns:1fr; } #crm-objplan .op-objs { position:static; max-height:240px; } }
+    #crm-objplan .op-room-link { padding:0; border:0; background:none; color:var(--brand); font:inherit; font-weight:700; cursor:pointer; text-align:left; }
+    #crm-objplan :is(button, summary):focus-visible { outline:2px solid var(--brand2); outline-offset:2px; }
+    #crm-objplan .op-jump, #crm-objplan .op-touch-hint { display:none; }
+    @media (max-width: 800px) {
+      #crm-objplan .op-wrap { grid-template-columns:minmax(0,1fr); gap:10px; }
+      #crm-objplan .op-objs { position:static; max-height:240px; }
+      #crm-objplan .op-objs .op-obj, #crm-objplan .op-search { min-height:40px; }
+      #crm-objplan .op-map-detail { padding:14px; }
+      #crm-objplan .op-map-photo { height:100px; }
+      #crm-objplan .op-map-facts { flex-wrap:wrap; gap:8px 18px; padding:8px 0; margin-top:8px; }
+      #crm-objplan .op-map-directions { margin-top:8px; margin-bottom:0; }
+      #crm-objplan .op-head { position:relative; gap:8px; }
+      #crm-objplan .op-head .op-title { flex-basis:100%; order:-1; overflow-wrap:anywhere; }
+      #crm-objplan .op-head .op-title small, #crm-objplan .op-head .op-grow { display:none; }
+      #crm-objplan .op-seg, #crm-objplan .op-status [data-st="hint"], #crm-objplan .op-side { min-width:0; }
+      #crm-objplan .op-seg button, #crm-objplan .op-btn { min-height:40px; height:auto; white-space:normal; overflow-wrap:anywhere; }
+      #crm-objplan .op-btn { max-width:100%; padding:6px 10px; }
+      #crm-objplan .op-menu-w { position:static; }
+      #crm-objplan .op-menu { min-width:0; width:auto; left:0; right:0; top:100%; }
+      #crm-objplan .op-grp { min-width:0; }
+      #crm-objplan .op-status [data-st="hint"] { flex-basis:100%; overflow-wrap:anywhere; }
+      #crm-objplan .op-status.view-2d .op-desktop-hint { display:none; }
+      #crm-objplan .op-status.view-2d .op-touch-hint { display:inline; }
+      #crm-objplan .op-stage:not(.edit) { height:clamp(300px, 52dvh, 470px); min-height:0; }
+      #crm-objplan .op-stage.edit { min-height:550px; }
+      #crm-objplan .op-zoom .op-tb { width:40px; height:40px; }
+      #crm-objplan .op-legend { right:10px; gap:4px 10px; padding:5px 8px; }
+      #crm-objplan .op-side, #crm-objplan .op-tbl, #crm-objplan .op-stage, #crm-objplan .op-wrap { scroll-margin-top:72px; }
+      #crm-objplan .op-jump:not([hidden]) { display:inline-flex; }
+      #crm-objplan .op-side .op-jump { margin-top:12px; }
+      #crm-objplan .op-side, #crm-objplan .op-obj, #crm-objplan .op-chip { overflow-wrap:anywhere; }
+      #crm-objplan .op-tbl { padding:10px 12px; }
+      #crm-objplan .op-tbl-h .op-t-title { flex-basis:100%; }
+      #crm-objplan .op-t, #crm-objplan .op-t tbody { display:block; }
+      #crm-objplan .op-t thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      #crm-objplan .op-t tbody tr {
+        display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; margin-top:8px; padding:8px 10px;
+        border:1px solid var(--line); border-radius:8px; background:#fff;
+      }
+      #crm-objplan .op-t tbody tr.on { border-color:var(--brand); background:#eef2f9; }
+      #crm-objplan .op-t tbody tr td { grid-column:1 / -1; min-width:0; padding:0; border:0; background:transparent !important; white-space:normal; overflow-wrap:anywhere; }
+      #crm-objplan .op-t tbody tr td.num { grid-column:auto; text-align:left; }
+      #crm-objplan .op-t tbody td[data-label]:not(:empty)::before { content:attr(data-label); display:block; color:var(--muted); font-size:11.5px; font-weight:400; }
+      #crm-objplan .op-t tbody td:empty { display:none; }
+      #crm-objplan .op-room-link { min-height:32px; }
+    }
   `;
   document.head.appendChild(st);
 }
@@ -546,7 +597,7 @@ function opRender() {
   if (!op.edit) op.tool = 'sel';
   const objList = opMapObjects().map(function(x) {
     const rs = op.rooms.filter(function(r) { return r.object_id === x.id; });
-    return '<div class="op-obj' + (x.id === op.objId ? ' on' : '') + '" data-obj="' + x.id + '"><span>' + opEsc(x.name) + '</span><small>' + (rs.length ? rs.length + ' пом.' : '—') + '</small></div>';
+    return '<button type="button" class="op-obj' + (x.id === op.objId ? ' on' : '') + '" data-obj="' + x.id + '"><span>' + opEsc(x.name) + '</span><small>' + (rs.length ? rs.length + ' пом.' : '—') + '</small></button>';
   }).join('');
   const blds = opBlds(), cb = plan ? opBld(plan) : '';
   const tabs = (blds.length > 1 ? '<div class="op-seg op-bld" title="Здание / корпус">' + blds.map(function(b) { return '<button class="' + (b === cb ? 'on' : '') + '" data-bld="' + opEsc(b) + '">' + opIco('layers') + opEsc(b || 'Без здания') + '</button>'; }).join('') + '</div>' : '')
@@ -568,34 +619,47 @@ function opRender() {
   const tname = ed ? opToolName(op.tool) : 'Просмотр';
   const menu = '<div class="op-float op-menu">' + OP_FMT.map(function(f) { return '<button data-act="exp" data-fmt="' + f[0] + '"><span class="op-fmt" style="background:' + f[2] + '">' + f[1] + '</span><span><b>' + f[3] + '</b><small>' + f[4] + '</small></span></button>'; }).join('') + '</div>';
   root.innerHTML = '<div class="op-wrap">'
-    + '<div class="op-objs op-card"><div class="op-cap">Объекты</div><input class="op-search" data-q placeholder="Найти объект" value="' + opEsc(op.q || '') + '">' + objList + '</div>'
+    + '<details class="op-objs op-card"' + (window.innerWidth > 800 ? ' open' : '') + '><summary>Объекты' + (o ? ' <small>· ' + opEsc(o.name) + '</small>' : '') + '</summary><input class="op-search" data-q aria-label="Найти объект" placeholder="Найти объект" value="' + opEsc(op.q || '') + '">' + objList + '</details>'
     + '<div class="op-main">'
     + '<div class="op-head"><button class="op-btn" data-act="back-map">← Карта объектов</button><div class="op-title">' + opEsc(o ? o.name : 'Объекты') + '<small>Планы и помещения</small></div>' + tabs + '<span class="op-grow"></span>'
     + (plan ? '<div class="op-seg"><button data-act="mode-view" class="' + (op.edit || op.v3 ? '' : 'on') + '">' + opIco('eye') + 'Просмотр</button><button data-act="mode-3d" class="' + (op.v3 ? 'on' : '') + '">' + opIco('cube') + '3D</button>'
       + (can ? '<button data-act="mode-edit" class="' + (op.edit ? 'on' : '') + '">' + opIco('edit') + 'Редактирование</button>' : '') + '</div>' : '')
     + (plan ? '<div class="op-menu-w"><button class="op-btn" data-act="exp-toggle">' + opIco('download') + 'Экспорт</button>' + menu + '</div>' : '')
+    + (plan ? '<button type="button" class="op-btn op-jump" data-act="jump-rooms">К списку помещений</button>' : '')
     + '</div>'
     + (plan && plan.schematic ? '<div class="op-warn"><b>Схема, не по чертежу.</b> Площади помещений — из договоров, расположение и форма — условные. Загрузите чертёж подложкой («Настройки и подложка») и обведите помещения по нему.</div>' : '')
     + ribbon
     + (plan && op.v3 ? '<div class="op-stage"><div class="op-3d"><div class="op-3d-msg">Загружаю 3D…</div></div>' + op3dBar(can) + '<div class="op-float op-legend">' + legend + '</div></div>'
       + '<div class="op-status"><span class="op-pill">' + opIco('cube') + '3D</span><span data-st="hint">Левая кнопка — вращать, правая (или Shift) — двигать, колесо — ближе / дальше. Клик по полу помещения — подробности. Правка — в «Редактировании», 3D строится по чертежу.</span></div>'
+      + '<button type="button" class="op-btn op-jump" data-act="jump-room"' + (op.sel ? '' : ' hidden') + '>Карточка помещения</button>'
       + '<div class="op-tbl op-card">' + opTableHtml() + '</div>'
       : plan ? '<div class="op-stage' + (op.edit ? ' edit' : '') + '"><div class="op-canvas' + (op.edit ? ' edit' : '') + (op.edit && op.tool !== 'sel' ? ' tool' : '') + '" tabindex="0"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>'
       + palette
       + '<div class="op-float op-zoom"><button class="op-tb" data-act="zout" data-tip="Мельче">' + opIco('minus') + '</button><span data-st="zoom">100%</span><button class="op-tb" data-act="zin" data-tip="Крупнее">' + opIco('plus') + '</button><button class="op-tb" data-act="zfit" data-tip="Весь план">' + opIco('fit') + '</button></div>'
       + '<div class="op-float op-legend">' + legend + '</div></div>'
-      + '<div class="op-status"><span class="op-pill">' + (ed ? opIco(op.tool) : opIco('eye')) + opEsc(tname) + '</span><span data-st="hint">'
-      + (ed ? OP_HINTS[op.tool] + ' Правая кнопка — двигать план, колесо — масштаб. Всё сохраняется сразу.' : 'Клик по помещению — подробности. Тащите пустое место — двигать план, колесо — масштаб.')
+      + '<div class="op-status' + (ed ? '' : ' view-2d') + '"><span class="op-pill">' + (ed ? opIco(op.tool) : opIco('eye')) + opEsc(tname) + '</span><span data-st="hint">'
+      + (ed ? OP_HINTS[op.tool] + ' Правая кнопка — двигать план, колесо — масштаб. Всё сохраняется сразу.' : '<span class="op-desktop-hint">Клик по помещению — подробности. Тащите пустое место — двигать план, колесо — масштаб.</span><span class="op-touch-hint">Коснитесь помещения, чтобы выбрать его. Кнопки + и − меняют масштаб.</span>')
       + '</span><span class="op-xy" data-st="xy"></span></div>'
+      + '<button type="button" class="op-btn op-jump" data-act="jump-room"' + (op.sel ? '' : ' hidden') + '>Карточка помещения</button>'
       + '<div class="op-tbl op-card">' + opTableHtml() + '</div>'
       : '<div class="op-warn">У объекта пока нет плана.' + (can ? ' Включите «Редактирование» и нажмите «Новый план».' + (op.edit ? ' <button class="op-btn" data-act="plan-add">' + opIco('layers') + 'Новый план</button>' : '') : '') + '</div>')
     + '</div>'
-    + '<div class="op-side op-card">' + opSideOut() + '</div>'
+    + '<div class="op-side op-card" tabindex="-1" aria-label="Карточка помещения">' + opSideOut() + '</div>'
     + '</div>';
   if (plan && op.v3) op3dMount(); else if (plan) { opDraw(); opBindCanvas(); }
 }
 // инспектор: заголовок отдельной полосой, содержимое — с отступами
-function opSideOut() { const h = opSideHtml(), i = h.indexOf('</h4>'); return i < 0 ? '<div class="op-sb">' + h + '</div>' : h.slice(0, i + 5) + '<div class="op-sb">' + h.slice(i + 5) + '</div>'; }
+function opSideOut() {
+  const h = opSideHtml(), i = h.indexOf('</h4>'), head = i < 0 ? '' : h.slice(0, i + 5);
+  const back = op.sel ? '<button type="button" class="op-btn op-jump" data-act="jump-plan">К плану</button>' : '';
+  return head + '<div class="op-sb">' + h.slice(head.length) + back + '</div>';
+}
+function opJump(selector) {
+  const target = opRoot().querySelector(selector);
+  if (!target) return;
+  if (selector === '.op-side') target.focus({preventScroll:true});
+  target.scrollIntoView({block:'start'});
+}
 function opStatus() {
   const z = opRoot().querySelector('[data-st="zoom"]'), p = opPlan(); if (!z || !p || !op.view) return;
   z.textContent = Math.round((op.fitW || op.view.w) / op.view.w * 100) + '%';
@@ -932,13 +996,13 @@ function opTableHtml() {
   rs.forEach(function(r) { const a = Number(r.area_sqm) || 0, s = opState(r); if (s === 'rented' || s === 'free') tot += a; if (s === 'rented') rented += a; if (s === 'free') free += a; });
   return '<div class="op-tbl-h"><span class="op-t-title">Экспликация помещений</span><span class="op-pill">Помещений: <b>' + rs.length + '</b></span><span class="op-pill">Под аренду: <b>' + opArea(opR(tot)) + '</b></span><span class="op-pill">Сдано: <b>' + opArea(opR(rented)) + '</b></span><span class="op-pill">Свободно: <b>' + opArea(opR(free)) + '</b></span>'
     + '<small>площади — по документам (поле «Площадь»), не по рисунку</small></div>'
-    + '<table class="op-t"><thead><tr><th>ID</th><th>Название</th><th class="num">Площадь</th><th class="num">По рисунку</th><th>Состояние</th><th>Договор</th><th>Арендатор</th><th>Договор до</th></tr></thead><tbody>'
+    + '<table class="op-t" role="table" aria-label="Экспликация помещений"><thead role="rowgroup"><tr role="row"><th scope="col">ID</th><th scope="col">Название</th><th scope="col" class="num">Площадь</th><th scope="col" class="num">По рисунку</th><th scope="col">Состояние</th><th scope="col">Договор</th><th scope="col">Арендатор</th><th scope="col">Договор до</th></tr></thead><tbody role="rowgroup">'
     + rs.map(function(r) {
       const s = opState(r), c = opCon(r.contract_id);
-      return '<tr data-room="' + r.id + '"' + (r.id === op.sel ? ' class="on"' : '') + '><td><b>' + opEsc(r.code) + '</b></td><td>' + opEsc(r.title) + '</td><td class="num">' + opArea(r.area_sqm) + '</td>'
-        + '<td class="num" style="color:#5b6478;">' + opArea(opR(opPolyArea(opRoomPts(r)))) + '</td>'
-        + '<td><span class="op-chip" style="background:' + OP_COLORS[s][0] + ';border-color:' + OP_COLORS[s][1] + '">' + opStateTitle(s) + '</span></td>'
-        + '<td>' + (c ? opEsc(c.contract_number) : r.contract_id ? '<span style="color:#c23b3b;">нет в действующих</span>' : '') + '</td><td>' + (c ? opEsc(c.tenant_name) : '') + '</td><td>' + (c ? opDate(c.end_date) : '') + '</td></tr>';
+      return '<tr role="row" data-room="' + r.id + '"' + (r.id === op.sel ? ' class="on"' : '') + '><td role="cell"><button type="button" class="op-room-link" aria-label="Помещение ' + opEsc(r.code) + '">' + opEsc(r.code) + '</button></td><td role="cell">' + opEsc(r.title) + '</td><td role="cell" class="num" data-label="Площадь">' + opArea(r.area_sqm) + '</td>'
+        + '<td role="cell" data-label="По рисунку" class="num" style="color:#5b6478;">' + opArea(opR(opPolyArea(opRoomPts(r)))) + '</td>'
+        + '<td role="cell"><span class="op-chip" style="background:' + OP_COLORS[s][0] + ';border-color:' + OP_COLORS[s][1] + '">' + opStateTitle(s) + '</span></td>'
+        + '<td role="cell" data-label="Договор">' + (c ? opEsc(c.contract_number) : r.contract_id ? '<span style="color:#c23b3b;">нет в действующих</span>' : '') + '</td><td role="cell" data-label="Арендатор">' + (c ? opEsc(c.tenant_name) : '') + '</td><td role="cell" data-label="Договор до">' + (c ? opDate(c.end_date) : '') + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 
@@ -1097,7 +1161,11 @@ function opPlanFormHtml(p) {
     + '<div class="op-acts"><button class="op-btn pri" data-act="plan-save">' + (nw ? 'Создать' : 'Сохранить') + '</button><button class="op-btn" data-act="side-close">Отмена</button>'
     + (nw ? '' : '<button class="op-btn red" data-act="plan-del" title="Только пустой план">Удалить план</button>') + '</div>';
 }
-function opRenderSide() { const s = opRoot().querySelector('.op-side'); if (s) s.innerHTML = opSideOut(); }
+function opRenderSide() {
+  const s = opRoot().querySelector('.op-side'), jump = opRoot().querySelector('[data-act="jump-room"]');
+  if (s) s.innerHTML = opSideOut();
+  if (jump) jump.hidden = !op.sel;
+}
 function opRenderTable() { const t = opRoot().querySelector('.op-tbl'); if (t) t.innerHTML = opTableHtml(); }
 function opRefresh() { if (op.r3) op3dMark(); opDraw(); opRenderTable(); opRenderSide(); const u = opRoot().querySelector('[data-act="undo"]'); if (u) u.disabled = !op.undo.length; const d = opRoot().querySelector('[data-act="sel-del"]'); if (d) d.disabled = !(op.sel || op.selItem); }
 
@@ -2000,10 +2068,17 @@ opRoot().addEventListener('click', async function(e) {
   if (pl) { opGoPlan(Number(pl.getAttribute('data-plan'))); return; }
   const bl = c('[data-bld]'); if (bl) { opGoBld(bl.getAttribute('data-bld')); return; }
   if (tl) { opSetTool(tl.getAttribute('data-tool')); return; }
-  if (tr) { op.sel = Number(tr.getAttribute('data-room')); op.selItem = null; op.panel = 'room'; opRefresh(); return; }
+  if (tr) {
+    op.sel = Number(tr.getAttribute('data-room')); op.selItem = null; op.panel = 'room'; opRefresh();
+    if (window.innerWidth <= 800) opJump('.op-side'); else opRoot().querySelector('tr.on .op-room-link')?.focus({preventScroll:true});
+    return;
+  }
   if (!a) return;
   const act = a.getAttribute('data-act');
-  if (act === 'open-plans') { op.screen = 'plans'; op.edit = false; op.v3 = false; opRender(); return; }
+  if (act === 'open-plans') { op.screen = 'plans'; op.edit = false; op.v3 = false; opRender(); if (window.innerWidth <= 800) opJump('.op-wrap'); return; }
+  if (act === 'jump-rooms') return opJump('.op-tbl');
+  if (act === 'jump-room') return opJump('.op-side');
+  if (act === 'jump-plan') return opJump('.op-stage');
   if (act === 'back-map') { op.screen = 'map'; op.edit = false; op.v3 = false; opRender(); return; }
   if (act === 'map-all') { opMapSync(true); return; }
   if (act === 'route-here') return opRoutePick('to');

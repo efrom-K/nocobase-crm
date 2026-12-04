@@ -105,8 +105,8 @@ function opMapCard() {
     + '<div class="op-map-detail"><div class="op-map-eyebrow">Объект</div><h2>' + opEsc(o.name) + '</h2><p class="op-map-address">' + opEsc(p.address || 'Адрес уточняется') + '</p>'
     + (!opLocated(o) ? '<p class="op-map-note">Точка на карте пока не подтверждена.</p>' : p.approximate ? '<p class="op-map-note">Примерная точка: ' + opEsc(p.precision || 'местоположение требует уточнения') + '.</p>' : '')
     + '<div class="op-map-facts"><span><b>' + plans.length + '</b>планов</span><span><b>' + rooms.length + '</b>помещений</span></div>'
-    + (opLocated(o) ? '<div class="op-map-directions"><button data-act="route-from" class="' + (op.routeFrom === o.id ? 'on' : '') + '" aria-label="Маршрут отсюда"><span aria-hidden="true">↗</span>Отсюда</button><button data-act="route-here" class="' + (op.routeTo === o.id ? 'on' : '') + '" aria-label="Маршрут сюда"><span aria-hidden="true">↘</span>Сюда</button></div>' : '')
     + '<button class="op-btn op-map-plans" data-act="open-plans">' + opIco('layers') + 'Планы и помещения <span>→</span></button>'
+    + (opLocated(o) ? '<div class="op-map-directions"><button data-act="route-from" class="' + (op.routeFrom === o.id ? 'on' : '') + '" aria-label="Маршрут отсюда"><span aria-hidden="true">↗</span>Отсюда</button><button data-act="route-here" class="' + (op.routeTo === o.id ? 'on' : '') + '" aria-label="Маршрут сюда"><span aria-hidden="true">↘</span>Сюда</button></div>' : '')
     + (!plans.length ? '<p class="op-map-note">Планы ещё не добавлены. В разделе планов доступен редактор.</p>' : '') + '</div>';
   opMapSelection();
 }
@@ -118,7 +118,7 @@ function opMapRender() {
       const p = opLocation(o), photo = opMapPhoto(o), visible = objects.some(function(x) { return x.id === o.id; });
       return '<button class="op-obj op-map-item" data-obj="' + o.id + '" style="' + (visible ? '' : 'display:none') + '"><span class="op-map-thumb">' + (photo ? '<img src="' + opEsc(photo) + '" alt="" loading="lazy">' : opIco('layers')) + '</span><span class="op-map-item-text"><b>' + opEsc(o.name) + '</b><small>' + opEsc(p.address || 'Адрес уточняется') + '</small></span></button>';
     }).join('') + '</div><p class="op-map-count" role="status">' + opMapCount(objects, located) + '</p></aside>'
-    + '<div class="op-map-center"><section class="op-route op-card" aria-label="Построение маршрута"></section><div class="op-map-canvas op-card"></div></div><aside class="op-map-card op-card" aria-live="polite"></aside></div>';
+    + '<aside class="op-map-card op-card" aria-live="polite"></aside><div class="op-map-center"><section class="op-route op-card" aria-label="Построение маршрута"></section><div class="op-map-canvas op-card"></div></div></div>';
   opMapCard(); opRoutePanel();
   const frame = document.createElement('iframe'); frame.title = 'Карта объектов';
   frame.setAttribute('sandbox', 'allow-scripts allow-popups'); frame.setAttribute('referrerpolicy', 'origin');

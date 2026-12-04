@@ -56,7 +56,15 @@ if (!document.getElementById('ceo-style')) {
     #ceo .c-t tbody tr:nth-child(even) td { background:#f3f5f9; }
     #ceo .c-t tbody tr:hover td { background:#eef2f9; }
     #ceo .c-tag { display:inline-block; padding:0 7px; border-radius:9px; font-size:11.5px; border:1px solid; margin-right:6px; }
-    @media (max-width: 700px) { #ceo .c-grid { grid-template-columns:1fr; } }
+    @media (max-width: 700px) {
+      #ceo .c-grid { grid-template-columns:minmax(0, 1fr); }
+      #ceo .c-tile.c-money { grid-column:1 / -1; }
+      #ceo .c-tile b.m, #ceo .c-chip { white-space:normal; overflow-wrap:anywhere; }
+      #ceo .c-chip { max-width:100%; }
+      #ceo .c-card-t { flex-wrap:wrap; }
+      #ceo .c-row { flex-direction:column; gap:2px; overflow-wrap:anywhere; }
+      #ceo .c-row > :first-child { white-space:normal; overflow:visible; }
+    }
   `;
   document.head.appendChild(st);
 }
@@ -271,8 +279,8 @@ function ceoRender() {
   const stChips = [['1_problem', 'Проблема', '#c23b3b'], ['2_terminating', 'На расторжении', '#722ed1'], ['2_changes', 'Изменения', '#1c2d58'], ['2_docs', 'Не хватает документов', '#1c2d58'], ['2_attention', 'Требует внимания', '#8a5a00'], ['3_ok', 'В порядке', '#2f7d4f']]
     .map(function(x) { return c.status[x[0]] ? cChip(' ' + x[1], x[2], c.status[x[0]], CEO_URL.registry + '?status=' + x[0]) : ''; }).join('');
   const contracts = cCard('Аренда и договоры', CEO_URL.company,
-    '<div class="c-tiles">' + cTile('Доход в месяц', cMoney(c.rentKop + c.utilKop), 'аренда ' + cMoney(c.rentKop) + '<br>сбор ' + cMoney(c.utilKop), '', CEO_URL.company)
-    + cTile('План на ' + c.planM.name.replace(/ \d{4}$/, ''), cMoney(c.plan.rent + c.plan.util), 'аренда ' + cMoney(c.plan.rent) + '<br>сбор ' + cMoney(c.plan.util), '', CEO_URL.company + '?view=plan')
+    '<div class="c-tiles">' + cTile('Доход в месяц', cMoney(c.rentKop + c.utilKop), 'аренда ' + cMoney(c.rentKop) + '<br>сбор ' + cMoney(c.utilKop), 'c-money', CEO_URL.company)
+    + cTile('План на ' + c.planM.name.replace(/ \d{4}$/, ''), cMoney(c.plan.rent + c.plan.util), 'аренда ' + cMoney(c.plan.rent) + '<br>сбор ' + cMoney(c.plan.util), 'c-money', CEO_URL.company + '?view=plan')
     + cTile('Действуют', d.active.length, c.noPrice ? '<span class="c-bad">без цены: ' + c.noPrice + '</span>' : 'все с ценой', '', CEO_URL.registry)
     + cTile('Оформляются', d.forming.length, 'черновиков: ' + d.drafts.length, '', CEO_URL.registry)
     + cTile('Расторжение ≤ 90 дн.', c.ending.length, 'в архиве всего: ' + d.completed.length, c.ending.length ? 'c-warn' : 'zero', CEO_URL.registry + '?status=2_terminating') + '</div>'

@@ -118,7 +118,9 @@ if (!document.getElementById('cm-dash-style')) {
     #cm-dash-panel .dash-kinds .on { background:#e9edf5; }
     #cm-dash-panel .dash-kinds [data-act] { cursor:pointer; }
     @media (max-width: 700px) {
-      #cm-dash-panel .dash-grid { grid-template-columns:1fr; }
+      #cm-dash-panel .dash-grid, #cm-dash-panel .dash-tiles { grid-template-columns:minmax(0, 1fr); }
+      #cm-dash-panel .dash-chip, #cm-dash-panel .dash-tile-value { white-space:normal; overflow-wrap:anywhere; }
+      #cm-dash-panel .dash-chip { max-width:100%; }
       #cm-dash-panel .dash-tile.dash-wide { grid-column:auto; }
       #cm-dash-panel .dash-kinds { grid-template-columns:minmax(0,1fr) auto; }
       #cm-dash-panel .dash-kinds .kx { display:none; }

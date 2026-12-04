@@ -311,6 +311,29 @@ if (!document.getElementById('contract-modal-style')) {
       #contract-modal-root .cm-modal-toolbar, #forming-modal-root .cm-modal-toolbar { position: sticky !important; top: 0; background: #fff; z-index: 5; padding: 8px 12px !important; }
     }
 
+    @media (max-width: 700px) {
+      #draft-modal-root .ant-modal-wrap { inset: var(--crm-vvt, 0px) 0 auto !important; height: var(--crm-vvh, 100dvh); padding: 0 !important; overflow: hidden !important; }
+      #draft-modal-root .ant-modal { width: 100%; max-width: none !important; height: 100%; margin: 0; padding: 0; }
+      #draft-modal-root .ant-modal-content { height: 100%; max-height: none !important; border-radius: 0 !important; }
+      #draft-modal-root .ant-modal-header { padding: 12px 56px 10px 12px !important; border-radius: 0 !important; }
+      #draft-modal-root .ant-modal-title span { display: block; margin-top: 3px; }
+      #draft-modal-root .cm-modal-toolbar { top: 4px; right: 4px; }
+      #draft-modal-root .cm-modal-toolbar:has(.cm-contract-pdf) { padding: 4px 8px; }
+      #draft-modal-root #cm-close-btn { min-width: 44px; min-height: 44px; }
+      #draft-modal-root .cm-data-col { padding: 12px; overscroll-behavior: contain; }
+      #draft-modal-root .cm-stage-bar { margin-bottom: 12px; }
+      #draft-modal-root .cm-stage-pill { white-space: normal; }
+      #draft-modal-root .cm-section-title-row { flex-wrap: wrap; }
+      #draft-modal-root .cm-section-title-row > .cm-section-title { min-width: min(100%, 150px); overflow-wrap: anywhere; }
+      #draft-modal-root .cm-grid { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+      #draft-modal-root .cm-field-input { min-width: 0; min-height: 42px; font-size: 16px; }
+      #draft-modal-root .cm-field-row > .cm-label { align-self: stretch; }
+      #draft-modal-root .cm-stage-actions > button, #draft-modal-root .cm-stage-edit-actions > button {
+        min-width: 0; flex: 1 1 100%; height: auto; min-height: 44px; padding: 8px 12px; line-height: 1.35; white-space: normal;
+      }
+      body:has(#draft-modal-root) #crm-notice-bell { display: none; }
+    }
+
     .cm-stage-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
     .cm-stage-pill { font-size: 11.5px; padding: 4px 10px; border-radius: 12px; background: #f3f5f9; color: #5b6478; white-space: nowrap; }
     .cm-stage-pill.done { background: #e5f1ea; color: #2f7d4f; }
@@ -5064,7 +5087,7 @@ async function openDraftModal(id, isQuickHint) {
         <div class="ant-modal-content" style="position:relative;background:#fff;border-radius:8px;box-shadow:0 6px 16px rgba(0,0,0,0.12);display:flex;flex-direction:column;max-height:92vh;">
           <div class="cm-modal-toolbar">
             <button id="cm-discard-btn" style="display:none;border:1px solid #e7b9b9;background:#f9e6e6;color:#c23b3b;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;">Удалить черновик</button>
-            <button id="cm-close-btn" class="ant-modal-close" style="border:none;background:transparent;cursor:pointer;font-size:18px;line-height:1;color:rgba(0,0,0,0.45);padding:4px;">✕</button>
+            <button id="cm-close-btn" type="button" aria-label="Закрыть черновик" class="ant-modal-close" style="border:none;background:transparent;cursor:pointer;font-size:18px;line-height:1;color:rgba(0,0,0,0.45);padding:4px;">✕</button>
           </div>
           <div class="ant-modal-header" style="padding:16px 24px;border-bottom:1px solid #dfe3ec;border-radius:8px 8px 0 0;flex-shrink:0;">
             <div class="ant-modal-title" style="font-weight:600;font-size:16px;">Черновик договора <span style="font-weight:400;font-size:12px;color:#5b6478;">— виден только вам, пока не опубликован</span></div>

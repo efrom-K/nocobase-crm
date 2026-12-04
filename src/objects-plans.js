@@ -103,7 +103,6 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-detail p, #crm-objplan .op-map-empty p { line-height:1.5; }
     #crm-objplan .op-map-note, #crm-objplan .op-map-count { font-size:11px; color:var(--muted); line-height:1.5; }
     #crm-objplan .op-map-count { padding:10px 8px 2px; border-top:1px solid #edf0f5; margin:4px 0 0; }
-    #crm-objplan .op-map-card { grid-column:3; grid-row:1; }
     #crm-objplan .op-map-facts { display:flex; gap:26px; padding:14px 0; margin:14px 0 0; border-top:1px solid #edf0f5; color:var(--muted); font-size:11px; }
     #crm-objplan .op-map-facts b { display:block; color:var(--ink); font-size:19px; }
     #crm-objplan .op-map-directions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 14px; }
@@ -115,7 +114,7 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-plans:hover { background:var(--brand2); color:#fff; }
     #crm-objplan .op-map-plans span { margin-left:auto; }
     @media(max-width:1100px) { #crm-objplan .op-map-wrap { grid-template-columns:234px minmax(0,1fr) 250px; gap:12px; padding:14px; } #crm-objplan .op-route { left:260px; right:276px; top:14px; } #crm-objplan .op-map-detail { padding:16px; } }
-    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:260px; flex:none; } #crm-objplan .op-map-center { grid-column:2; grid-row:1; position:relative; height:460px; flex:none; order:2; } #crm-objplan .op-map-card { max-height:none; order:3; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
+    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:216px; flex:none; } #crm-objplan .op-map-center { position:relative; height:380px; flex:none; } #crm-objplan .op-map-card { max-height:none; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
     /* шапка */
     #crm-objplan .op-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:10px; }
     #crm-objplan .op-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-size:20px; font-weight:650; line-height:1.25; color:#1c2d58; margin-right:4px; }

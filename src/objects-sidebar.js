@@ -20,6 +20,10 @@ if (!document.getElementById('obj-list-style')) {
     #obj-kind-filter { display:flex; flex-wrap:wrap; gap:4px; padding:0 6px 10px; }
     .obj-kind { border:1px solid #c3cad8; background:#fff; color:#3a4256; border-radius:12px; padding:2px 10px; font-size:12.5px; cursor:pointer; font-family:inherit; }
     .obj-kind.active { border-color:#1c2d58; background:#eef2f9; color:#1c2d58; font-weight:600; }
+    @media (min-width:701px) {
+      .obj-filter-content { padding-inline:0; }
+      #obj-filters .obj-name { white-space:normal; overflow-wrap:anywhere; }
+    }
     #obj-filters :focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
     @media (max-width: 700px) {
       #obj-filters summary { min-height:42px; }

@@ -144,7 +144,9 @@ if (!document.getElementById('crm-aho-style')) {
     .hr-fdel { border:none; background:none; color:#8a92a3; cursor:pointer; font-size:12px; padding:0 2px; }
     .hr-fdel:hover { color:#c23b3b; }
     @media (max-width: 800px) {
-      .hr-cols, .hr-secs, .hr-form { grid-template-columns:1fr; }
+      .hr-secs, .hr-form { grid-template-columns:1fr; }
+      .hr-cols { grid-template-columns:minmax(0, 1fr); }
+      #aho-attention { overflow-wrap:anywhere; }
       .hr-new { margin-left:0; width:100%; }
       .hr-bar select, .hr-bar input[type=text] { flex:1 1 100%; min-width:0; }
       .hr-modal { padding:0; }

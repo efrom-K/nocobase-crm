@@ -277,7 +277,9 @@ if (!document.getElementById('crm-hr-style')) {
     .hr-kb-c b { display:block; font-size:13.5px; }
     @media (max-width: 800px) {
       .hr-kb { grid-template-columns:1fr; }
-      .hr-cols, .hr-secs, .hr-form { grid-template-columns:1fr; }
+      .hr-secs, .hr-form { grid-template-columns:1fr; }
+      .hr-cols { grid-template-columns:minmax(0, 1fr); }
+      #hr-attention { overflow-wrap:anywhere; }
       .hr-new { margin-left:0; width:100%; }
       .hr-bar select, .hr-bar input[type=text] { flex:1 1 100%; min-width:0; }
       .hr-vac-pdfs .hr-lines > div > span:first-child { flex-basis:100%; }

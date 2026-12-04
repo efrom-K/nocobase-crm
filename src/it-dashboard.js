@@ -1,3 +1,4 @@
+// @include src/_crm-bell.js
 // @include src/_crm-xlsx.js
 const resource = ctx.api.resource('crm_it_work');
 const kinds = { support: 'Обращение', incident: 'Инцидент', maintenance: 'Плановая работа' };

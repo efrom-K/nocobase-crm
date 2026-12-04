@@ -229,7 +229,7 @@ const state = {
   activeConvId: null,
   listTimer: null,
   msgTimer: null,
-  lastRenderedMsgCount: -1,
+  lastRenderedMessageId: null,
 };
 
 function injectStyle() {
@@ -733,34 +733,39 @@ function renderConvList(root, filterText) {
   });
 }
 
-async function markRead(conv) {
-  const readAt = new Date();
+async function markRead(conv, lastMessage, receivedBefore) {
   try {
-    await ctx.api.resource('chat_conversation_members').update({
-      filterByTk: conv.memberRowId, values: { last_read_at: readAt.toISOString() }
-    });
+    const readAt = lastMessage?.created_at;
+    if (readAt && Date.parse(readAt) > (Date.parse(conv.lastReadAt) || 0)) {
+      await ctx.api.resource('chat_conversation_members').update({
+        filterByTk: conv.memberRowId,
+        filter: { $or: [{ last_read_at: null }, { last_read_at: { $lt: readAt } }] },
+        values: { last_read_at: readAt }
+      });
+      conv.lastReadAt = readAt;
+    }
     conv.unread = 0;
-    conv.lastReadAt = readAt.toISOString();
     window.crmRefreshMenuBadges?.();
 
     const filter = encodeURIComponent(JSON.stringify({
       channelName: 'messenger',
       status: 'unread',
       'options.url': '/admin/msgspage01?openConv=' + conv.id,
-      receiveTimestamp: { $lte: readAt.getTime() }
+      receiveTimestamp: { $lte: receivedBefore }
     }));
     await fetch('/api/notificationInAppMessages:updateMyOwn?filter=' + filter, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'read' })
     });
+    window.crmRefreshNotificationPopups?.();
   } catch (e) {}
 }
 
 function closeChatWindow() {
   if (state.msgTimer) { clearInterval(state.msgTimer); state.msgTimer = null; }
   state.activeConvId = null;
-  state.lastRenderedMsgCount = -1;
+  state.lastRenderedMessageId = null;
   const mask = document.getElementById('msgr-chat-mask');
   const win = document.getElementById('msgr-chat-window');
   if (!mask) return;
@@ -771,9 +776,10 @@ function closeChatWindow() {
 
 async function openChatWindow(rootPage, convId) {
   const conv = state.conversations.find(function (c) { return c.id === convId; });
-  if (!conv) return;
+  if (!conv || state.activeConvId === convId) return;
+  if (state.activeConvId !== null) closeChatWindow();
   state.activeConvId = convId;
-  state.lastRenderedMsgCount = -1;
+  state.lastRenderedMessageId = null;
 
   const mask = document.createElement('div');
   mask.className = 'msgr-modal-mask';
@@ -863,23 +869,26 @@ async function openChatWindow(rootPage, convId) {
 }
 
 async function loadAndRenderMessages(win, convId, isPoll) {
+  const receivedBefore = Date.now();
   const res = await ctx.api.resource('chat_messages').list({
-    filter: { conversation_id: convId }, appends: ['author', 'attachment'], sort: ['created_at'], pageSize: 500
+    filter: { conversation_id: convId }, appends: ['author', 'attachment'], sort: ['-created_at', '-id'], pageSize: 500
   });
-  const msgs = listPayload(res);
+  const msgs = listPayload(res).reverse();
+  const lastMessage = msgs[msgs.length - 1];
   // отметки прочтения: собеседники — их last_read_at в chat_conversation_members (в группе — прочитал хоть один)
   let readAt = 0;
   try {
     const mr = await ctx.api.resource('chat_conversation_members').list({ filter: { conversation_id: convId }, fields: ['user_id', 'last_read_at'], pageSize: 200 });
     listPayload(mr).forEach(function (x) { if (x.user_id !== state.currentUser.id && x.last_read_at) readAt = Math.max(readAt, new Date(x.last_read_at).getTime()); });
   } catch (e) { /* без отметок */ }
+  if (state.activeConvId !== convId || !win.isConnected) return;
   state.readAt = readAt;
-  if (isPoll && msgs.length === state.lastRenderedMsgCount) {
+  if (isPoll && lastMessage?.id === state.lastRenderedMessageId) {
     const th = win.querySelector('#msgr-thread');
     if (th) th.querySelectorAll('.msgr-ticks[data-ts]').forEach(function (t) { const rd = Number(t.getAttribute('data-ts')) <= readAt; t.classList.toggle('read', rd); t.title = rd ? 'Прочитано' : 'Отправлено'; });
     return;
   }
-  state.lastRenderedMsgCount = msgs.length;
+  state.lastRenderedMessageId = lastMessage?.id;
 
   const thread = win.querySelector('#msgr-thread');
   if (!thread) return;
@@ -937,7 +946,7 @@ async function loadAndRenderMessages(win, convId, isPoll) {
 
   if (state.activeConvId === convId && conv && (!isPoll || msgs.some(function (m) {
     return m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv.lastReadAt) || 0);
-  }))) await markRead(conv);
+  }))) await markRead(conv, lastMessage, receivedBefore);
 }
 
 const TICK1 = '<svg width="15" height="11" viewBox="0 0 16 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3.2 3.2L11 2"/></svg>';
@@ -1569,6 +1578,7 @@ async function getOrCreateConversation(otherUserIds, groupName) {
 async function refreshLoop(root) {
   await loadMyConversations();
   renderConvList(root, currentSearchValue(root));
+  openLinkedConversation(root);
 }
 
 function fileSvg() {
@@ -1828,12 +1838,17 @@ if ((dmMatch || grpMatch) && window.__msgrLinkKey !== location.search) {
   })();
 }
 
-const urlMatch = location.search.match(/[?&]openConv=([^&]+)/);
-if (urlMatch) {
-  const wantConvId = Number(urlMatch[1]);
-  if (state.conversations.some(function (c) { return c.id === wantConvId; })) {
-    openChatWindow(root, wantConvId);
+function openLinkedConversation(rootPage) {
+  if (!rootPage.isConnected || location.pathname !== '/admin/msgspage01') return;
+  const match = /[?&]openConv=(\d+)(?:&|$)/.exec(location.search);
+  if (!match) return;
+  const convId = Number(match[1]);
+  if (!state.conversations.some(function (c) { return c.id === convId; })) return;
+  if (location.search === match[0]) {
+    try { window.history.replaceState(window.history.state, '', location.pathname + location.hash); } catch (e) { /* песочница */ }
   }
+  openChatWindow(rootPage, convId);
 }
+openLinkedConversation(root);
 
 })();

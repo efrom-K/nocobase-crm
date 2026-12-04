@@ -12,7 +12,7 @@ function nbSessionAlive() {
 }
 window.__cmEngine = ctx.model.flowEngine;
 
-ctx.render('<div class="ant-tabs ant-tabs-top" style="margin-bottom:8px;"><div class="ant-tabs-nav"><div class="ant-tabs-nav-wrap"><div id="registry-local-tabs" class="ant-tabs-nav-list"><div class="registry-local-tab ant-tabs-tab ant-tabs-tab-active" data-table="ozazmpm4o4v" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Активные</div></div><div class="registry-local-tab ant-tabs-tab" data-table="formtbl000001" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Формирующиеся</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-closing-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Завершение документов · …</div></div><div class="registry-local-tab ant-tabs-tab" data-table="ipb7gfluldk" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Архив</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-drafts-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Черновики</div></div><div class="cm-reg-tools"><button id="cm-extra-btn" type="button" title="Поднять наверх договоры с нестандартной ценой (есть дополнительные расчёты аренды)">Доп. расчёты сверху</button><button id="cm-cols-btn" type="button">⚙ Столбцы</button></div></div></div></div></div>');
+ctx.render('<div class="cm-reg-navigation"><div id="registry-local-tabs" role="group" aria-label="Разделы реестра"><div class="registry-local-tab ant-tabs-tab ant-tabs-tab-active" data-table="ozazmpm4o4v" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Активные</div></div><div class="registry-local-tab ant-tabs-tab" data-table="formtbl000001" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Формирующиеся</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-closing-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Завершение документов · …</div></div><div class="registry-local-tab ant-tabs-tab" data-table="ipb7gfluldk" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Архив</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-drafts-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Черновики</div></div></div><div class="cm-reg-tools" role="group" aria-label="Настройки таблицы"><button id="cm-extra-btn" type="button" title="Поднять наверх договоры с нестандартной ценой (есть дополнительные расчёты аренды)">Доп. расчёты сверху</button><button id="cm-cols-btn" type="button">Столбцы</button></div></div>');
 
 const TABLES = ["ozazmpm4o4v", "formtbl000001", "ipb7gfluldk"];
 const CLOSING_TAB = 'cm-closing-tab';
@@ -455,15 +455,20 @@ if (!document.getElementById('cm-reg-look-style')) {
   const lst = document.createElement('style');
   lst.id = 'cm-reg-look-style';
   lst.textContent = `
+    .cm-reg-navigation { display:flex; flex-direction:column; gap:8px; }
     #registry-local-tabs { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; width:100%; padding:5px 6px; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
-    #registry-local-tabs .registry-local-tab { cursor:pointer; margin:0; padding:6px 10px; border-radius:6px; color:#3a4256; white-space:nowrap; }
+    #registry-local-tabs .registry-local-tab { display:inline-flex; align-items:center; cursor:pointer; margin:0; padding:6px 10px; border-radius:6px; color:#3a4256; white-space:nowrap; }
     #registry-local-tabs .registry-local-tab:hover { background:#eef2f9; color:#1c2d58; }
     #registry-local-tabs .registry-local-tab.ant-tabs-tab-active { background:#dde5f3; color:#1c2d58; font-weight:600; }
     #registry-local-tabs .registry-local-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color:inherit; text-shadow:none; }
-    #registry-local-tabs .cm-reg-tools { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
-    #registry-local-tabs .cm-reg-tools button { min-height:30px; }
-    #registry-local-tabs :focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
-    @media (max-width:700px) { #registry-local-tabs .cm-reg-tools { margin-left:0; } }
+    .cm-reg-tools { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }
+    .cm-reg-tools button { min-height:34px; }
+    .cm-reg-navigation :focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
+    @media (max-width:700px) {
+      .cm-reg-tools { justify-content:flex-start; }
+      .cm-reg-tools button, #registry-local-tabs .registry-local-tab { min-height:40px; }
+      #registry-local-tabs .registry-local-tab { white-space:normal; overflow-wrap:anywhere; }
+    }
     [data-uid="ozazmpm4o4v"] .ant-table-thead > tr > th, [data-uid="formtbl000001"] .ant-table-thead > tr > th, [data-uid="ipb7gfluldk"] .ant-table-thead > tr > th { background:#e9edf5 !important; color:#1f2433 !important; font-weight:600 !important; font-size:12.5px; border-bottom:1px solid #c3cad8 !important; }
     [data-uid="ozazmpm4o4v"] .ant-table-tbody > tr.ant-table-row > td, [data-uid="formtbl000001"] .ant-table-tbody > tr.ant-table-row > td, [data-uid="ipb7gfluldk"] .ant-table-tbody > tr.ant-table-row > td { color:#1f2433; font-size:13.5px; border-bottom-color:#dfe3ec !important; }
     [data-uid="ozazmpm4o4v"] .ant-table-tbody > tr.ant-table-row:nth-child(odd):not(.cm-notif-row) > td, [data-uid="formtbl000001"] .ant-table-tbody > tr.ant-table-row:nth-child(odd):not(.cm-notif-row) > td, [data-uid="ipb7gfluldk"] .ant-table-tbody > tr.ant-table-row:nth-child(odd):not(.cm-notif-row) > td { background:#f8f9fc; }
@@ -471,8 +476,6 @@ if (!document.getElementById('cm-reg-look-style')) {
       /* телефон: в карточках реестра — только главное, остальное в карточке договора */
     @media (max-width: 700px) {
       .ant-table tbody > tr.ant-table-row.cm-notif-row { background:#f6eedb; }
-      div:has(> #global-search-input) { flex-wrap:wrap !important; }
-      #global-search-input { flex:1 1 100% !important; max-width:none !important; height:42px; }
       .ant-layout-content .ant-table tbody > tr > td[data-l="Электронная почта"]:not(.crm-m-title), .ant-layout-content .ant-table tbody > tr > td[data-l="Фамилия, имя, отчество по договору"]:not(.crm-m-title), .ant-layout-content .ant-table tbody > tr > td[data-l="Дата подписания акта приёма-передачи"]:not(.crm-m-title) { display:none !important; }
     }
   `;

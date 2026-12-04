@@ -12,10 +12,18 @@ if (!document.getElementById('obj-list-style')) {
     .obj-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .obj-count { color:#5b6478; font-size:13px; font-weight:600; flex-shrink:0; }
     .obj-item.active .obj-count { color:#1c2d58; }
+    #obj-filters { border:1px solid #dfe3ec; border-radius:8px; background:#fff; }
+    #obj-filters summary { padding:10px 12px; color:#1c2d58; font-weight:600; cursor:pointer; overflow-wrap:anywhere; }
+    #obj-filter-selection { color:#3a4256; font-size:12px; font-weight:400; }
+    .obj-filter-content { padding:2px 10px 10px; }
+    .obj-filter-title { margin:4px 6px 6px; color:#3a4256; font-size:12px; font-weight:600; }
     #obj-kind-filter { display:flex; flex-wrap:wrap; gap:4px; padding:0 6px 10px; }
     .obj-kind { border:1px solid #c3cad8; background:#fff; color:#3a4256; border-radius:12px; padding:2px 10px; font-size:12.5px; cursor:pointer; font-family:inherit; }
     .obj-kind.active { border-color:#1c2d58; background:#eef2f9; color:#1c2d58; font-weight:600; }
+    #obj-filters :focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
     @media (max-width: 700px) {
+      #obj-filters summary { min-height:42px; }
+      #obj-kind-filter .obj-kind { min-height:34px; }
       #obj-list-root { display:flex; flex-direction:row; overflow-x:auto; gap:6px; padding:2px 2px 8px; -webkit-overflow-scrolling:touch; }
       #obj-list-root .obj-item { flex:0 0 auto; flex-direction:row; background:#f3f5f9; border-radius:16px; padding:6px 12px; margin:0; white-space:nowrap; }
       #obj-list-root .obj-item.active { background:#1c2d58; color:#fff; }
@@ -34,7 +42,7 @@ if (card) {
   card.style.background = 'transparent';
 }
 
-ctx.render('<div><div id="obj-status-filter"></div><div id="obj-kind-filter"></div><div style="font-size:11px;font-weight:600;letter-spacing:.5px;color:#5b6478;text-transform:uppercase;padding:4px 10px 8px;">Объекты</div><div id="obj-list-root">Загрузка…</div><button type="button" id="obj-add-button" style="display:none;margin:10px 0 0;padding:8px 10px;border:1px solid #c3cad8;border-radius:6px;background:#fff;color:#1c2d58;cursor:pointer;font:inherit;font-size:13px;width:100%;text-align:left;">＋ Добавить объект</button></div>');
+ctx.render('<div><div id="obj-status-filter"></div><details id="obj-filters"' + (window.innerWidth > 700 ? ' open' : '') + '><summary>Фильтры по объектам <span id="obj-filter-selection"></span></summary><div class="obj-filter-content"><div class="obj-filter-title">Вид объекта</div><div id="obj-kind-filter" role="group" aria-label="Вид объекта"></div><div class="obj-filter-title">Объекты</div><div id="obj-list-root">Загрузка…</div><button type="button" id="obj-add-button" style="display:none;margin:10px 0 0;padding:8px 10px;border:1px solid #c3cad8;border-radius:6px;background:#fff;color:#1c2d58;cursor:pointer;font:inherit;font-size:13px;width:100%;text-align:left;">＋ Добавить объект</button></div></details></div>');
 
 const root = ctx.element ? ctx.element.querySelector('#obj-list-root') : document.getElementById('obj-list-root');
 
@@ -63,7 +71,16 @@ async function applyFilter(name) {
   paintActive();
 }
 
+function paintFilterSelection() {
+  const selection = document.getElementById('obj-filter-selection');
+  if (!selection) return;
+  const kind = KIND_CHIPS.find(function(k) { return k[0] && k[0] === window.__activeKindFilter; });
+  const labels = [window.__activeObjectFilter, kind && kind[1]].filter(Boolean);
+  selection.textContent = labels.length ? '· ' + labels.join(' · ') : '';
+}
+
 function paintActive() {
+  paintFilterSelection();
   if (!root) return;
   root.querySelectorAll('.obj-item').forEach(function(el) {
     el.classList.toggle('active', el.getAttribute('data-obj') === (window.__activeObjectFilter || ''));
@@ -149,6 +166,7 @@ function paintKinds() {
   const box = document.getElementById('obj-kind-filter');
   if (!box) return;
   const cur = window.__activeKindFilter || '';
+  paintFilterSelection();
   box.innerHTML = KIND_CHIPS.map(function(k) { return '<button class="obj-kind' + (k[0] === cur ? ' active' : '') + '" data-kind="' + esc(k[0]) + '">' + esc(k[1]) + '</button>'; }).join('');
   box.querySelectorAll('[data-kind]').forEach(function(b) { b.addEventListener('click', function() { applyKindFilter(b.getAttribute('data-kind'), true); }); });
 }

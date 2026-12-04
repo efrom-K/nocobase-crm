@@ -1,5 +1,23 @@
 
-ctx.render(`<input id="global-search-input" type="text" placeholder="Поиск по номеру договора, фамилии, объекту, электронной почте…" class="ant-input" style="width:100%;padding:6px 12px;border:1px solid #c3cad8;border-radius:6px;" />`);
+if (!document.getElementById('cm-reg-search-style')) {
+  const style = document.createElement('style');
+  style.id = 'cm-reg-search-style';
+  style.textContent = `
+    .cm-reg-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+    #global-search-input { flex:1 1 240px; min-width:0; max-width:420px; min-height:38px; border-color:#c3cad8; border-radius:6px; }
+    .cm-reg-create { display:flex; flex-wrap:wrap; gap:8px; }
+    .cm-reg-create button { min-height:38px; border:1px solid #c3cad8; background:#fff; color:#1c2d58; border-radius:6px; padding:6px 12px; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+    .cm-reg-create #cm-create-btn { border-color:#1c2d58; background:#1c2d58; color:#fff; }
+    .cm-reg-create button:focus-visible { outline:2px solid #2f4a8a; outline-offset:2px; }
+    @media (max-width:700px) {
+      #global-search-input, .cm-reg-create { flex:1 1 100%; max-width:none; }
+      #global-search-input { height:42px; }
+      .cm-reg-create button { flex:1 1 120px; min-height:42px; padding-inline:6px; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+ctx.render(`<div class="cm-reg-search"><input id="global-search-input" type="search" aria-label="Поиск по договорам" title="Поиск по номеру, арендатору, объекту или контакту" placeholder="Поиск по договорам" class="ant-input"><div class="cm-reg-create" role="group" aria-label="Создание договоров"></div></div>`);
 if (ctx.element && ctx.element.addEventListener) {
   let timeout;
   const FIELDS = ['contract_number','object_name','object_kind','tenant_name','email','phone','tenant_fio'];

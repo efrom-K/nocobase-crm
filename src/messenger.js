@@ -735,7 +735,8 @@ function renderConvList(root, filterText) {
 
 async function markRead(conv, lastMessage, receivedBefore) {
   try {
-    const readAt = lastMessage?.created_at;
+    // Метка начала загрузки учитывает сообщения БД с точностью выше миллисекунд.
+    const readAt = lastMessage && new Date(Math.max(receivedBefore, Date.parse(lastMessage.created_at) || 0)).toISOString();
     if (readAt && Date.parse(readAt) > (Date.parse(conv.lastReadAt) || 0)) {
       await ctx.api.resource('chat_conversation_members').update({
         filterByTk: conv.memberRowId,
@@ -762,13 +763,14 @@ async function markRead(conv, lastMessage, receivedBefore) {
   } catch (e) {}
 }
 
-function closeChatWindow() {
+function closeChatWindow(immediate) {
   if (state.msgTimer) { clearInterval(state.msgTimer); state.msgTimer = null; }
   state.activeConvId = null;
   state.lastRenderedMessageId = null;
   const mask = document.getElementById('msgr-chat-mask');
   const win = document.getElementById('msgr-chat-window');
-  if (!mask) return;
+  if (!mask || !win) return;
+  if (immediate === true) { mask.remove(); win.remove(); return; }
   mask.classList.remove('open');
   win.classList.remove('open');
   setTimeout(function () { if (mask.parentNode) mask.remove(); if (win.parentNode) win.remove(); }, 220);
@@ -777,7 +779,7 @@ function closeChatWindow() {
 async function openChatWindow(rootPage, convId) {
   const conv = state.conversations.find(function (c) { return c.id === convId; });
   if (!conv || state.activeConvId === convId) return;
-  if (state.activeConvId !== null) closeChatWindow();
+  if (state.activeConvId !== null) closeChatWindow(true);
   state.activeConvId = convId;
   state.lastRenderedMessageId = null;
 
@@ -857,11 +859,12 @@ async function openChatWindow(rootPage, convId) {
   });
 
   await loadAndRenderMessages(win, convId);
+  if (state.activeConvId !== convId || !win.isConnected) return;
   renderConvList(rootPage, currentSearchValue(rootPage));
 
   state.msgTimer = setInterval(function () {
     if (state.activeConvId === convId && document.getElementById('msgr-chat-window')) {
-      if (nbSessionAlive()) loadAndRenderMessages(win, convId, true);
+      if (nbSessionAlive() && !document.hidden) loadAndRenderMessages(win, convId, true);
     } else if (state.msgTimer) {
       clearInterval(state.msgTimer); state.msgTimer = null;
     }
@@ -944,7 +947,7 @@ async function loadAndRenderMessages(win, convId, isPoll) {
   wireFileOpen(thread);
   wireNotes(thread);
 
-  if (state.activeConvId === convId && conv && (!isPoll || msgs.some(function (m) {
+  if (!document.hidden && state.activeConvId === convId && conv && (!isPoll || msgs.some(function (m) {
     return m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv.lastReadAt) || 0);
   }))) await markRead(conv, lastMessage, receivedBefore);
 }

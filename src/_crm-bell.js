@@ -121,7 +121,7 @@ if (!window.crmRefreshNotificationPopups) {
       #crm-notice-popup,#crm-notice-inbox { position:fixed; right:12px; width:min(384px,calc(100vw - 24px)); box-sizing:border-box; z-index:3200; color:#1f2433; background:#fff; border:1px solid #dfe3eb; border-radius:12px; box-shadow:0 6px 24px #151d3230; }
       #crm-notice-popup { top:calc(12px + env(safe-area-inset-top)); display:flex; align-items:flex-start; }
       #crm-notice-inbox { bottom:calc(64px + env(safe-area-inset-bottom)); max-height:60vh; overflow:auto; padding:8px; }
-      #crm-notice-popup[hidden],#crm-notice-inbox[hidden],#crm-notice-bell[hidden] { display:none; }
+      #crm-notice-popup[hidden],#crm-notice-inbox[hidden],#crm-notice-bell[hidden],body:has(#msgr-chat-window.open) #crm-notice-bell { display:none; }
       .crm-notice-item,.crm-notice-close,#crm-notice-bell { font:inherit; color:inherit; border:0; cursor:pointer; }
       .crm-notice-item { background:transparent; min-width:0; flex:1; text-align:left; padding:12px; overflow-wrap:anywhere; }
       .crm-notice-item strong,.crm-notice-item span { display:block; }

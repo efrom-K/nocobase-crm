@@ -36,10 +36,6 @@ if (!document.getElementById('crm-it-dashboard-style')) {
   [data-it-work] .it-note { color:#3a4256; white-space:pre-wrap; overflow-wrap:anywhere; }
   [data-it-work] .it-empty { color:#5b6478; padding:28px 12px; text-align:center; background:#f3f5f9; border-radius:8px; }
   [data-it-work] .it-table { overflow-x:auto; }
-  [data-it-work] .it-attention { list-style:none; margin:0; padding:0; overflow-wrap:anywhere; }
-  [data-it-work] .it-attention li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:8px 12px; padding:8px 0; border-top:1px solid #dfe3ec; }
-  [data-it-work] .it-attention li > div { flex:1 1 200px; min-width:0; }
-  [data-it-work] .it-attention small { display:block; color:#3a4256; }
   [data-it-work] table { width:100%; border-collapse:collapse; font-size:13px; }
   [data-it-work] th, [data-it-work] td { text-align:left; padding:6px 8px; border-bottom:1px solid #f3f5f9; vertical-align:top; }
   [data-it-work] th { color:#3a4256; border-color:#dfe3ec; }
@@ -98,17 +94,6 @@ function table(items, empty) {
   </tr>`).join('')}</tbody></table></div>`;
 }
 
-function attentionList(items) {
-  if (!items.length) return '<div class="it-empty">Работ, требующих решения, нет.</div>';
-  return `<ul class="it-attention">${items.map((item) => `<li><div>
-    <strong>${escape(item.title)}</strong>
-    <small>${escape(item.work_on)} · ${escape(kinds[item.kind])} · ${escape(states[item.status])}</small>
-    <div class="it-note">${escape(item.summary)}</div>
-    ${item.affected ? `<small>Кого затронуло: ${escape(item.affected)}</small>` : ''}
-    </div><button type="button" data-it-edit="${escape(item.id)}" aria-label="Изменить: ${escape(item.title)}">Изменить</button>
-  </li>`).join('')}</ul>`;
-}
-
 function bindEdits() {
   content.querySelectorAll('[data-it-edit]').forEach((button) => {
     button.addEventListener('click', () =>
@@ -130,7 +115,7 @@ function render() {
     exportButton.disabled = !entries.length;
     content.innerHTML = '<div class="it-metrics">' + Object.entries(sections).map(([key, label]) =>
       `<button type="button" class="it-tile" data-it-section="${key}"><span>${label}</span><b>${selected(key).length}</b><small>Открыть →</small></button>`).join('') +
-      '</div><div class="it-card"><h3>Требует внимания</h3>' + attentionList(selected('waiting').slice(0, 5)) + '</div>';
+      '</div><div class="it-card"><h3>Требует внимания</h3>' + table(selected('waiting').slice(0, 5), 'Работ, требующих решения, нет.') + '</div>';
     content.querySelectorAll('[data-it-section]').forEach((button) =>
       button.addEventListener('click', () => go(button.getAttribute('data-it-section'))));
     bindEdits();

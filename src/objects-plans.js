@@ -76,7 +76,11 @@ if (!document.getElementById('crm-objplan-style')) {
       margin:0 6px 6px; padding:10px; border:1px solid var(--line); border-radius:8px;
       color:var(--brand); font-weight:650; cursor:pointer;
     }
-    @media (min-width:801px) { #crm-objplan .op-map-picker[open] summary { display:none; } }
+    @media (min-width:801px) {
+      #crm-objplan .op-map-picker[open] { position:relative; }
+      #crm-objplan .op-map-picker[open] summary { display:none; }
+      #crm-objplan .op-map-picker[open] .op-map-picker-content { position:absolute; inset:0; }
+    }
     #crm-objplan .op-map-items { min-height:0; flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:#d4dae5 transparent; }
     #crm-objplan .op-map-item { position:relative; width:100%; gap:10px; border:0; border-radius:11px; background:transparent; text-align:left; font:inherit; padding:10px 8px; margin:2px 0; box-sizing:border-box; transition:background .15s; }
     #crm-objplan .op-map-item:hover { background:#f3f5f9; }

@@ -734,13 +734,26 @@ function renderConvList(root, filterText) {
 }
 
 async function markRead(conv) {
+  const readAt = new Date();
   try {
     await ctx.api.resource('chat_conversation_members').update({
-      filterByTk: conv.memberRowId, values: { last_read_at: new Date().toISOString() }
+      filterByTk: conv.memberRowId, values: { last_read_at: readAt.toISOString() }
     });
     conv.unread = 0;
-    conv.lastReadAt = new Date().toISOString();
+    conv.lastReadAt = readAt.toISOString();
     window.crmRefreshMenuBadges?.();
+
+    const filter = encodeURIComponent(JSON.stringify({
+      channelName: 'messenger',
+      status: 'unread',
+      'options.url': '/admin/msgspage01?openConv=' + conv.id,
+      receiveTimestamp: { $lte: readAt.getTime() }
+    }));
+    await fetch('/api/notificationInAppMessages:updateMyOwn?filter=' + filter, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'read' })
+    });
   } catch (e) {}
 }
 
@@ -838,7 +851,6 @@ async function openChatWindow(rootPage, convId) {
   });
 
   await loadAndRenderMessages(win, convId);
-  await markRead(conv);
   renderConvList(rootPage, currentSearchValue(rootPage));
 
   state.msgTimer = setInterval(function () {
@@ -923,7 +935,9 @@ async function loadAndRenderMessages(win, convId, isPoll) {
   wireFileOpen(thread);
   wireNotes(thread);
 
-  if (state.activeConvId === convId && conv && conv.unread) await markRead(conv);
+  if (state.activeConvId === convId && conv && (!isPoll || msgs.some(function (m) {
+    return m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv.lastReadAt) || 0);
+  }))) await markRead(conv);
 }
 
 const TICK1 = '<svg width="15" height="11" viewBox="0 0 16 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3.2 3.2L11 2"/></svg>';

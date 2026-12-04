@@ -313,6 +313,11 @@ if (!document.getElementById('contract-modal-style')) {
     }
 
     @media (max-width: 700px) {
+      .cm-addendums-section > .cm-section-title-row { flex-direction: column; align-items: stretch; }
+      .cm-addendums-section .cm-addendum-add {
+        width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; white-space: normal; overflow-wrap: anywhere;
+      }
+      .cm-addendums-section .cm-addendum-files { flex-wrap: wrap; overflow-wrap: anywhere; }
       #draft-modal-root .ant-modal-wrap { inset: var(--crm-vvt, 0px) 0 auto !important; height: var(--crm-vvh, 100dvh); padding: 0 !important; overflow: hidden !important; }
       #draft-modal-root .ant-modal { width: 100%; max-width: none !important; height: 100%; margin: 0; padding: 0; }
       #draft-modal-root .ant-modal-content { height: 100%; max-height: none !important; border-radius: 0 !important; }
@@ -4311,17 +4316,17 @@ async function uploadFileGetId(file) {
 }
 
 function renderAddendumsSection(prefix) {
-  return '<div class="cm-section" id="' + prefix + '-addendums-section" style="margin-bottom:0;">'
+  return '<div class="cm-section cm-addendums-section" id="' + prefix + '-addendums-section" style="margin-bottom:0;">'
     + '<div class="cm-section-title-row"><div class="cm-section-title" style="margin-bottom:0;flex:1;">Дополнительные соглашения</div>'
-    + '<button class="cm-stage-edit-toggle" id="' + prefix + '-addendum-add-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Дополнительное соглашение</button></div>'
+    + '<button type="button" class="cm-stage-edit-toggle cm-addendum-add" id="' + prefix + '-addendum-add-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Дополнительное соглашение</button></div>'
     + '<div id="' + prefix + '-addendums-list" style="margin-top:6px;"><div style="color:#5b6478;font-size:12px;">Загрузка…</div></div>'
     + '<div class="cm-contact-form" id="' + prefix + '-addendum-form" style="display:none;">'
     + '<div class="cm-contact-form-grid">'
-    + '<div class="cm-field-row"><div class="cm-label">Название</div><input type="text" class="cm-field-input" id="' + prefix + '-addendum-title" placeholder="например, Дополнительное соглашение №1"></div>'
+    + '<div class="cm-field-row"><div class="cm-label">Название</div><input type="text" class="cm-field-input" id="' + prefix + '-addendum-title" placeholder="Например, соглашение № 1"></div>'
     + '<div class="cm-field-row"><div class="cm-label">Дата заключения</div><input type="date" class="cm-field-input"' + DATE_ATTRS + ' id="' + prefix + '-addendum-date"></div>'
     + '<div class="cm-field-row full"><div class="cm-label">Описание и условия</div><textarea class="cm-field-input" id="' + prefix + '-addendum-desc" rows="2"></textarea></div>'
     + '</div>'
-    + '<div style="display:flex;align-items:flex-start;gap:8px;">'
+    + '<div class="cm-addendum-files" style="display:flex;align-items:flex-start;gap:8px;">'
     + '<input type="file" multiple id="' + prefix + '-addendum-file" style="display:none;">'
     + '<button class="cm-upload-btn" id="' + prefix + '-addendum-pick-btn" style="font-size:12px;white-space:nowrap;"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Файлы</button>'
     + '<div id="' + prefix + '-addendum-filename" style="font-size:12px;color:#5b6478;align-self:center;">Файлы не выбраны</div>'

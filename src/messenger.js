@@ -754,12 +754,12 @@ async function markRead(conv, lastMessage, receivedBefore) {
       'options.url': '/admin/msgspage01?openConv=' + conv.id,
       receiveTimestamp: { $lte: receivedBefore }
     }));
-    await fetch('/api/notificationInAppMessages:updateMyOwn?filter=' + filter, {
+    const response = await fetch('/api/notificationInAppMessages:updateMyOwn?filter=' + filter, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'read' })
     });
-    window.crmRefreshNotificationPopups?.();
+    if (response.ok) window.crmDismissReadChatPopups?.(conv.id, receivedBefore);
   } catch (e) {}
 }
 

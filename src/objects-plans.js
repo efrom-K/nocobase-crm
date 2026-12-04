@@ -70,6 +70,13 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-search>span { font-size:25px; line-height:1; color:#7e8798; }
     #crm-objplan .op-map-search:focus-within { border-color:#a6b7d5; background:#fff; }
     #crm-objplan .op-map-search .op-search { margin:0; padding:10px 8px; border:0; border-radius:10px; background:none; box-shadow:none; }
+    #crm-objplan .op-map-picker { flex:1; min-height:0; }
+    #crm-objplan .op-map-picker-content { display:flex; flex-direction:column; height:100%; min-height:0; }
+    #crm-objplan .op-map-picker summary {
+      margin:0 6px 6px; padding:10px; border:1px solid var(--line); border-radius:8px;
+      color:var(--brand); font-weight:650; cursor:pointer;
+    }
+    @media (min-width:801px) { #crm-objplan .op-map-picker[open] summary { display:none; } }
     #crm-objplan .op-map-items { min-height:0; flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:#d4dae5 transparent; }
     #crm-objplan .op-map-item { position:relative; width:100%; gap:10px; border:0; border-radius:11px; background:transparent; text-align:left; font:inherit; padding:10px 8px; margin:2px 0; box-sizing:border-box; transition:background .15s; }
     #crm-objplan .op-map-item:hover { background:#f3f5f9; }
@@ -114,7 +121,7 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-map-plans:hover { background:var(--brand2); color:#fff; }
     #crm-objplan .op-map-plans span { margin-left:auto; }
     @media(max-width:1100px) { #crm-objplan .op-map-wrap { grid-template-columns:234px minmax(0,1fr) 250px; gap:12px; padding:14px; } #crm-objplan .op-route { left:260px; right:276px; top:14px; } #crm-objplan .op-map-detail { padding:16px; } }
-    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:216px; flex:none; } #crm-objplan .op-map-center { position:relative; height:380px; flex:none; } #crm-objplan .op-map-card { max-height:none; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
+    @media(max-width:800px) { #crm-objplan .op-map-wrap { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; max-height:none; padding:0; border:0; overflow:visible; background:none; } #crm-objplan .op-map-list { height:auto; flex:none; overflow:visible; } #crm-objplan .op-map-center { position:relative; height:380px; flex:none; } #crm-objplan .op-map-card { max-height:none; } #crm-objplan .op-map-canvas { border-radius:14px; } #crm-objplan .op-route { top:12px; left:12px; right:12px; } }
     /* шапка */
     #crm-objplan .op-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:10px; }
     #crm-objplan .op-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-size:20px; font-weight:650; line-height:1.25; color:#1c2d58; margin-right:4px; }
@@ -237,7 +244,16 @@ if (!document.getElementById('crm-objplan-style')) {
     #crm-objplan .op-jump, #crm-objplan .op-touch-hint { display:none; }
     @media (max-width: 800px) {
       #crm-objplan .op-wrap { grid-template-columns:minmax(0,1fr); gap:10px; }
-      #crm-objplan .op-objs { position:static; max-height:240px; }
+      #crm-objplan .op-objs { position:static; max-height:none; overflow:visible; }
+      #crm-objplan .op-objs summary { padding-block:8px; }
+      #crm-objplan .op-map-picker, #crm-objplan .op-map-items { flex:none; }
+      #crm-objplan .op-map-picker-content { height:auto; padding-top:4px; }
+      #crm-objplan .op-map-items { overflow:visible; }
+      #crm-objplan .op-map-item { padding:8px; border-bottom:1px solid var(--line); border-radius:6px; }
+      #crm-objplan .op-map-thumb { width:34px; height:34px; }
+      #crm-objplan .op-map-item[data-route-stop]:not([data-route-stop=""]):after { left:30px; }
+      #crm-objplan .op-map-item small, #crm-objplan .op-map-item.on small { display:block; overflow-wrap:anywhere; }
+      #crm-objplan .op-map-card { scroll-margin-top:72px; }
       #crm-objplan .op-objs .op-obj, #crm-objplan .op-search { min-height:40px; }
       #crm-objplan .op-map-detail { padding:14px; }
       #crm-objplan .op-map-photo { height:100px; }
@@ -656,7 +672,7 @@ function opSideOut() {
 function opJump(selector) {
   const target = opRoot().querySelector(selector);
   if (!target) return;
-  if (selector === '.op-side') target.focus({preventScroll:true});
+  if (target.hasAttribute('tabindex')) target.focus({preventScroll:true});
   target.scrollIntoView({block:'start'});
 }
 function opStatus() {
@@ -2063,7 +2079,15 @@ function op3dLabel(T, code, area) {
 opRoot().addEventListener('click', async function(e) {
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   const ob = c('[data-obj]'), pl = c('[data-plan]'), tr = c('tr[data-room]'), a = c('[data-act]'), tl = c('[data-tool]');
-  if (ob) { opSelectObject(Number(ob.getAttribute('data-obj'))); return; }
+  if (ob) {
+    const picker = ob.closest('.op-map-picker');
+    opSelectObject(Number(ob.getAttribute('data-obj')));
+    if (window.innerWidth <= 800) {
+      if (picker) { picker.open = false; opJump('.op-map-card'); }
+      else if (op.screen === 'plans') opJump('.op-wrap');
+    }
+    return;
+  }
   if (pl) { opGoPlan(Number(pl.getAttribute('data-plan'))); return; }
   const bl = c('[data-bld]'); if (bl) { opGoBld(bl.getAttribute('data-bld')); return; }
   if (tl) { opSetTool(tl.getAttribute('data-tool')); return; }

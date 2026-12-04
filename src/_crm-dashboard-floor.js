@@ -107,7 +107,10 @@ function crmMountFloor(mount) {
       .crm-dfloor th,.crm-dfloor td { padding:6px 9px; border-bottom:1px solid #e9edf5; }
       .crm-dfloor th { background:#eef2f9; color:#1c2d58; font-size:12px; white-space:nowrap; }
       .crm-dfloor tbody tr:hover { background:#f8f9fc; }
-      @media(max-width:850px) { .crm-dfloor-main { grid-template-columns:1fr; } }
+      @media(max-width:850px) {
+        .crm-dfloor-main, .crm-dfloor-attention .rq-row { grid-template-columns:minmax(0, 1fr); }
+        .crm-dfloor-attention { overflow-wrap:anywhere; }
+      }
     `;
     document.head.appendChild(style);
   }

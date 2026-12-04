@@ -113,12 +113,13 @@ function opMapCard() {
 function opMapRender() {
   const root = opRoot(), objects = opMapObjects(), located = objects.filter(opLocated);
   root.innerHTML = '<div class="op-map-wrap"><aside class="op-map-list op-card"><div class="op-map-list-head"><h2>Объекты <span>' + op.objs.length + '</span></h2><button class="op-map-icon" data-act="map-all" aria-label="Все объекты на карте" title="Все объекты на карте">⌖</button></div>'
+    + '<details class="op-map-picker"' + (window.innerWidth > 800 ? ' open' : '') + '><summary>Выбрать объект</summary><div class="op-map-picker-content">'
     + '<div class="op-map-search"><span aria-hidden="true">⌕</span><input id="op-map-search" class="op-search" data-q aria-label="Найти объект по названию или адресу" placeholder="Найти объект" value="' + opEsc(op.q || '') + '"></div>'
     + '<div class="op-map-items">' + op.objs.map(function(o) {
       const p = opLocation(o), photo = opMapPhoto(o), visible = objects.some(function(x) { return x.id === o.id; });
       return '<button class="op-obj op-map-item" data-obj="' + o.id + '" style="' + (visible ? '' : 'display:none') + '"><span class="op-map-thumb">' + (photo ? '<img src="' + opEsc(photo) + '" alt="" loading="lazy">' : opIco('layers')) + '</span><span class="op-map-item-text"><b>' + opEsc(o.name) + '</b><small>' + opEsc(p.address || 'Адрес уточняется') + '</small></span></button>';
-    }).join('') + '</div><p class="op-map-count" role="status">' + opMapCount(objects, located) + '</p></aside>'
-    + '<aside class="op-map-card op-card" aria-live="polite"></aside><div class="op-map-center"><section class="op-route op-card" aria-label="Построение маршрута"></section><div class="op-map-canvas op-card"></div></div></div>';
+    }).join('') + '</div></div></details><p class="op-map-count" role="status">' + opMapCount(objects, located) + '</p></aside>'
+    + '<aside class="op-map-card op-card" tabindex="-1" aria-label="Карточка объекта" aria-live="polite"></aside><div class="op-map-center"><section class="op-route op-card" aria-label="Построение маршрута"></section><div class="op-map-canvas op-card"></div></div></div>';
   opMapCard(); opRoutePanel();
   const frame = document.createElement('iframe'); frame.title = 'Карта объектов';
   frame.setAttribute('sandbox', 'allow-scripts allow-popups'); frame.setAttribute('referrerpolicy', 'origin');

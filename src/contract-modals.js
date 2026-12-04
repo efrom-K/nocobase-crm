@@ -181,6 +181,7 @@ if (!document.getElementById('contract-modal-style')) {
     .cm-al-table.cm-al-utility { grid-template-columns:140px 150px 140px 150px 140px 24px; min-width:800px; }
     .cm-al-table input.cm-field-input { text-align:right; width:100% !important; min-width:0; max-width:none; box-sizing:border-box; margin:0; }   /* в периоде поля иначе 200px */
     .cm-al-line { grid-column: 1 / -1; border-top:1px solid #dfe3ec; height:0; margin-top:2px; }
+    .cm-al-row, .cm-al-entry { display:contents; }
     .cm-al-head { font-size:12px; color:#5b6478; }
     .cm-al-head.num, .cm-al-sum { text-align:right; }
     .cm-al-sum { font-size:13px; color:#1f2433; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -328,6 +329,24 @@ if (!document.getElementById('contract-modal-style')) {
       #draft-modal-root .cm-grid { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
       #draft-modal-root .cm-field-input { min-width: 0; min-height: 42px; font-size: 16px; }
       #draft-modal-root .cm-field-row > .cm-label { align-self: stretch; }
+      #draft-modal-root .cm-field-row, #draft-modal-root .cm-field-checkbox, #draft-modal-root .cm-combo-item {
+        min-width: 0; white-space: normal; overflow-wrap: anywhere;
+      }
+      #draft-modal-root .cm-field-checkbox { align-items: flex-start; }
+      #draft-modal-root .cm-field-checkbox > input { flex: none; }
+      #draft-modal-root [data-scan-name] { overflow-wrap: anywhere; }
+      #draft-modal-root .cm-field-row > div:has([data-scan-name]) { flex-wrap: wrap; }
+      #draft-modal-root :is(.cm-al-table, .cm-al-table.cm-al-utility) {
+        grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 8px; overflow-wrap: anywhere;
+      }
+      #draft-modal-root .cm-al-head, #draft-modal-root .cm-al-row > div:empty, #draft-modal-root .cm-al-table > div:empty:not(.cm-al-line) { display: none; }
+      #draft-modal-root .cm-al-row {
+        display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-bottom: 1px solid #dfe3ec; padding: 4px 0 8px;
+      }
+      #draft-modal-root .cm-al-entry { display: block; min-width: 0; }
+      #draft-modal-root [data-al-label]::before { content: attr(data-al-label); display: block; font-size: 12px; color: #5b6478; }
+      #draft-modal-root :is(.cm-al-sum, .cm-al-foot) { text-align: left; white-space: normal; }
+      #draft-modal-root .cm-al-del { justify-self: end; padding: 8px; }
       #draft-modal-root .cm-stage-actions > button, #draft-modal-root .cm-stage-edit-actions > button {
         min-width: 0; flex: 1 1 100%; height: auto; min-height: 44px; padding: 8px 12px; line-height: 1.35; white-space: normal;
       }
@@ -1330,13 +1349,14 @@ function mountAreaLinesEditor(body, initial, onChange) {
       + '<div class="cm-al-head">Площадь, м²</div><div class="cm-al-head">Аренда, ₽/м² в месяц</div><div class="cm-al-head num">Аренда в месяц</div>'
       + (utility ? '<div class="cm-al-head">Эксплуатация, ₽/м² в месяц</div><div class="cm-al-head num">Сбор в месяц</div>' : '') + '<div></div>'
       + lines.map(function(l, i) {
-        return '<input type="text" aria-label="Площадь строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-area="' + i + '" placeholder="0,00" value="' + escAttr(l.area) + '">'
-          + '<input type="text" aria-label="Ставка аренды строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-rate="' + i + '" placeholder="0,00" value="' + escAttr(l.rate) + '">'
-          + '<div class="cm-al-sum" data-al-sum="' + i + '">' + esc(sum(l, 'rate')) + '</div>'
-          + (utility ? '<input type="text" aria-label="Ставка эксплуатации строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-utility="' + i + '" placeholder="0,00" value="' + escAttr(l.utility_rate) + '"><div class="cm-al-sum" data-al-usum="' + i + '">' + esc(sum(l, 'utility_rate')) + '</div>' : '')
-          + (lines.length > 1 ? '<a href="#" class="cm-al-del" data-al-del="' + i + '" title="Убрать площадь">✕</a>' : '<div></div>');
-      }).join('') + '<div class="cm-al-line"></div><div class="cm-al-foot" data-al-foot="area"></div><div></div><div class="cm-al-foot num" data-al-foot="rent"></div>'
-      + (utility ? '<div></div><div class="cm-al-foot num" data-al-foot="utility"></div>' : '') + '<div></div></div></div><div class="cm-derived-hint">Пустая ставка означает 0. Для сохранения укажите корректную площадь и неотрицательные ставки во всех заполненных строках.</div>'
+        return '<div class="cm-al-row"><label class="cm-al-entry" data-al-label="Площадь, м²">'
+          + '<input type="text" aria-label="Площадь строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-area="' + i + '" placeholder="0,00" value="' + escAttr(l.area) + '"></label>'
+          + '<label class="cm-al-entry" data-al-label="Аренда, ₽/м² в месяц"><input type="text" aria-label="Ставка аренды строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-rate="' + i + '" placeholder="0,00" value="' + escAttr(l.rate) + '"></label>'
+          + '<div class="cm-al-sum" data-al-label="Аренда в месяц" data-al-sum="' + i + '">' + esc(sum(l, 'rate')) + '</div>'
+          + (utility ? '<label class="cm-al-entry" data-al-label="Эксплуатационный сбор, ₽/м² в месяц"><input type="text" aria-label="Ставка эксплуатации строки ' + (i + 1) + '" class="cm-field-input" inputmode="decimal" data-al-utility="' + i + '" placeholder="0,00" value="' + escAttr(l.utility_rate) + '"></label><div class="cm-al-sum" data-al-label="Сбор в месяц" data-al-usum="' + i + '">' + esc(sum(l, 'utility_rate')) + '</div>' : '')
+          + (lines.length > 1 ? '<a href="#" class="cm-al-del" data-al-del="' + i + '" title="Убрать площадь" aria-label="Убрать площадь ' + (i + 1) + '">✕</a>' : '<div></div>') + '</div>';
+      }).join('') + '<div class="cm-al-line"></div><div class="cm-al-foot" data-al-foot="area"></div><div></div><div class="cm-al-foot num" data-al-label="Всего аренда в месяц" data-al-foot="rent"></div>'
+      + (utility ? '<div></div><div class="cm-al-foot num" data-al-label="Всего сбор в месяц" data-al-foot="utility"></div>' : '') + '<div></div></div></div><div class="cm-derived-hint">Пустая ставка означает 0. Для сохранения укажите корректную площадь и неотрицательные ставки во всех заполненных строках.</div>'
       + '<button type="button" class="cm-upload-btn" data-al-add style="margin-top:8px;font-size:12px;">＋ Площадь</button>';
     body.querySelector('[data-al-utility-on]').addEventListener('change', function(e) { utility = e.target.checked; render(); });
     body.querySelectorAll('[data-al-area],[data-al-rate],[data-al-utility]').forEach(function(inp) {
@@ -3477,9 +3497,9 @@ const STAGE_DEFS = [
       { name: 'object_name', label: 'Объект', type: 'combo', listId: 'cm-object-datalist' },
       { name: 'object_kind', label: 'Вид объекта', type: 'select', options: OBJECT_KINDS },
       { name: 'area_lines', label: 'Площади и ставки', type: 'arealines' },
-      { name: 'area_sqm', label: 'Площадь, квадратных метров', type: 'decimal' },
-      { name: 'rent_per_sqm', label: 'Арендная плата за 1 квадратный метр в месяц', type: 'money' },
-      { name: 'utility_per_sqm', label: 'Эксплуатационный сбор за 1 квадратный метр в месяц', type: 'money' },
+      { name: 'area_sqm', label: 'Площадь, м²', type: 'decimal' },
+      { name: 'rent_per_sqm', label: 'Аренда, ₽/м² в месяц', type: 'money' },
+      { name: 'utility_per_sqm', label: 'Эксплуатационный сбор, ₽/м² в месяц', type: 'money' },
       { name: 'comment_stage0', label: 'Комментарий по заявке', type: 'textarea' }
   ]},
   { title: 'Размещение объявления', role: 'rental_dept', fields: [
@@ -3603,7 +3623,7 @@ function renderEditableField(f, value, rec) {
   }
   if (f.type === 'combo') {
     return '<div class="cm-field-row" style="position:relative;"><div class="cm-label">' + esc(f.label) + '</div>'
-      + '<input type="text" class="cm-field-input" data-field="' + f.name + '" data-combo="1" autocomplete="off" placeholder="Найдите и выберите объект" value="' + escAttr(value) + '">'
+      + '<input type="text" class="cm-field-input" data-field="' + f.name + '" data-combo="1" autocomplete="off" placeholder="Выберите объект" value="' + escAttr(value) + '">'
       + '<div class="cm-combo-list" id="cm-combo-list-' + f.name + '" style="display:none;"></div></div>';
   }
   if (f.type === 'date') {
@@ -3804,10 +3824,10 @@ const ACTIVE_BLOCK_DEFS = [
       { name: 'area_lines', label: 'Площади и ставки', type: 'arealines' }
   ]},
   { key: 'pay', title: 'Характеристики и расчёты', fields: [
-      { name: 'area_sqm', label: 'Площадь, квадратных метров', type: 'decimal' },
-      { name: 'base_rent_per_sqm', label: 'Арендная плата за 1 квадратный метр в месяц', type: 'money' },
+      { name: 'area_sqm', label: 'Площадь, м²', type: 'decimal' },
+      { name: 'base_rent_per_sqm', label: 'Аренда, ₽/м² в месяц', type: 'money' },
       { name: 'base_rent_amount', label: 'Арендная плата в месяц', type: 'money' },
-      { name: 'base_utility_per_sqm', label: 'Эксплуатационный сбор за 1 квадратный метр в месяц', type: 'money' },
+      { name: 'base_utility_per_sqm', label: 'Эксплуатационный сбор, ₽/м² в месяц', type: 'money' },
       { name: 'base_utility_amount', label: 'Эксплуатационный сбор в месяц', type: 'money' },
       { name: 'total_amount', label: 'Сумма договора', type: 'calc', hint: 'Арендная плата + эксплуатационный сбор, считается сама' },
       { name: 'base_deposit_amount', label: 'Обеспечительный платёж', type: 'money' },

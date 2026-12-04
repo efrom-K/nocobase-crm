@@ -346,6 +346,16 @@ if (!window.crmRefreshNotificationPopups) {
       finally { busy = false; }
     }
 
+    window.crmDismissReadChatPopups = function (convId, receivedBefore) {
+      const url = '/admin/msgspage01?openConv=' + convId;
+      pending.forEach(function (message, id) {
+        if (message.channelName === 'messenger' && message.options?.url === url && Number(message.receiveTimestamp) <= receivedBefore) {
+          pending.delete(id);
+          if (active?.id === id) closePopup();
+        }
+      });
+      showNext();
+    };
     window.crmRefreshNotificationPopups = refresh;
     refresh();
     setInterval(refresh, 4000);

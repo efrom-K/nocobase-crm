@@ -173,13 +173,13 @@ function isImageMime(mt) { return !!mt && mt.indexOf('image/') === 0; }
 
 async function fetchBlobUrl(url) {
   const res = await fetch(url, { credentials: 'include' });
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  if (!res.ok) throw new Error('Вложение недоступно');
+  return URL.createObjectURL(await res.blob());
 }
 
 async function uploadFile(file) {
   const boundary = '----msgrBoundary' + Date.now() + Math.random().toString(16).slice(2);
-  const header = '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + file.name.replace(/"/g, '') + '"\r\nContent-Type: ' + (file.type || 'application/octet-stream') + '\r\n\r\n';
+  const header = '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + file.name.replace(/[\\"\r\n]/g, '_') + '"\r\nContent-Type: ' + (file.type || 'application/octet-stream') + '\r\n\r\n';
   const footer = '\r\n--' + boundary + '--\r\n';
   const blob = new Blob([header, file, footer]);
   const res = await fetch('/api/attachments:upload', {
@@ -333,6 +333,26 @@ function injectStyle() {
     .msgr-attach-btn { width:38px; height:38px; border-radius:50%; background:#f3f5f9; border:1px solid #dfe3ec; color:#5b6478; cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; transition:background .12s; }
     .msgr-attach-btn:hover { background:#eef2f9; color:#1c2d58; }
     .msgr-att-image { max-width:220px; max-height:220px; border-radius:12px; display:block; cursor:pointer; background:#dfe3ec; }
+    .msgr-image-button { padding:0; border:0; background:none; cursor:zoom-in; max-width:100%; }
+    .msgr-image-button img { max-width:min(220px, 100%); cursor:inherit; }
+    .msgr-image-view { position:fixed; inset:0; box-sizing:border-box; width:100%; height:100dvh; max-width:none; max-height:none; margin:0; border:0; padding:12px; background:#101522; color:#fff; }
+    .msgr-image-view[open] { display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; }
+    .msgr-image-view header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .msgr-image-view header div { display:flex; gap:8px; }
+    .msgr-image-view img { width:100%; height:100%; object-fit:contain; }
+    .msgr-image-view a,.msgr-image-view button { padding:8px 12px; border:0; border-radius:8px; color:#1c2d58; background:#fff; cursor:pointer; font:inherit; }
+    .msgr-modal-box.msgr-action-dialog { position:fixed; inset:0; margin:auto; height:fit-content; transform:none; opacity:1; color:#1f2433; border:0; padding:0; }
+    .msgr-action-dialog:not([open]) { display:none; }
+    .msgr-action-dialog::backdrop { background:rgba(10,15,30,.4); }
+    .msgr-action-dialog select { width:100%; padding:8px; color:#1f2433; background:#fff; }
+    .msgr-more,.msgr-quote { border:0; font:inherit; cursor:pointer; }
+    .msgr-more { flex:none; align-self:center; min-width:32px; min-height:32px; color:#1c2d58; background:transparent; }
+    .msgr-msg-row.own .msgr-more { order:-1; }
+    .msgr-quote,.msgr-forward-label { display:block; max-width:100%; margin-bottom:5px; padding:4px 8px; border-radius:5px; background:#e9edf5; color:#1c2d58; text-align:left; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .msgr-reply-draft { display:flex; gap:8px; align-items:center; padding:6px 12px; background:#fff; }
+    .msgr-reply-draft[hidden] { display:none; }
+    .msgr-reply-draft span { flex:1; min-width:0; margin:0; }
+    .msgr-message-highlight { outline:2px solid #2f4a8a; outline-offset:2px; border-radius:10px; }
     .msgr-att-file { display:flex; align-items:center; gap:9px; padding:8px 10px; border-radius:12px; background:rgba(255,255,255,.15); min-width:180px; }
     .msgr-msg-row:not(.own) .msgr-att-file { background:#f3f5f9; }
     .msgr-att-file-icon { width:32px; height:32px; border-radius:8px; background:rgba(255,255,255,.25); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
@@ -799,6 +819,7 @@ async function openChatWindow(rootPage, convId) {
         '<span class="msgr-chat-close" id="msgr-chat-close">&times;</span>' +
       '</div>' +
       '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty">Загрузка…</div></div>' +
+      '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
       '<div class="msgr-composer">' +
         '<input type="file" id="msgr-file-input" style="display:none">' +
         '<button class="msgr-attach-btn" id="msgr-attach-btn" title="Прикрепить файл"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>' +
@@ -817,14 +838,15 @@ async function openChatWindow(rootPage, convId) {
   mask.addEventListener('click', closeChatWindow);
   win.querySelector('#msgr-chat-close').addEventListener('click', function (e) { e.stopPropagation(); closeChatWindow(); });
   win.querySelector('#msgr-chat-head').addEventListener('click', function () { toggleInfoPanel(win, convId); });
-  document.addEventListener('keydown', function escHandler(e) {
-    if (e.key === 'Escape' && document.getElementById('msgr-chat-window')) {
-      closeChatWindow();
-      document.removeEventListener('keydown', escHandler);
+  win.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !document.querySelector('dialog.msgr-action-dialog[open], dialog.msgr-image-view[open]')) {
+      if (win.__replyTo) setReply(win, null);
+      else closeChatWindow();
     }
   });
 
   const textarea = win.querySelector('#msgr-input');
+  win.querySelector('.msgr-reply-draft button').onclick = function () { setReply(win, null); };
   const sendBtn = win.querySelector('#msgr-send-btn');
   sendBtn.addEventListener('click', function () { sendMessage(rootPage, win, convId); });
   const touch = window.matchMedia('(pointer: coarse)').matches;
@@ -899,30 +921,40 @@ async function loadAndRenderMessages(win, convId, isPoll) {
   const conv = state.conversations.find(function (c) { return c.id === convId; });
   const showAuthor = conv && conv.is_group;
 
+  const byId = new Map(msgs.map(function (m) { return [String(m.id), m]; }));
   thread.innerHTML = msgs.map(function (m) {
     const own = m.author_id === state.currentUser.id;
-    const vn = noteInfo(m.message);
+    const meta = messageMeta(m.message);
+    const quoted = byId.get(meta.reply);
+    const attributions =
+      (meta.forward ? '<div class="msgr-forward-label">Переслано от ' + esc(meta.forward) + '</div>' : '') +
+      (meta.reply ? (quoted
+        ? '<button type="button" class="msgr-quote" data-quote="' + meta.reply + '">' + esc(quoteLabel(quoted)) + '</button>'
+        : '<div class="msgr-quote">Исходное сообщение недоступно</div>') : '');
+    const author = (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + attributions;
+    const actions = '<button type="button" class="msgr-more" data-actions aria-label="Действия с сообщением">⋯</button>';
+    const vn = noteInfo(meta.text);
     if (vn && m.attachment && vn.kind === 'circle') {
-      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '"><div class="msgr-sticker">' +
-        (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + circleHtml(m.attachment.url, vn) +
-        timeHtml(m, own) + '</div></div>';
+      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-sticker">' +
+        author + circleHtml(m.attachment.url, vn) +
+        timeHtml(m, own) + '</div>' + actions + '</div>';
     }
     if (vn && m.attachment) {
-      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '"><div class="msgr-bubble">' +
-        (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + voiceHtml(m.attachment.url, vn) +
-        timeHtml(m, own) + '</div></div>';
+      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-bubble">' +
+        author + voiceHtml(m.attachment.url, vn) +
+        timeHtml(m, own) + '</div>' + actions + '</div>';
     }
-    const stk = stickerPath(m.message);
+    const stk = stickerPath(meta.text);
     if (stk && !m.attachment) {
-      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '"><div class="msgr-sticker">' +
-        (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + stickerMedia(stk, true) +
-        timeHtml(m, own) + '</div></div>';
+      return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-sticker">' +
+        author + stickerMedia(stk, true) +
+        timeHtml(m, own) + '</div>' + actions + '</div>';
     }
     const att = m.attachment;
     let attHtml = '';
     if (att) {
       if (isImageMime(att.mimetype)) {
-        attHtml = '<img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(att.title || '') + '" style="min-height:80px;min-width:120px">';
+        attHtml = '<button type="button" class="msgr-image-button" data-image-url="' + esc(att.url) + '" data-image-name="' + esc(attachmentName(att)) + '" aria-label="Открыть изображение"><img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(attachmentName(att)) + '" style="min-height:80px"></button>';
       } else {
         attHtml = '<div class="msgr-att-file" data-att-url="' + esc(att.url) + '" data-att-name="' + esc((att.title || 'file') + (att.extname || '')) + '" style="cursor:pointer">' +
           '<div class="msgr-att-file-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg></div>' +
@@ -931,15 +963,33 @@ async function loadAndRenderMessages(win, convId, isPoll) {
         '</div>';
       }
     }
-    return '<div class="msgr-msg-row' + (own ? ' own' : '') + '">' +
+    return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '">' +
       '<div class="msgr-bubble">' +
-        (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') +
+        author +
         attHtml +
-        (m.message ? '<div' + (att ? ' style="margin-top:5px"' : '') + '>' + msgrLinkedText(m.message) + '</div>' : '') +
+        (meta.text ? '<div' + (att ? ' style="margin-top:5px"' : '') + '>' + msgrLinkedText(meta.text) + '</div>' : '') +
         timeHtml(m, own) +
-      '</div>' +
+      '</div>' + actions +
     '</div>';
   }).join('') || '<div class="msgr-empty">Сообщений пока нет — напишите первым</div>';
+
+  thread.onclick = function (e) {
+    const row = e.target.closest('[data-message]');
+    if (!row) return;
+    if (e.target.closest('[data-actions]')) {
+      openMessageActions(win, byId.get(row.getAttribute('data-message')));
+    }
+    const quote = e.target.closest('[data-quote]');
+    if (quote) {
+      const original = thread.querySelector('[data-message="' + quote.getAttribute('data-quote') + '"]');
+      if (!original) return;
+      original.scrollIntoView({ block: 'center' });
+      original.querySelector('[data-actions]').focus({ preventScroll: true });
+      original.classList.add('msgr-message-highlight');
+      setTimeout(function () { original.classList.remove('msgr-message-highlight'); }, 1400);
+    }
+  };
+  wireImageOpen(thread, win);
 
   if (!isPoll || wasAtBottom) thread.scrollTop = thread.scrollHeight;
 
@@ -960,6 +1010,158 @@ function timeHtml(m, own) {
   const ts = new Date(m.created_at).getTime(), read = ts <= (state.readAt || 0);
   return '<span class="msgr-time">' + fmtTime(m.created_at) + '<span class="msgr-ticks' + (read ? ' read' : '') + '" data-ts="' + ts + '" title="' + (read ? 'Прочитано' : 'Отправлено') + '">' +
     '<i class="t1">' + TICK1 + '</i><i class="t2">' + TICK2 + '</i></span></span>';
+}
+
+function attachmentName(att) {
+  return (att.title || 'Вложение') + (att.extname || '');
+}
+
+// Reply IDs are resolved only against messages already loaded in this conversation.
+function messageMeta(text) {
+  text = text || '';
+  const reply = /^::reply:([1-9]\d{0,18})\n/.exec(text);
+  if (reply) return { text: text.slice(reply[0].length), reply: reply[1] };
+  const forward = /^::forward:([^\r\n]{1,160})\n/.exec(text);
+  if (forward) return { text: text.slice(forward[0].length), forward: forward[1] };
+  if (text.startsWith('\u200b')) text = text.slice(1);
+  return { text: text };
+}
+
+function quoteLabel(message) {
+  return userLabel(message.author) + ' · ' + (msgPreview(message.message).trim() ||
+    (message.attachment ? attachmentName(message.attachment) : 'Сообщение')).slice(0, 120);
+}
+
+function setReply(win, message) {
+  win.__replyTo = message;
+  const draft = win.querySelector('.msgr-reply-draft');
+  draft.hidden = !message;
+  draft.querySelector('span').textContent = message ? 'Ответ · ' + quoteLabel(message) : '';
+}
+
+async function createChatMessage(win, convId, text, attachmentId) {
+  const reply = win.__replyTo;
+  if (!reply && /^(?:::reply:|::forward:|\u200b)/.test(text)) text = '\u200b' + text;
+  await ctx.api.resource('chat_messages').create({ values: {
+    conversation_id: convId, author_id: state.currentUser.id,
+    message: reply ? '::reply:' + reply.id + '\n' + text : text,
+    attachment_id: attachmentId, created_at: new Date().toISOString()
+  } });
+  if (reply && win.__replyTo === reply) setReply(win, null);
+}
+
+function openMessageActions(win, message) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'msgr-modal-box msgr-action-dialog';
+  dialog.setAttribute('aria-label', 'Действия с сообщением');
+  dialog.innerHTML = '<header class="msgr-modal-head">Сообщение</header>' +
+    '<form class="msgr-modal-body" hidden><label>Чат назначения<select required></select></label>' +
+    '<div role="status"></div></form>' +
+    '<div class="msgr-modal-foot"><button type="button" data-reply>Ответить</button>' +
+    '<button type="button" data-forward>Переслать</button><button type="button" data-close>Отмена</button></div>';
+  win.appendChild(dialog);
+  dialog.addEventListener('close', function () { dialog.remove(); });
+  const reply = dialog.querySelector('[data-reply]');
+  const forward = dialog.querySelector('[data-forward]');
+  const close = dialog.querySelector('[data-close]');
+  const form = dialog.querySelector('form');
+  const select = form.querySelector('select');
+  const status = form.querySelector('[role="status"]');
+  close.onclick = function () { dialog.close(); };
+  reply.onclick = function () {
+    dialog.close();
+    setReply(win, message);
+    win.querySelector('#msgr-input').focus();
+  };
+  forward.onclick = function () {
+    dialog.querySelector('header').textContent = 'Переслать сообщение';
+    select.innerHTML = '<option value="">Выберите чат</option>' + state.conversations.map(function (conv) {
+      return '<option value="' + esc(conv.id) + '">' + esc(conv.title) + '</option>';
+    }).join('');
+    form.hidden = false;
+    reply.hidden = true;
+    forward.onclick = function () { form.requestSubmit(); };
+    select.focus();
+  };
+  form.onsubmit = async function (event) {
+    event.preventDefault();
+    if (forward.disabled) return;
+    const dest = state.conversations.find(function (conv) { return String(conv.id) === select.value; });
+    if (!dest) { status.textContent = 'Чат недоступен'; return; }
+    forward.disabled = select.disabled = close.disabled = true;
+    status.textContent = 'Пересылаю…';
+    const meta = messageMeta(message.message);
+    const source = (meta.forward || userLabel(message.author)).replace(/[\r\n]+/g, ' ').slice(0, 160);
+    let attachmentId;
+    try {
+      if (message.attachment) {
+        const response = await fetch(message.attachment.url, { credentials: 'include' });
+        if (!response.ok) throw new Error('Вложение недоступно');
+        const content = await response.blob();
+        const blob = new Blob([content], { type: message.attachment.mimetype || content.type });
+        blob.name = attachmentName(message.attachment);
+        const copy = await uploadFile(blob);
+        if (!copy || !copy.id) throw new Error('Не удалось загрузить вложение');
+        attachmentId = copy.id;
+      }
+      await ctx.api.resource('chat_messages').create({ values: {
+        conversation_id: dest.id, author_id: state.currentUser.id,
+        message: '::forward:' + source + '\n' + meta.text,
+        attachment_id: attachmentId, created_at: new Date().toISOString()
+      } });
+    } catch (e) {
+      status.textContent = 'Не удалось переслать сообщение';
+      forward.disabled = select.disabled = close.disabled = false;
+      return;
+    }
+    dialog.close();
+    toastRec(win, 'Сообщение переслано');
+    await notifyOthers(dest.id, msgPreview(meta.text) || (message.attachment ? attachmentName(message.attachment) : 'Сообщение'));
+    if (state.activeConvId === dest.id) await loadAndRenderMessages(win, dest.id);
+    await refreshLoop(root);
+  };
+  dialog.addEventListener('cancel', function (e) { if (forward.disabled) e.preventDefault(); });
+  dialog.showModal();
+}
+
+function wireImageOpen(scope, win) {
+  scope.querySelectorAll('[data-image-url]').forEach(function (button) {
+    button.onclick = async function () {
+      const dialog = document.createElement('dialog');
+      const name = button.getAttribute('data-image-name');
+      dialog.className = 'msgr-image-view';
+      dialog.setAttribute('aria-label', name);
+      dialog.innerHTML = '<header><span role="status">Загрузка…</span><div>' +
+        '<a hidden>Скачать</a><button type="button">Закрыть</button></div></header>';
+      win.appendChild(dialog);
+      const close = dialog.querySelector('button');
+      const download = dialog.querySelector('a');
+      const status = dialog.querySelector('[role="status"]');
+      let url;
+      close.onclick = function () { dialog.close(); };
+      dialog.addEventListener('close', function () {
+        dialog.remove();
+        if (url) setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      });
+      dialog.showModal();
+      close.focus();
+      try {
+        url = await fetchBlobUrl(button.getAttribute('data-image-url'));
+        if (!dialog.open || !dialog.isConnected) { URL.revokeObjectURL(url); return; }
+        const img = document.createElement('img');
+        img.alt = name;
+        img.onerror = function () { status.textContent = 'Не удалось показать изображение'; };
+        img.src = url;
+        dialog.appendChild(img);
+        download.href = url;
+        download.download = name;
+        download.hidden = false;
+        status.textContent = '';
+      } catch (e) {
+        status.textContent = 'Не удалось загрузить изображение';
+      }
+    };
+  });
 }
 
 function hydrateAttachments(scope) {
@@ -994,6 +1196,7 @@ function wireFileOpen(scope) {
 const STK_BASE = '/storage/uploads/stickers/';
 function stickerPath(text) { const mm = /^::sticker:([\w.-]+\/[\w.-]+)$/.exec(text || ''); return mm ? mm[1] : null; }
 function msgPreview(text) {
+  text = messageMeta(text).text;
   const vn = noteInfo(text);
   if (vn) return vn.kind === 'circle' ? '⭕ Видеосообщение' : '🎤 Голосовое ' + fmtDur(vn.sec);
   return stickerPath(text) ? 'Стикер' : (text || '');
@@ -1038,9 +1241,7 @@ async function toggleStickers(rootPage, win, convId) {
 }
 async function sendSticker(rootPage, win, convId, path) {
   try {
-    await ctx.api.resource('chat_messages').create({
-      values: { conversation_id: convId, author_id: state.currentUser.id, message: '::sticker:' + path, created_at: new Date().toISOString() }
-    });
+    await createChatMessage(win, convId, '::sticker:' + path);
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
@@ -1249,7 +1450,7 @@ function attachRecorder(rootPage, win, convId) {
         const att = await uploadFile(blob);
         if (!att || !att.id) throw new Error('upload');
         const text = my.video ? '::circle:' + sec : '::voice:' + sec + ':' + peaks + (my.text.trim() ? '\n' + my.text.trim() : '');
-        await ctx.api.resource('chat_messages').create({ values: { conversation_id: convId, author_id: state.currentUser.id, message: text, attachment_id: att.id, created_at: new Date().toISOString() } });
+        await createChatMessage(win, convId, text, att.id);
         await loadAndRenderMessages(win, convId);
         await loadMyConversations();
         renderConvList(rootPage, currentSearchValue(rootPage));
@@ -1369,15 +1570,14 @@ async function sendFile(rootPage, win, convId, file) {
     if (!att || !att.id) return;
     const textarea = win.querySelector('#msgr-input');
     const caption = textarea.value.trim();
-    await ctx.api.resource('chat_messages').create({
-      values: { conversation_id: convId, author_id: state.currentUser.id, message: caption, attachment_id: att.id, created_at: new Date().toISOString() }
-    });
+    await createChatMessage(win, convId, caption, att.id);
     textarea.value = ''; textarea.style.height = '38px';
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
     await notifyOthers(convId, caption || ('📎 ' + file.name));
   } catch (e) {
+    toastRec(win, 'Не удалось отправить файл');
   } finally {
     attachBtn.disabled = false; sendBtn.disabled = false;
   }
@@ -1388,11 +1588,10 @@ async function sendMessage(rootPage, win, convId) {
   const text = textarea.value.trim();
   if (!text) return;
   const sendBtn = win.querySelector('#msgr-send-btn');
+  if (sendBtn.disabled) return;
   sendBtn.disabled = true;
   try {
-    await ctx.api.resource('chat_messages').create({
-      values: { conversation_id: convId, author_id: state.currentUser.id, message: text, created_at: new Date().toISOString() }
-    });
+    await createChatMessage(win, convId, text);
     textarea.value = '';
     textarea.style.height = '38px';
     await loadAndRenderMessages(win, convId);
@@ -1711,7 +1910,7 @@ async function renderInfoPanel(win, convId, tab) {
       let html = '';
       if (images.length) {
         html += '<div class="msgr-media-grid">' + images.map(function (m) {
-          return '<div class="msgr-media-thumb" data-att-url="' + esc(m.attachment.url) + '"></div>';
+          return '<button type="button" class="msgr-media-thumb msgr-image-button" data-image-url="' + esc(m.attachment.url) + '" data-image-name="' + esc(attachmentName(m.attachment)) + '" aria-label="Открыть ' + esc(attachmentName(m.attachment)) + '"></button>';
         }).join('') + '</div>';
       }
       if (files.length) {
@@ -1725,14 +1924,15 @@ async function renderInfoPanel(win, convId, tab) {
         }).join('');
       }
       listEl.innerHTML = html;
-      listEl.querySelectorAll('.msgr-media-thumb[data-att-url]').forEach(async function (el) {
-        const url = el.getAttribute('data-att-url');
+      wireImageOpen(listEl, win);
+      listEl.querySelectorAll('.msgr-media-thumb[data-image-url]').forEach(async function (el) {
+        const url = el.getAttribute('data-image-url');
         try {
           const blobUrl = await fetchBlobUrl(url);
           el.style.backgroundImage = 'url(' + blobUrl + ')';
         } catch (e) {}
       });
-      listEl.querySelectorAll('.msgr-file-row, .msgr-media-thumb').forEach(function (el) {
+      listEl.querySelectorAll('.msgr-file-row').forEach(function (el) {
         el.addEventListener('click', async function () {
           const url = el.getAttribute('data-att-url');
           const name = el.getAttribute('data-att-name') || 'file';

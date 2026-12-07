@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const R = require('./rules');
+const {createMobilePush, tokenPattern} = require('./mobile-push');
 const { validContractPdf, contractPdf, parseContractPdf, MAX_CONTRACT_PDF_BYTES, MAX_CONTRACT_PDF_METADATA_BYTES } = require('./contract-pdf');
 const {objectRoute, RouteError} = require('./routes');
 const {createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE: MAX_PAYMENT_FILE, STATUS: PAYMENT_STATUS, FILE_LABELS: PAYMENT_FILES} = require('./payments');
@@ -27,6 +28,7 @@ const PAGE = '/admin/j3a32zo1jzo';
 const CTL_ROLE = 'requests_control';   // роль «Контроль заявок»: главный управляющий, операционный директор
 if (!NB_URL || !env.NB_SERVICE_USER || !env.NB_SERVICE_PASSWORD) { console.error('Нужны NB_URL, NB_SERVICE_USER, NB_SERVICE_PASSWORD'); process.exit(1); }
 
+const mobilePush = createMobilePush(env);
 let payments;
 function paymentStore() { return payments ||= createPayments(env.PAYMENTS_DB || '/app/knowledge/payments.sqlite'); }
 async function paymentNotice(users, id, text, me) {
@@ -506,6 +508,19 @@ http.createServer(async (req, res) => {
     if (p.startsWith('/portal/api/')) return await portal(req, res, p, origin);
     const cookie = p === '/write-access-check' && String(req.headers.cookie || '').match(/(?:^|;\s*)nb_auth_token_main=([^;]+)/);
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || (cookie ? decodeURIComponent(cookie[1]) : '');
+    if (p === '/mobile-push/device' && ['PUT', 'DELETE'].includes(req.method)) {
+      if (!mobilePush) throw new ApiError(503, 'Системные уведомления пока недоступны');
+      const user = req.method === 'PUT' ? await whoami(token) : null;
+      if (req.method === 'PUT' && !user) throw new ApiError(401, 'Войдите в CRM заново');
+      if (user) limit('mobile-push:' + user.id, 30, 60000);
+      const body = await readJson(req, 2048);
+      if (typeof body?.token !== 'string' || !tokenPattern.test(body.token)) {
+        throw new ApiError(400, 'Неверный идентификатор устройства');
+      }
+      if (user) mobilePush.register(body.token, user.id);
+      else mobilePush.remove(body.token);
+      return send(res, 200, {ok:true}, origin);
+    }
     const user = await whoami(token);
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p === '/contract-pdf' && req.method === 'POST') {

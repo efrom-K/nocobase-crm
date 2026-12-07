@@ -134,9 +134,19 @@ def target(c, iso, applied_sig=""):
     # несколько площадей: площадь на дату — по периоду аренды или основным площадям (её берут ставки «за 1 квадратный метр»)
     ea = effective_area(c, period_for(COMPONENTS[0]))
     base = effective_area(c, None)
-    base_area = base[0] if base else (c['area_sqm'] or 0)
+    applied_parts = applied_sig.split('|')
+    # Если период удалён, прежняя сигнатура всё ещё хранит выставленную им площадь.
+    applied_area = any(part.startswith('rent:p') for part in applied_parts) and any(
+        part.startswith('area:') and part != 'area:None' for part in applied_parts
+    )
+    restore_empty_area = not ea and (applied_area or any(
+        p['date_to'] and p['date_to'] < iso and (p['unit'] or 'month') == 'month'
+        and COMPONENTS[0][6](p) and lines_of(p.get('rent_lines'))
+        for p in periods.get(c['id'], [])
+    ))
+    base_area = base[0] if base else (0 if restore_empty_area else c['area_sqm'] or 0)
     eff_area = ea[0] if ea else None
-    area = eff_area if eff_area is not None else (c['area_sqm'] or 0)
+    area = eff_area if eff_area is not None else base_area
     new, sig, texts, warn = {}, [], [], []
     for comp in COMPONENTS:
         key, title, per_f, amt_f, base_per, base_amt, on, basis, value = comp
@@ -183,14 +193,14 @@ def target(c, iso, applied_sig=""):
                     for prev in periods.get(c['id'], [])
                 )
                 # Если период удалён, последняя запись фонового пересчёта ещё хранит его компонент.
-                if expired or any(part.startswith(f'{key}:p') for part in applied_sig.split('|')):
+                if expired or any(part.startswith(f'{key}:p') for part in applied_parts):
                     if per_f: new[per_f] = None
                     new[amt_f] = None
                 if expired: sig.append('%s:expired' % key)
             sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', new.get(amt_f)))
             texts.append('%s: основное значение %s' % (title.capitalize(), base_text(comp, c)))
             warn.append('%s вернётся к основному значению %s' % (title, base_text(comp, c)))
-    if eff_area is not None:
+    if ea or restore_empty_area:
         new['area_sqm'] = eff_area
         sig.append('area:%s' % eff_area)
     if not new: return None

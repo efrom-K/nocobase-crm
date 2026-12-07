@@ -145,13 +145,15 @@ def target(c, iso, applied_sig=""):
             v = float(value(p))
             if per_f and basis(p) == 'per_sqm':
                 new[per_f] = v
-                if area > 0: new[amt_f] = mul_money(v, area)
+                new[amt_f] = mul_money(v, area) if area > 0 else None
             else:
                 if per_f: new[per_f] = None
                 new[amt_f] = r2(period_monthly_value(p, v, iso)) if basis(p) == 'period' else v
             utility = lines_utility(lines_of(p.get('rent_lines'))) if key == 'utility' else None
             if utility is not None: new[per_f], new[amt_f] = None, utility
             sig.append('%s:p%s|%s|%s|%s' % (key, p['id'], value(p), basis(p), area) + ('|' + iso[:7] if basis(p) == 'period' else ''))
+            # Переприменяем уже действующую ставку, если старая версия оставила прежнюю сумму без площади.
+            if new[amt_f] is None: sig[-1] += '|no-area'
             texts.append('%s по периоду %s: %s' % (title.capitalize(), prange(p), comp_label(comp, p)))
             warn.append('%s %s' % (title, comp_label(comp, p)))
         else:

@@ -14,7 +14,7 @@ function grab(startRe) {
   throw new Error('unterminated ' + startRe);
 }
 const names = [
-  /function money\(v\) \{/, /function contractPdfBilling\(r, type, prices, iso\) \{/, /function formatNum\(v\) \{/, /function esc\(v\) \{/, /function escRaw\(v\) \{/, /function numOf\(v\) \{/, /function round2\(n\) \{/, /function mulMoney\(rate, area\) \{/, /function areaLinesOf\(v\) \{/, /function areaLinesTotals\(lines\) \{/, /function areaLinesText\(lines\) \{/, /function effectiveArea\(rec, rentPeriod\) \{/, /function hasKey\(o, k\) \{/,
+  /function money\(v\) \{/, /function contractPdfBilling\(r, type, prices, iso\) \{/, /function formatNum\(v\) \{/, /function esc\(v\) \{/, /function escRaw\(v\) \{/, /function numOf\(v\) \{/, /function round2\(n\) \{/, /function mulMoney\(rate, area\) \{/, /function areaLinesOf\(v\) \{/, /function areaLinesTotals\(lines\) \{/, /function areaLinesText\(lines\) \{/, /function effectiveArea\(rec, rentPeriod\) \{/, /function pricePeriodArea\(rec, period\) \{/, /function hasKey\(o, k\) \{/,
   /function fromISODateDisplay\(v\) \{/, /function isoToDate\(s\) \{/, /function dateToIso\(d\) \{/, /function addDays\(d, n\) \{/,
   /function fmtDate\(iso\) \{/, /const OPEN_END = /, /function isOpenEnd\(iso\) \{/, /function periodRange\(p\) \{/,
   /const PRICE_COMPONENTS = \[/, /const COMPONENT_BY_FIELD = \{\};/, /PRICE_COMPONENTS\.forEach\(function\(c\) \{ \[c\.perField/,

@@ -108,6 +108,19 @@ NA = dict(BASE, area_sqm=None)
 case('нет площади + аренда за метр: ставка меняется, сумма не трогается', NA, [P(1, '2026-10-01', None, rent=90)], '2026-10-02', {'rent_per_sqm': 90, 'rent_amount': 'ABSENT'})
 NB = dict(BASE, base_utility_per_sqm=None, base_utility_amount=None, utility_per_sqm=None, utility_amount=None)
 case('основной сбор не задан, периода нет — сбор не трогаем', NB, [], '2026-10-02', {'utility_amount': 'ABSENT', 'utility_per_sqm': 'ABSENT'})
+temporary_utility = [P(1, '2026-11-01', '2026-11-15', util=30000, util_basis='fixed')]
+stale_utility = dict(NB, utility_amount=30000)
+case('временный сбор действует по последний день', stale_utility, temporary_utility, '2026-11-15', {'utility_amount': 30000})
+case('временный сбор без основной цены снимается после периода', stale_utility, temporary_utility, '2026-11-16',
+     {'utility_amount': None, 'utility_per_sqm': None, 'rent_amount': 1000})
+case('будущий период не очищает текущие поля', stale_utility, temporary_utility, '2026-10-31', {'utility_amount': 'ABSENT'})
+temporary_prices = [P(1, '2026-11-01', '2026-11-15', rent=1000, util=30, dep=2000)]
+case('с окончанием периода снимаются только цены без основных условий',
+     dict(B, base_rent_per_sqm=None, base_rent_amount=None, base_deposit_amount=None, deposit_amount=2000),
+     temporary_prices, '2026-11-16',
+     {'rent_amount': None, 'rent_per_sqm': None, 'utility_amount': 200, 'deposit_amount': None})
+
+
 case('копейки: 1073,19 м² × 32,18', dict(BASE, area_sqm=1073.19), [P(1, '2026-10-01', None, rent=32.18)], '2026-10-02', {'rent_amount': 34535.25})
 case('копейки: 317,9 × 408,94', dict(BASE, area_sqm=317.9), [P(1, '2026-10-01', None, rent=408.94)], '2026-10-02', {'rent_amount': 130002.03})
 case('копейки: 0,5 × 100,01 (половина копейки)', dict(BASE, area_sqm=0.5), [P(1, '2026-10-01', None, rent=100.01)], '2026-10-02', {'rent_amount': 50.01})
@@ -172,14 +185,16 @@ for (name, rec, periods, iso, exp), j in zip(S, js):
 # приписка «с ДД.ММ: X ₽» — ближайшее изменение
 print('\n-- ближайшее изменение (приписка в карточке)')
 nx = js_values([{'rec': B, 'periods': ov, 'iso': '2026-10-05'}, {'rec': B, 'periods': ov, 'iso': '2026-10-15'}, {'rec': B, 'periods': dif, 'iso': '2026-09-20'},
-                {'rec': B, 'periods': [P(1, '2026-10-01', None, rent=100)], 'iso': '2026-09-20'}])
+                {'rec': B, 'periods': [P(1, '2026-10-01', None, rent=100)], 'iso': '2026-09-20'},
+                {'rec': stale_utility, 'periods': temporary_utility, 'iso': '2026-11-15'}])
 checks = [('в первом периоде — ждём вложенный 10.10 → 800', nx[0]['next']['rent_amount'], ['2026-10-10', 800]),
           ('во вложенном — ждём 21.10 → снова 900', nx[1]['next']['rent_amount'], ['2026-10-21', 900]),
           ('до всех периодов: аренда 01.10 → 900', nx[2]['next']['rent_amount'], ['2026-10-01', 900]),
           ('до всех периодов: сбор 01.11 → 300', nx[2]['next']['utility_amount'], ['2026-11-01', 300]),
-          ('период с той же ценой — изменения нет', nx[3]['next']['rent_amount'], None)]
+          ('период с той же ценой — изменения нет', nx[3]['next']['rent_amount'], None),
+          ('временный сбор закончится 16.11', nx[4]['next']['utility_amount'], ['2026-11-16', None])]
 for name, got, want in checks:
-    ok = got == want or (got and want and got[0] == want[0] and abs(got[1] - want[1]) < 0.005)
+    ok = got == want or (got and want and got[0] == want[0] and got[1] is not None and want[1] is not None and abs(got[1] - want[1]) < 0.005)
     fails += not ok
     print(('OK   ' if ok else 'FAIL ') + name + ('' if ok else '  получили %s' % got))
 

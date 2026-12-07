@@ -170,6 +170,14 @@ def target(c, iso):
                 texts.append(text)
                 warn.append(text)
                 continue
+            if amt_f not in new and any(
+                prev['date_from'] and prev['date_to'] and prev['date_to'] < iso
+                and (prev['unit'] or 'month') == 'month' and on(prev)
+                for prev in periods.get(c['id'], [])
+            ):
+                if per_f: new[per_f] = None
+                new[amt_f] = None
+                sig.append('%s:expired' % key)
             sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', c[base_amt]))
             texts.append('%s: основное значение %s' % (title.capitalize(), base_text(comp, c)))
             warn.append('%s вернётся к основному значению %s' % (title, base_text(comp, c)))

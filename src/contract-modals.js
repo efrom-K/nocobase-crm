@@ -1957,19 +1957,25 @@ function compValues(comp, p, rec, iso) {
   return out;
 }
 // текущие цены договора на дату: { values: {поле: значение}, active: {rent|utility|deposit: период|null} }
-function scheduleTarget(periods, rec, iso) {
+function scheduleTarget(periods, rec, iso, previousPeriod) {
   const values = {}, active = {};
   // несколько площадей: площадь на дату (её берут ставки «за 1 квадратный метр», например сбор) — по периоду аренды или основным площадям
   const ea = effectiveArea(rec, periodFor(periods, iso, PRICE_COMPONENTS[0])), area = ea ? ea.area : null;
+  const base = effectiveArea(rec, null), baseArea = base ? base.area : numOf(rec.area_sqm);
   const r = area === null ? rec : Object.assign({}, rec, { area_sqm: area });
   PRICE_COMPONENTS.forEach(function(c) {
     const p = periodFor(periods, iso, c), v = compValues(c, p, r, iso), per = c.basePer ? numOf(rec[c.basePer]) : null;
-    // основная цена «за 1 квадратный метр», когда площадь задана строками, — от площади на эту дату (площадь могла смениться периодом)
-    if (!p && ea && ea.lines && per !== null && area > 0 && !(c.key === 'utility' && areaLinesTotals(areaLinesOf(rec.area_lines)).utility !== null)) v[c.amtField] = mulMoney(per, area);
-    // Если период закончился и основной цены нет, убираем временную цену из текущих полей.
-    if (!p && !hasKey(v, c.amtField) && (periods || []).some(function(prev) {
-      return prev.date_from && prev.date_to && prev.date_to < iso && (prev.unit || 'month') === 'month' && c.on(prev);
-    })) {
+    const baseAmount = numOf(rec[c.baseAmt]);
+    // Сумма, отличающаяся от ставки на основной площади, задана вручную.
+    if (!p && ea && ea.lines && per !== null && area > 0 && v[c.perField] !== null &&
+        (baseAmount === null || (baseArea > 0 && round2(baseAmount) === mulMoney(per, baseArea)))) {
+      v[c.amtField] = mulMoney(per, area);
+    }
+    // Завершённый, удалённый или изменённый период без основной цены больше не задаёт текущую сумму.
+    if (!p && !hasKey(v, c.amtField) && (periodFor(previousPeriod ? [previousPeriod] : [], iso, c) ||
+        (periods || []).some(function(prev) {
+          return prev.date_from && prev.date_to && prev.date_to < iso && (prev.unit || 'month') === 'month' && c.on(prev);
+        }))) {
       if (c.perField) v[c.perField] = null;
       v[c.amtField] = null;
     }
@@ -2145,8 +2151,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
         try {
           await ctx.api.resource('contract_price_periods').destroy({ filterByTk: p.id });
           logHistory(type, id, [{ action: 'price', text: 'Удалён период ' + periodRange(p) + ': ' + priceLabel(p) }]);
-          await refresh();
-          await applySchedule();
+          if (await refresh()) await applySchedule(p);
         } catch (e) { cmToast('Не удалось удалить период'); }
       });
     });
@@ -2296,14 +2301,14 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
       const t = areaLinesTotals(rentLines); Object.assign(values, { rent_lines: rentLines, basis: 'fixed', amount: t.rent });
       if (t.utility !== null && values.utility_on) Object.assign(values, { utility_basis: 'fixed', utility_value: t.utility });
     }
+    const previousPeriod = items.find(function(p) { return p.id === editId; });
     saveBtn.disabled = true; statusEl.textContent = 'Сохранение…';
     try {
       if (editId) await ctx.api.resource('contract_price_periods').update({ filterByTk: editId, values: values });
       else await ctx.api.resource('contract_price_periods').create({ values: values });
       logHistory(type, id, [{ action: 'price', text: (editId ? 'Изменён период ' : 'Добавлен период ') + periodRange(values) + ': ' + priceLabel(values) }]);
       closeForm();
-      await refresh();
-      await applySchedule();
+      if (await refresh()) await applySchedule(previousPeriod);
     } catch (e) { cmToast('Не удалось сохранить период'); statusEl.textContent = ''; }
     finally { saveBtn.disabled = false; }
   });
@@ -2318,9 +2323,9 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   }
   // Текущие цены договора = периоды на сегодня, иначе основные значения (та же логика, что у ночного scripts/apply_price_schedule.py).
   // При смене — запись в историю и уведомление прикреплённой бухгалтерии (кроме того, кто сменил).
-  async function applySchedule() {
+  async function applySchedule(previousPeriod) {
     if (type !== 'active' || !r) return;
-    const tgt = scheduleTarget(items, Object.assign({}, r, { area_sqm: recVal('area_sqm'), area_lines: recVal('area_lines') }), todayIsoLocal());
+    const tgt = scheduleTarget(items, Object.assign({}, r, { area_sqm: recVal('area_sqm'), area_lines: recVal('area_lines') }), todayIsoLocal(), previousPeriod);
     const upd = {}, changed = [];
     // несколько площадей: площадь договора — на сегодня (по периоду аренды или основным площадям)
     if (hasKey(tgt.values, 'area_sqm') && Math.abs((numOf(r.area_sqm) || 0) - tgt.values.area_sqm) >= 0.005) upd.area_sqm = tgt.values.area_sqm;

@@ -48,6 +48,24 @@ assert.match(extras.rows[0][1], /применяется другой перио�
 assert.match(extras.rows[2][1], /120,00.*действует/);
 assert.match(extras.rows[3][1], /за весь период/);
 assert.match(Object.fromEntries(L.contractPdfBilling(base, 'active', periods, '2026-12-10')[0].rows)['Арендная плата'], /3.100,00.*в пересчёте/);
+const manual = {area_sqm: 100, base_area_sqm: 100, base_rent_amount: 100000,
+  rent_amount: 100000, base_utility_per_sqm: 100, base_utility_amount: 12000, utility_amount: 12000, total_amount: 112000};
+const areaPeriod = {date_from: '2026-11-01', date_to: '2026-11-15', rent_on: true, basis: 'fixed', amount: 25000,
+  rent_lines: [{area: 50, rate: 500}]};
+const manualTarget = L.scheduleTarget([areaPeriod], manual, '2026-11-10').values;
+assert.equal(manualTarget.utility_amount, 12000);
+assert.deepEqual(L.totalUpdate('rental_contracts', manual, manualTarget), {total_amount: 37000});
+const [manualCurrent] = L.contractPdfBilling(manual, 'active', [areaPeriod], '2026-11-10');
+assert.match(Object.fromEntries(manualCurrent.rows)['Итого в месяц'], /37.000,00/);
+const stale = {...manual, base_utility_amount: null, base_utility_per_sqm: null, utility_amount: 30000, total_amount: 130000};
+const removed = {date_from: '2026-11-01', date_to: '2026-11-15', rent_on: false, utility_on: true,
+  utility_basis: 'fixed', utility_value: 30000};
+const removalTarget = L.scheduleTarget([], stale, '2026-11-10', removed).values;
+assert.equal(removalTarget.utility_amount, null);
+assert.deepEqual(L.totalUpdate('rental_contracts', stale, removalTarget), {total_amount: 100000});
+assert.equal(L.scheduleTarget([], stale, '2026-10-31', removed).values.utility_amount, undefined);
+assert.equal(L.scheduleTarget([{...removed, utility_value: 40000}], stale, '2026-11-10', removed).values.utility_amount, 40000);
+assert.equal(L.scheduleTarget([{...removed, utility_on: false}], stale, '2026-11-10', removed).values.utility_amount, null);
 const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = cases.map(c => {
   const t = L.scheduleTarget(c.periods, c.rec, c.iso);
@@ -110,6 +128,12 @@ NB = dict(BASE, base_utility_per_sqm=None, base_utility_amount=None, utility_per
 case('основной сбор не задан, периода нет — сбор не трогаем', NB, [], '2026-10-02', {'utility_amount': 'ABSENT', 'utility_per_sqm': 'ABSENT'})
 temporary_utility = [P(1, '2026-11-01', '2026-11-15', util=30000, util_basis='fixed')]
 stale_utility = dict(NB, utility_amount=30000)
+ns['periods'][stale_utility['id']] = temporary_utility
+applied_sig = ns['target'](stale_utility, '2026-11-10')[0]
+ns['periods'].clear()
+after_removal = ns['target'](stale_utility, '2026-11-10', applied_sig)[1]
+assert 'utility_amount' in after_removal and after_removal['utility_amount'] is None
+
 case('временный сбор действует по последний день', stale_utility, temporary_utility, '2026-11-15', {'utility_amount': 30000})
 case('временный сбор без основной цены снимается после периода', stale_utility, temporary_utility, '2026-11-16',
      {'utility_amount': None, 'utility_per_sqm': None, 'rent_amount': 1000})
@@ -151,7 +175,7 @@ case('площади: период кончился — снова 145 м²', ML
      {'area_sqm': 145, 'rent_amount': 12250, 'utility_amount': 4350})
 case('площади: добавили 20 м² × 70 по периоду, сбор периодом суммой', ML, [P(1, '2026-10-01', None, lines=[{'area': 100, 'rate': 100}, {'area': 45, 'rate': 50}, {'area': 20, 'rate': 70}], util=5000, util_basis='fixed')],
      '2026-10-02', {'area_sqm': 165, 'rent_amount': 13650, 'utility_per_sqm': None, 'utility_amount': 5000})
-case('площади: копейки по строкам 10,05 × 33,33 + 0,1 × 26,75', dict(ML, area_lines=[{'area': 10.05, 'rate': 33.33}, {'area': 0.1, 'rate': 26.75}]), [], '2026-10-02',
+case('площади: копейки по строкам 10,05 × 33,33 + 0,1 × 26,75', dict(ML, base_utility_amount=None, area_lines=[{'area': 10.05, 'rate': 33.33}, {'area': 0.1, 'rate': 26.75}]), [], '2026-10-02',
      {'area_sqm': 10.15, 'utility_amount': 304.5})
 case('площади: период «за метр» на всю площадь', ML, [P(1, '2026-10-01', None, rent=90)], '2026-10-02', {'area_sqm': 145, 'rent_per_sqm': 90, 'rent_amount': 13050})
 # простая основная ставка + период по площадям (режимы независимы): основная площадь — base_area_sqm
@@ -162,6 +186,10 @@ case('простой договор + период по площадям: 100 ×
 case('простой договор: период по площадям кончился — снова 145 м²', SL, [P(1, '2026-10-01', '2026-10-31', lines=[{'area': 100, 'rate': 100}])], '2026-11-01',
      {'area_sqm': 145, 'rent_per_sqm': 100, 'rent_amount': 14500, 'utility_amount': 4350})
 case('простой договор, сбор суммой вручную — не пересчитываем от площади', dict(SL, base_utility_amount=4000), [], '2026-10-02', {'utility_amount': 4000})
+case('временная площадь не меняет заданный суммой основной сбор', dict(SL, base_utility_amount=4000),
+     [P(1, '2026-10-01', '2026-10-31', lines=[{'area': 100, 'rate': 100}])],
+     '2026-10-02', {'area_sqm': 100, 'rent_amount': 10000, 'utility_amount': 4000})
+
 
 cases = [{'rec': rec, 'periods': periods, 'iso': iso} for (_, rec, periods, iso, _) in S]
 js = js_values(cases)

@@ -68,7 +68,7 @@ function planPrice(r, per, iso) {
     const amount = plKop(r[field + '_amount']);
     const rate = r[field + '_per_sqm'];
     const perSqm = planMul(rate, baseArea);
-    if (plKop(rate) !== null && area > 0 && (periodArea || amount === Math.round(perSqm))) return planMul(rate, area);
+    if (plKop(rate) !== null && area > 0 && (amount === null || amount === Math.round(perSqm))) return planMul(rate, area);
     return amount !== null ? amount : plKop(r[key + '_amount']) || 0;
   };
   const pricedLines = rp ? rentLines : baseLines;

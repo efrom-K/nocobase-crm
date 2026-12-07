@@ -25,15 +25,19 @@ function pushMessage(notice) {
     !/[\x00-\x1f\x7f]/u.test(path) ? path : null;
   const channel = destination?.split(/[?#]/, 1)[0] === '/admin/payreqpage1'
     ? 'Заявки на оплату' : channelLabels.get(notice.channel);
-  const title = channel ? 'КН CRM · ' + channel : 'КН CRM';
-  const sender = [...String(notice.sender || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()].slice(0, 120).join('');
+  const clean = (value, limit) => [...String(value || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()].slice(0, limit).join('');
+  const messenger = notice.channel === 'messenger';
+  const sender = messenger ? clean(notice.sender, 120) : '';
+  const preview = messenger ? clean(notice.preview, 160) : '';
+  const title = sender || (channel ? 'КН CRM · ' + channel : 'КН CRM');
   const tag = destination
     ? 'crm-' + createHash('sha256').update(destination).digest('hex').slice(0, 24)
     : 'crm-' + (channel ? notice.channel : 'general');
   return {
-    notification: {title, body:sender || 'Новое уведомление в КН CRM'},
+    notification: {title, body:preview || (messenger ? 'Новое сообщение' : 'Новое уведомление в КН CRM')},
     ...(destination ? {data:{crm_path:destination}} : {}),
-    android: {ttl:'3600s', notification:{channel_id:'crm', tag, visibility:'PRIVATE'}},
+    android: {ttl:'3600s', ...(messenger ? {priority:'HIGH'} : {}),
+      notification:{channel_id:'crm_live', tag, visibility:'PRIVATE'}},
   };
 }
 
@@ -91,22 +95,22 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
     try {
       const now = Date.now();
       prune.run(now);
-      const upper = now-2000;
+      const upper = now-1000;
       const devices = due.all(now).filter(device => device.cursor < upper);
       if (!devices.length) return;
       const oldest = Math.max(now-day, Math.min(...devices.map(device => device.cursor)));
       const userIds = [...new Set(devices.map(device => device.user_id))];
-      const {rows} = await pg.query(`SELECT DISTINCT ON (user_id)
-          user_id, EXTRACT(EPOCH FROM created_at) * 1000 AS latest, channel, sender, url
+      const {rows} = await pg.query(`SELECT DISTINCT ON (user_id, channel, url)
+          user_id, EXTRACT(EPOCH FROM created_at) * 1000 AS latest, channel, sender, url, preview
         FROM public.crm_mobile_push_notices WHERE user_id=ANY($1::bigint[])
-          AND created_at>$2 AND created_at<=$3 ORDER BY user_id, created_at DESC, notice_id DESC`,
+          AND created_at>$2 AND created_at<=$3 ORDER BY user_id, channel, url, created_at DESC, notice_id DESC`,
         [userIds, new Date(oldest), new Date(upper)]);
-      const newest = new Map(rows.map(row => [Number(row.user_id), row]));
-      for (const device of devices) {
-        const notice = newest.get(device.user_id);
-        if (notice && Number(notice.latest) > device.cursor) {
+      const byUser = Map.groupBy(rows, row => Number(row.user_id));
+      deliverDevice: for (const device of devices) {
+        for (const notice of byUser.get(device.user_id) || []) {
+          if (Number(notice.latest) <= device.cursor) continue;
           const authorization = await bearer();
-          if (current.get(device.token)?.user_id !== device.user_id) continue;
+          if (current.get(device.token)?.user_id !== device.user_id) continue deliverDevice;
           const response = await fetch('https://fcm.googleapis.com/v1/projects/' + key.project_id + '/messages:send', {
             method:'POST', signal:AbortSignal.timeout(10000),
             headers:{Authorization:'Bearer '+authorization, 'Content-Type':'application/json'},
@@ -116,13 +120,13 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
           if (!response.ok) {
             if (data.error?.details?.some(item => item.errorCode === 'UNREGISTERED')) {
               if (current.get(device.token)?.user_id === device.user_id) remove.run(device.token);
-              continue;
+              continue deliverDevice;
             }
             if (response.status === 401 || response.status === 403) {
               throw new Error('FCM send failed: ' + response.status);
             }
             console.error('mobile push: FCM send failed:', response.status);
-            continue;
+            continue deliverDevice;
           }
         }
         advance.run(upper, device.token, device.user_id, device.cursor);
@@ -134,7 +138,7 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
     }
   }
 
-  setInterval(tick, 15000).unref();
+  setInterval(tick, 4000).unref();
   return {
     register(token, userId) { const now = Date.now(); register.run(token, userId, now, now+lease); },
     remove(token) { remove.run(token); },

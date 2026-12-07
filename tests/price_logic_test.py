@@ -66,6 +66,29 @@ assert.deepEqual(L.totalUpdate('rental_contracts', stale, removalTarget), {total
 assert.equal(L.scheduleTarget([], stale, '2026-10-31', removed).values.utility_amount, undefined);
 assert.equal(L.scheduleTarget([{...removed, utility_value: 40000}], stale, '2026-11-10', removed).values.utility_amount, 40000);
 assert.equal(L.scheduleTarget([{...removed, utility_on: false}], stale, '2026-11-10', removed).values.utility_amount, null);
+const noArea = {...base, area_sqm: null, base_area_sqm: null, rent_amount: 1000, utility_amount: 200, total_amount: 1200};
+const ratePeriod = {date_from: '2026-12-01', date_to: '2026-12-31', amount: 100};
+const noAreaTarget = L.scheduleTarget([ratePeriod], noArea, '2026-12-02').values;
+assert.deepEqual(L.totalUpdate('rental_contracts', noArea, noAreaTarget), {total_amount: 200});
+const noAreaPdf = Object.fromEntries(L.contractPdfBilling(noArea, 'active', [ratePeriod], '2026-12-02')[0].rows);
+assert.match(noAreaPdf['Арендная плата'], /^100,00 ₽[/]м² в месяц/);
+assert.match(noAreaPdf['Итого в месяц'], /200,00/);
+const periodWithArea = {...areaPeriod, utility_on: true, utility_basis: 'per_sqm', utility_value: 50};
+const laterPeriod = {date_from: '2026-12-01', date_to: '2026-12-31', utility_on: true, utility_basis: 'per_sqm', utility_value: 50};
+const periodRows = L.contractPdfBilling({...manual, area_sqm: 50}, 'active', [periodWithArea, laterPeriod], '2026-11-10').at(-1).rows;
+assert.match(periodRows[0][1], /2.500,00 ₽ в месяц при 50,00 м²/);
+assert.match(periodRows[1][1], /5.000,00 ₽ в месяц при 100,00 м²/);
+const futureRows = L.contractPdfBilling(manual, 'active', [periodWithArea], '2026-10-25').at(-1).rows;
+assert.match(futureRows[0][1], /2.500,00 ₽ в месяц при 50,00 м²/);
+for (const field of ['rent_amount', 'utility_amount']) {
+  const total = {date_from: '2026-12-01', date_to: '2027-02-28',
+    ...(field === 'rent_amount' ? {basis: 'period', amount: 9000} : {utility_on: true, utility_basis: 'period', utility_value: 9000})};
+  const rec = {base_rent_amount: 3100, base_utility_amount: 3100};
+  for (const date of ['2026-11-25', '2026-12-15']) {
+    const next = L.nextFieldChange([total], rec, date, field);
+    assert.deepEqual([next?.date, next?.value], ['2027-02-01', 2800]);
+  }
+}
 const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = cases.map(c => {
   const t = L.scheduleTarget(c.periods, c.rec, c.iso);
@@ -123,7 +146,12 @@ case('старый период без галочки (rent_on пусто) = а�
 case('период только сбора не трогает аренду из старого периода', B, [P(1, '2026-10-01', None, rent=95, legacy=True), P(2, '2026-10-05', None, util=40)], '2026-10-06',
      {'rent_amount': 950, 'utility_amount': 400})
 NA = dict(BASE, area_sqm=None)
-case('нет площади + аренда за метр: ставка меняется, сумма не трогается', NA, [P(1, '2026-10-01', None, rent=90)], '2026-10-02', {'rent_per_sqm': 90, 'rent_amount': 'ABSENT'})
+case('без площади новые ставки очищают прежние суммы', NA,
+     [P(1, '2026-10-01', '2026-10-31', rent=90, util=30)], '2026-10-02',
+     {'rent_per_sqm': 90, 'rent_amount': None, 'utility_per_sqm': 30, 'utility_amount': None})
+case('после периода без площади возвращаются основные суммы', dict(NA, rent_amount=None, utility_amount=None),
+     [P(1, '2026-10-01', '2026-10-31', rent=90, util=30)], '2026-11-01',
+     {'rent_amount': 1000, 'utility_amount': 200})
 NB = dict(BASE, base_utility_per_sqm=None, base_utility_amount=None, utility_per_sqm=None, utility_amount=None)
 case('основной сбор не задан, периода нет — сбор не трогаем', NB, [], '2026-10-02', {'utility_amount': 'ABSENT', 'utility_per_sqm': 'ABSENT'})
 temporary_utility = [P(1, '2026-11-01', '2026-11-15', util=30000, util_basis='fixed')]

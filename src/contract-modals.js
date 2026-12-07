@@ -1760,6 +1760,10 @@ function effectiveArea(rec, rentPeriod) {
   const b = numOf(rec.base_area_sqm);
   return b !== null ? { area: b, lines: false } : null;
 }
+function pricePeriodArea(rec, period) {
+  const effective = effectiveArea(rec, period);
+  return effective ? effective.area : numOf(rec.area_sqm);
+}
 const DERIVED_COLLECTIONS = { rental_contracts: true, forming_contracts: true };
 const DERIVED_SOURCES = ['area_sqm', 'rent_per_sqm', 'utility_per_sqm', 'rent_amount', 'utility_amount', 'base_rent_per_sqm', 'base_utility_per_sqm'];
 const DERIVED_PAIRS = [{ target: 'rent_amount', per: 'rent_per_sqm' }, { target: 'utility_amount', per: 'utility_per_sqm' }, { target: 'base_rent_amount', per: 'base_rent_per_sqm' }, { target: 'base_utility_amount', per: 'base_utility_per_sqm' }];
@@ -1933,7 +1937,7 @@ function periodFor(periods, iso, comp) {
   return cov.length ? cov[cov.length - 1] : null;
 }
 // что поставить в поля цены comp (период p или основное значение). Ключа нет — поле не трогать:
-// не задано основное значение; ставка за метр без площади — сумму посчитать нельзя. Так же — target() в apply_price_schedule.py
+// не задано основное значение. Ставка периода без площади очищает прежнюю сумму. Так же — target() в apply_price_schedule.py
 function compValues(comp, p, rec, iso) {
   const out = {};
   if (comp.key === 'utility') {
@@ -1952,7 +1956,7 @@ function compValues(comp, p, rec, iso) {
     return out;
   }
   const v = Number(comp.value(p)), area = numOf(rec.area_sqm);
-  if (comp.perField && comp.basis(p) === 'per_sqm') { out[comp.perField] = v; if (area > 0) out[comp.amtField] = mulMoney(v, area); }
+  if (comp.perField && comp.basis(p) === 'per_sqm') { out[comp.perField] = v; out[comp.amtField] = area > 0 ? mulMoney(v, area) : null; }
   else { if (comp.perField) out[comp.perField] = null; out[comp.amtField] = comp.basis(p) === 'period' ? round2(planPeriodMonthlyValue(p, v, iso)) : v; }   // ставку делением суммы на площадь не выводим — только точные числа
   return out;
 }
@@ -2016,7 +2020,16 @@ function nextFieldChange(periods, rec, iso, field) {
     // период аренды со своими площадями меняет площадь — а с ней цены «за 1 квадратный метр»
     if (!comp.on(p) && !(areaLinesOf(p.rent_lines) || []).length) return;
     if (p.date_from && p.date_from > iso) dates.push(String(p.date_from).slice(0, 10));
-    if (comp.basis(p) === 'period') { const d = isoToDate(iso); d.setMonth(d.getMonth() + 1, 1); const next = dateToIso(d); if (p.date_from <= next && next <= p.date_to) dates.push(next); }
+    if (comp.basis(p) === 'period' && p.date_from && !isOpenEnd(p.date_to)) {
+      const d = isoToDate(p.date_from > iso ? p.date_from : iso);
+      if (d) {
+        d.setMonth(d.getMonth() + 1, 1);
+        while (dateToIso(d) <= p.date_to) {
+          dates.push(dateToIso(d));
+          d.setMonth(d.getMonth() + 1, 1);
+        }
+      }
+    }
     if (p.date_to && !isOpenEnd(p.date_to)) { const d = addDays(isoToDate(p.date_to), 1); if (d) { const di = dateToIso(d); if (di > iso) dates.push(di); } }
   });
   dates.sort();
@@ -2087,7 +2100,6 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     if (el) return el.value;
     return r ? r[name] : null;
   }
-  function area() { return numOf(recVal('area_sqm')); }
   function today() { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); }
   // для формирующихся основной цены нет — «основное» значение = текущее поле договора
   function baseRec() {
@@ -2124,8 +2136,9 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
 
   function renderList() {
     if (!items.length) { listEl.innerHTML = '<div style="color:#8a92a3;font-size:12px;">Периодов пока нет' + (canEdit ? ' — добавьте кнопкой «+ Период»' : '') + '</div>'; return; }
-    const t = today(), a0 = area();
+    const t = today(), rec = baseRec();
     listEl.innerHTML = items.map(function(p) {
+      const a0 = pricePeriodArea(rec, p);
       const a = isoToDate(p.date_from), b = isoToDate(p.date_to);
       const now = a && b && a.getTime() <= t.getTime() && t.getTime() <= b.getTime();
       const lines = PRICE_COMPONENTS.filter(function(c) { return c.on(p); }).map(function(c) {
@@ -2172,10 +2185,12 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   addBtn.style.display = '';
 
   // три галочки: какие цены меняет период; поля появляются только у отмеченных
-  function compCalc(c) {
+  function compCalc(c, rentLines) {
     const out = compEl(c.key, 'calc');
     if (!out) return;
-    const basis = compEl(c.key, 'basis'), v = numOf(compEl(c.key, 'value').value), a0 = area();
+    const basis = compEl(c.key, 'basis'), v = numOf(compEl(c.key, 'value').value);
+    const lines = rentMulti() && compEl('rent', 'on').checked && (rentLines || (rentLinesEd && rentLinesEd.valid()));
+    const a0 = pricePeriodArea(baseRec(), lines ? { rent_lines: lines } : null);
     const perSqm = c.perField && basis && basis.value === 'per_sqm';
     const lab = compEl(c.key, 'label');
     if (lab) lab.textContent = perSqm ? 'Новая ставка за 1 квадратный метр, ₽' : (basis && basis.value === 'period' ? 'Сумма за весь период, ₽' : (c.perField ? 'Новая сумма в месяц, ₽' : 'Новая сумма, ₽'));
@@ -2195,6 +2210,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     formEl.querySelectorAll('[data-comp="rent"] .cm-price-comp-field, [data-comp="rent"] .cm-price-comp-calc').forEach(function(el) { el.style.display = m ? 'none' : ''; });
     compEl('rent', 'lines').style.display = on && m ? '' : 'none';
     syncUtilityMode();
+    compCalc(PRICE_COMPONENTS[1]);
   }
   let rentLinesEd = null;
   function syncUtilityMode() {
@@ -2208,8 +2224,8 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
       if (t.utility !== null) {
         compEl('utility', 'basis').value = 'fixed'; compEl('utility', 'value').value = fixed2Input(t.utility);
         if (activateUtility || mounted) setComp(PRICE_COMPONENTS[1], true);
-        compCalc(PRICE_COMPONENTS[1]);
       }
+      compCalc(PRICE_COMPONENTS[1], v);
       compEl('utility', 'value').readOnly = t.utility !== null; compEl('utility', 'basis').disabled = t.utility !== null;
     });
     mounted = true;
@@ -2958,8 +2974,8 @@ function contractPdfBilling(r, type, prices, iso) {
     });
     if (next.length) sections.push({ title: 'Ближайшие изменения', rows: next });
   }
-  const area = numOf(active && hasKey(active.values, 'area_sqm') ? active.values.area_sqm : r.area_sqm);
   if (prices.length) sections.push({ title: 'Дополнительные расчёты аренды', rows: prices.map(function(p) {
+    const area = pricePeriodArea(r, p);
     const components = PRICE_COMPONENTS.filter(function(c) { return c.on(p); });
     const appliesNow = active && p.date_from <= iso && (isOpenEnd(p.date_to) || iso <= p.date_to);
     const values = components.map(function(c) {

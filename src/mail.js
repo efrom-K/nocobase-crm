@@ -278,25 +278,35 @@ async function api(path, opts) {
     .ml-send-group .ml-btn-primary + .ml-btn-primary { border-radius: 0 6px 6px 0; border-left: 1px solid rgba(255,255,255,.35); padding: 0 10px; }
     .ml-when input { width: 100%; height: 38px; box-sizing: border-box; border: 1px solid #c3cad8; border-radius: 10px; padding: 0 12px; font-size: 14px; font-family: inherit; }
     @media (max-width: 900px) { .ml-side { width: 64px; flex-basis: 64px; } .ml-folder-name, .ml-folder-count, .ml-compose-btn span, .ml-side-foot span, .ml-folder-add span { display: none; } .ml-from { width: 120px; flex-basis: 120px; } .ml-snip { display: none; } }
-    /* телефон: папки — полоска сверху, письмо — две строки (кто · дата / тема), «Написать» — круглая кнопка внизу, новое письмо — на весь экран над клавиатурой */
+    .ml-mobile-nav { display: none; }
     @media (max-width: 700px) {
       .ml-app { flex-direction: column; border: none; border-radius: 0; min-height: 0; }
-      .ml-side { width: auto; flex: none; flex-direction: row; align-items: center; overflow-x: auto; padding: 6px 4px; gap: 4px; scrollbar-width: none; }
-      .ml-side::-webkit-scrollbar { display: none; }
-      #ml-boxes, #ml-folders { display: flex; gap: 4px; flex: none; }
-      #ml-boxes { order: 2; }
-      .ml-toolbar:has([data-ract]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-      .ml-toolbar:has([data-ract]) .ml-tbtn { flex: none; }
-      .ml-side-sep, .ml-side-foot span { display: none; }
-      .ml-side-foot { margin: 0; padding: 0 6px; }
-      .ml-folder, .ml-box { height: 36px; padding: 0 12px; flex: none; white-space: nowrap; }
-      .ml-folder-name { display: inline; flex: none; }
-      .ml-folder-count { display: inline; }
-      .ml-compose-btn { position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 58px; height: 58px; margin: 0; border-radius: 50%; z-index: 900; box-shadow: 0 6px 18px rgba(0,95,249,.4); }
-      .ml-toolbar { flex-wrap: wrap; height: auto; min-height: 52px; padding: 6px 8px; row-gap: 6px; }
+      .ml-main { min-height: 0; }
+      .ml-mobile-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--ml-bg); flex: none; }
+      .ml-mobile-nav button, .ml-folder, .ml-box { min-height: 44px; }
+      .ml-side { display: none; width: auto; flex: none; max-height: min(45dvh, 320px); padding: 4px 8px 8px; }
+      .ml-app.folders-open .ml-side { display: flex; }
+      .ml-app:has([data-ract]) .ml-side, .ml-app:has([data-ract]) .ml-mobile-nav { display: none; }
+      .ml-side .ml-compose-btn { display: none; }
+      .ml-folder-name, .ml-folder-count, .ml-side-foot span, .ml-folder-add span { display: revert; }
+      .ml-side-foot { margin-top: 6px; }
+      .ml-side-foot .ml-gear { min-width: 44px; height: 44px; }
+      .ml-box-x { visibility: visible; min-width: 44px; height: 44px; }
+      .ml-toolbar { flex-wrap: wrap; height: auto; min-height: 52px; padding: 4px 8px; gap: 4px; }
+      .ml-toolbar .ml-tbtn { min-height: 44px; padding: 0 8px; }
+      .ml-toolbar .ml-tbtn.icon { min-width: 44px; padding: 0; }
+      .ml-toolbar:has([data-ract]) :is([data-ract="replyAll"], [data-ract="forward"], [data-ract="delete"], [data-ract="spam"], [data-ract="move"]) { display: none; }
+      .ml-toolbar:has([data-ract]) > span:has([data-ract="prev"]) { display: none !important; }
+      .ml-toolbar:has([data-ract]) .ml-tbtn { padding: 0 6px; }
+      .ml-toolbar [data-ract="more"] { margin-left: auto; }
       .ml-search { order: 9; width: 100%; margin: 0; }
+      .ml-search input { height: 42px; }
+      .ml-search > svg { top: 13px; }
+      .ml-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
       .ml-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "av from date" "av line icons"; column-gap: 10px; row-gap: 2px; height: auto; padding: 10px 12px; }
       .ml-sel-cell, .ml-unread-dot { display: none; }
+      .ml-list.selecting .ml-sel-cell { display: flex; grid-area: av; width: 44px; margin: 0; }
+      .ml-list.selecting .ml-avatar-wrap { display: none; }
       .ml-avatar-wrap { grid-area: av; align-self: start; }
       .ml-from { grid-area: from; width: auto; flex: none; font-size: 15px; }
       .ml-date { grid-area: date; width: auto; }
@@ -304,7 +314,18 @@ async function api(path, opts) {
       .ml-snip { display: inline; }
       .ml-icons { grid-area: icons; align-self: start; }
       .ml-row:not(:hover) .ml-flag:not(.on) { display: none; }
-      .ml-read { padding: 12px 14px 90px; }
+      .ml-read { min-height: 0; padding: 12px 12px 24px; }
+      .ml-read-who, .ml-read-to { overflow-wrap: anywhere; }
+      .ml-read-date { white-space: normal; }
+      .ml-imgbar, .ml-atts-head, .ml-quick, .ml-member-actions { flex-wrap: wrap; }
+      .ml-att { max-width: 100%; width: 100%; padding-right: 42px; }
+      .ml-att-dl { display: flex; }
+      .ml-member.open { padding: 10px; }
+      .ml-member-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .ml-cf { padding-inline: 8px; }
+      .ml-cf input, .ml-chips { min-width: 0; }
+      .ml-chip { max-width: 100%; }
+      .ml-compose-foot { padding: 8px; }
       .ml-read h1 { font-size: 19px; }
       .ml-read-head { flex-wrap: wrap; }
       .ml-read-date { width: 100%; padding-left: 52px; order: 3; }
@@ -487,8 +508,8 @@ function popupMenu(x, y, items) {
   m.innerHTML = items.map(function(it, i) { return it === '-' ? '<hr>' : '<div data-i="' + i + '" class="' + (it.on ? 'on ' : '') + (it.danger ? 'danger' : '') + '">' + (it.icon || '') + esc(it.text) + '</div>'; }).join('');
   document.body.appendChild(m);
   const r = m.getBoundingClientRect();
-  m.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
-  m.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+  m.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + 'px';
   m.querySelectorAll('[data-i]').forEach(function(d) { d.addEventListener('click', function() { closeMenus(); items[Number(d.getAttribute('data-i'))].run(); }); });
   setTimeout(function() { document.addEventListener('mousedown', function h(e) { if (!m.contains(e.target)) { closeMenus(); document.removeEventListener('mousedown', h); } }); }, 0);
 }
@@ -504,7 +525,7 @@ function fitHeight() {
   const app = root.querySelector('.ml-app');
   if (!app) return;
   const top = app.getBoundingClientRect().top;
-  app.style.height = Math.max(520, window.innerHeight - top - 16) + 'px';
+  app.style.height = Math.max(window.innerWidth <= 700 ? 0 : 520, window.innerHeight - top - 16) + 'px';
 }
 if (!window.__mlResize) { window.__mlResize = true; window.addEventListener('resize', function() { const r = document.getElementById('ml-root'); if (r && r.__fit) r.__fit(); }); }
 root.__fit = fitHeight;
@@ -540,10 +561,14 @@ function handleFatal(e) {
 // ---------- каркас и папки ----------
 function renderShell() {
   root.innerHTML = '<div class="ml-app">'
-    + '<div class="ml-side"><button class="ml-compose-btn" id="ml-compose">' + IC.pen + '<span>Написать письмо</span></button><div id="ml-boxes"></div><div id="ml-folders"></div>'
+    + '<div class="ml-mobile-nav"><button type="button" class="ml-btn" id="ml-mobile-folders" aria-expanded="false" aria-controls="ml-side">' + IC.folder + 'Папки' + IC.down + '</button>'
+    + '<button type="button" class="ml-btn ml-btn-primary" id="ml-mobile-compose">' + IC.pen + 'Написать</button></div>'
+    + '<div class="ml-side" id="ml-side"><button class="ml-compose-btn" id="ml-compose">' + IC.pen + '<span>Написать письмо</span></button><div id="ml-boxes"></div><div id="ml-folders"></div>'
     + '<div class="ml-folder ml-folder-add" id="ml-folder-add">' + IC.plus + '<span>Новая папка</span></div>'
     + '<div class="ml-side-foot"><span title="' + esc(S.me.email) + '">' + esc(S.me.email) + '</span><button class="ml-gear" id="ml-settings" title="Настройки почты: имя и подпись">' + IC.gear + '</button></div></div>'
     + '<div class="ml-main" id="ml-main"></div></div>';
+  root.querySelector('#ml-mobile-folders').addEventListener('click', function(e) { toggleMailFolders(e.currentTarget.getAttribute('aria-expanded') !== 'true'); });
+  root.querySelector('#ml-mobile-compose').addEventListener('click', function() { toggleMailFolders(false); openCompose({}); });
   root.querySelector('#ml-compose').addEventListener('click', function() { openCompose({}); });
   root.querySelector('#ml-folder-add').addEventListener('click', createFolder);
   root.querySelector('#ml-settings').addEventListener('click', openSettings);
@@ -621,7 +646,13 @@ function rowsWith(uids) { return S.items.filter(function(it) { return (it.uids |
 function useThreads() { const sp = currentFolder().special; return S.settings.threads !== false && sp !== '\\Drafts' && sp !== 'scheduled'; }
 async function loadScheduled() { try { S.sched = (await api('/scheduled')).items || []; } catch (e) { /* ignore */ } }
 function folderBySpecial(sp) { return S.folders.find(function(f) { return f.special === sp; }); }
-function openFolder(path) { S.folder = path; S.q = ''; S.filter = ''; S.open = null; renderFolders(); loadList(true); }
+function toggleMailFolders(open) {
+  const button = root.querySelector('#ml-mobile-folders');
+  if (!button) return;
+  button.setAttribute('aria-expanded', String(open));
+  root.querySelector('.ml-app').classList.toggle('folders-open', open);
+}
+function openFolder(path) { toggleMailFolders(false); S.folder = path; S.q = ''; S.filter = ''; S.open = null; renderFolders(); loadList(true); }
 function renderFolders() {
   const el = root.querySelector('#ml-folders');
   if (!el) return;
@@ -637,7 +668,7 @@ function renderFolders() {
   });
   el.innerHTML = html;
   const sd = el.querySelector('[data-sched]');
-  if (sd) sd.addEventListener('click', function() { S.folder = SCHED; S.q = ''; S.filter = ''; S.open = null; renderFolders(); loadList(true); });
+  if (sd) sd.addEventListener('click', function() { openFolder(SCHED); });
   el.querySelectorAll('[data-folder]').forEach(function(d) {
     const path = d.getAttribute('data-folder');
     d.addEventListener('click', function() { openFolder(path); });
@@ -1018,7 +1049,7 @@ function neighbour(dir) {
   const n = S.items[i + dir];
   return n || null;
 }
-function openItem(it) { if (!it) return; if (it.count > 1) openThread(it); else openMessage(it.uid); }
+function openItem(it) { if (!it) return; toggleMailFolders(false); if (it.count > 1) openThread(it); else openMessage(it.uid); }
 function readToolbar() {
   const f = currentFolder();
   const prev = neighbour(-1), next = neighbour(1);
@@ -1052,6 +1083,16 @@ function wireReadToolbar() {
           { text: 'Отметить непрочитанным', icon: IC.read, run: function() { const u = openUids(); S.open = null; setSeen(u, false); } },
           { text: it.flagged ? 'Снять флажок' : 'Отметить флажком', icon: IC.flag, run: function() { setFlag(openUids(), !it.flagged); } }
         ];
+        if (window.innerWidth <= 700) {
+          if (m) items.unshift({ text: 'Ответить всем', icon: IC.replyAll, run: function() { openCompose(replyDraft(m, 'replyAll')); } },
+            { text: 'Переслать', icon: IC.fwd, run: function() { openCompose(replyDraft(m, 'forward')); } });
+          items.push({ text: 'Переместить в папку', icon: IC.move, run: function() { const r = b.getBoundingClientRect(); moveMenu(r.left, r.bottom + 4, openUids()); } });
+          if (currentFolder().special !== '\\Junk') items.push({ text: 'Спам', icon: IC.spam, run: function() { removeUids(openUids(), 'spam'); } });
+          items.push({ text: 'Удалить', icon: IC.trash, danger: true, run: deleteOpen });
+          const prev = neighbour(-1), next = neighbour(1);
+          if (prev) items.push({ text: 'Предыдущее письмо', icon: IC.up, run: function() { openItem(prev); } });
+          if (next) items.push({ text: 'Следующее письмо', icon: IC.down, run: function() { openItem(next); } });
+        }
         if (m) {
           items.push('-', { text: 'Распечатать', run: function() { printMessage(m); } }, { text: 'Показать оригинал письма', run: function() { showSource(m); } });
           if (m.attachments && m.attachments.length) items.push({ text: 'Скачать все вложения (ZIP)', icon: IC.dl, run: function() { downloadZip(m); } });

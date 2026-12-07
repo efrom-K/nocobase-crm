@@ -51,7 +51,8 @@ function planPrice(r, per, iso) {
   const rp = last(setsRent), up = last(setsUtility);
   const hasRentPeriods = monthly.some(setsRent), hasUtilityPeriods = monthly.some(setsUtility);
   const rentLines = planLines(rp && rp.rent_lines), baseLines = planLines(r.area_lines);
-  const baseArea = planLinesArea(baseLines) || Number(r.base_area_sqm != null ? r.base_area_sqm : r.area_sqm) || 0;
+  const expiredArea = monthly.some(function(p) { return plIso(p.date_to) < iso && setsRent(p) && planLines(p.rent_lines).length; });
+  const baseArea = planLinesArea(baseLines) || Number(r.base_area_sqm != null ? r.base_area_sqm : expiredArea ? null : r.area_sqm) || 0;
   const periodArea = planLinesArea(rentLines);
   const area = periodArea || baseArea;
   const val = function(p, basis, v) {

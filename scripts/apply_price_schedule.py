@@ -126,13 +126,15 @@ def period_monthly_value(p, value, iso):
     if end < start or p['date_to'] >= '2099-12-31': raise ValueError('Сумма за период требует конечных дат')
     return float(value) * monthrange(day.year, day.month)[1] / ((end - start).days + 1)
 
-def target(c, iso):
+def target(c, iso, applied_sig=""):
     """Цены договора на дату iso: (sig, новые значения, текст «что действует», текст для предупреждения) или None, если цен нет вовсе."""
     def period_for(comp):
         eff = [p for p in periods.get(c['id'], []) if p['date_from'] <= iso <= p['date_to'] and (p['unit'] or 'month') == 'month' and comp[6](p)]
         return eff[-1] if eff else None
     # несколько площадей: площадь на дату — по периоду аренды или основным площадям (её берут ставки «за 1 квадратный метр»)
     ea = effective_area(c, period_for(COMPONENTS[0]))
+    base = effective_area(c, None)
+    base_area = base[0] if base else (c['area_sqm'] or 0)
     eff_area = ea[0] if ea else None
     area = eff_area if eff_area is not None else (c['area_sqm'] or 0)
     new, sig, texts, warn = {}, [], [], []
@@ -160,8 +162,10 @@ def target(c, iso):
             elif (base_per and c[base_per] is not None) or c[base_amt] is not None:
                 if per_f: new[per_f] = c[base_per]
                 new[amt_f] = c[base_amt]
-                # основная цена за метр при нескольких площадях — от площади на эту дату
-                if ea and ea[1] and base_per and c[base_per] is not None and area > 0: new[amt_f] = mul_money(c[base_per], area)
+                # Сумма, отличающаяся от ставки на основной площади, задана вручную.
+                if ea and ea[1] and base_per and c[base_per] is not None and area > 0:
+                    if c[base_amt] is None or (base_area > 0 and r2(c[base_amt]) == mul_money(c[base_per], base_area)):
+                        new[amt_f] = mul_money(c[base_per], area)
             utility = lines_utility(base_lines) if key == 'utility' else None
             if utility is not None: new[per_f], new[amt_f] = None, utility
             if line_rent is not None:
@@ -170,7 +174,18 @@ def target(c, iso):
                 texts.append(text)
                 warn.append(text)
                 continue
-            sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', c[base_amt]))
+            if amt_f not in new:
+                expired = any(
+                    prev['date_from'] and prev['date_to'] and prev['date_to'] < iso
+                    and (prev['unit'] or 'month') == 'month' and on(prev)
+                    for prev in periods.get(c['id'], [])
+                )
+                # Если период удалён, последняя запись фонового пересчёта ещё хранит его компонент.
+                if expired or any(part.startswith(f'{key}:p') for part in applied_sig.split('|')):
+                    if per_f: new[per_f] = None
+                    new[amt_f] = None
+                if expired: sig.append('%s:expired' % key)
+            sig.append('%s:base|%s|%s' % (key, c[base_per] if base_per else '', new.get(amt_f)))
             texts.append('%s: основное значение %s' % (title.capitalize(), base_text(comp, c)))
             warn.append('%s вернётся к основному значению %s' % (title, base_text(comp, c)))
     if eff_area is not None:
@@ -226,7 +241,7 @@ if WARN:
     sys.exit(0)
 
 for c in contracts:
-    t = target(c, T)
+    t = target(c, T, applied.get(c['id'], ''))
     if not t: continue
     sig, new, texts, _ = t
     if applied.get(c['id']) == sig: continue

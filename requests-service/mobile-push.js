@@ -1,6 +1,6 @@
 'use strict';
 
-const {createSign} = require('node:crypto');
+const {createHash, createSign} = require('node:crypto');
 const {readFileSync} = require('node:fs');
 const {DatabaseSync} = require('node:sqlite');
 
@@ -9,6 +9,33 @@ const day = 86400_000;
 const lease = 30 * day;
 const scope = 'https://www.googleapis.com/auth/firebase.messaging';
 const oauth = 'https://oauth2.googleapis.com/token';
+
+const channelLabels = new Map([
+  ['messenger', 'Мессенджер'], ['mail', 'Почта'], ['tasks', 'Задачи'],
+  ['requests', 'Заявки'], ['hr', 'Кадры'], ['aho', 'АХО'],
+  ['deadlines', 'Договоры'], ['status', 'Договоры'], ['assigned', 'Договоры'],
+  ['contract_chat', 'Чат по договору'],
+]);
+
+function pushMessage(notice) {
+  const path = notice.url ?? (['status', 'deadlines', 'assigned'].includes(notice.channel)
+    ? '/admin/b5znz7yxpy3' : null);
+  const destination = typeof path === 'string' && path.length <= 1024 &&
+    /^\/admin\/[\w-]+(?:\/[\w-]+)*\/?(?:[?#][^\s\\]*)?$/u.test(path) &&
+    !/[\x00-\x1f\x7f]/u.test(path) ? path : null;
+  const channel = destination?.split(/[?#]/, 1)[0] === '/admin/payreqpage1'
+    ? 'Заявки на оплату' : channelLabels.get(notice.channel);
+  const title = channel ? 'КН CRM · ' + channel : 'КН CRM';
+  const sender = [...String(notice.sender || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()].slice(0, 120).join('');
+  const tag = destination
+    ? 'crm-' + createHash('sha256').update(destination).digest('hex').slice(0, 24)
+    : 'crm-' + (channel ? notice.channel : 'general');
+  return {
+    notification: {title, body:sender || 'Новое уведомление в КН CRM'},
+    ...(destination ? {data:{crm_path:destination}} : {}),
+    android: {ttl:'3600s', notification:{channel_id:'crm', tag, visibility:'PRIVATE'}},
+  };
+}
 
 function openDevices(filename) {
   const db = new DatabaseSync(filename);
@@ -69,22 +96,21 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
       if (!devices.length) return;
       const oldest = Math.max(now-day, Math.min(...devices.map(device => device.cursor)));
       const userIds = [...new Set(devices.map(device => device.user_id))];
-      const {rows} = await pg.query(`SELECT "userId" AS user_id,
-          EXTRACT(EPOCH FROM max("createdAt")) * 1000 AS latest
-        FROM "notificationInAppMessages" WHERE "userId"=ANY($1::bigint[])
-          AND status='unread' AND "createdAt">$2 AND "createdAt"<=$3 GROUP BY "userId"`,
+      const {rows} = await pg.query(`SELECT DISTINCT ON (user_id)
+          user_id, EXTRACT(EPOCH FROM created_at) * 1000 AS latest, channel, sender, url
+        FROM public.crm_mobile_push_notices WHERE user_id=ANY($1::bigint[])
+          AND created_at>$2 AND created_at<=$3 ORDER BY user_id, created_at DESC, notice_id DESC`,
         [userIds, new Date(oldest), new Date(upper)]);
-      const newest = new Map(rows.map(row => [Number(row.user_id), Number(row.latest)]));
+      const newest = new Map(rows.map(row => [Number(row.user_id), row]));
       for (const device of devices) {
-        if (newest.get(device.user_id) > device.cursor) {
+        const notice = newest.get(device.user_id);
+        if (notice && Number(notice.latest) > device.cursor) {
           const authorization = await bearer();
           if (current.get(device.token)?.user_id !== device.user_id) continue;
           const response = await fetch('https://fcm.googleapis.com/v1/projects/' + key.project_id + '/messages:send', {
             method:'POST', signal:AbortSignal.timeout(10000),
             headers:{Authorization:'Bearer '+authorization, 'Content-Type':'application/json'},
-            body:JSON.stringify({message:{token:device.token,
-              notification:{title:'КН CRM', body:'Новое уведомление в КН CRM'},
-              android:{ttl:'3600s', notification:{channel_id:'crm', tag:'crm'}}}}),
+            body:JSON.stringify({message:{token:device.token, ...pushMessage(notice)}}),
           });
           const data = await response.json();
           if (!response.ok) {
@@ -115,4 +141,4 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
   };
 }
 
-module.exports = {createMobilePush, openDevices, tokenPattern};
+module.exports = {createMobilePush, openDevices, tokenPattern, pushMessage};

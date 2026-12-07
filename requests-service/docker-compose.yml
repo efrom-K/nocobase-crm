@@ -4,11 +4,22 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    environment:
+      MOBILE_PUSH_FCM_KEY: /run/secrets/crm-fcm.json
     ports:
       - "8097:8097"
     volumes:
       - ./brand:/app/brand:ro   # фирменный кит из brand/ репозитория (выкладывает nb_deploy, запись «brand»)
       - knowledge:/app/knowledge
+      - ${MOBILE_PUSH_FCM_KEY_FILE:-/dev/null}:/run/secrets/crm-fcm.json:ro
+    networks:
+      - default
+      - crm_database
 
 volumes:
   knowledge:
+
+networks:
+  crm_database:
+    external: true
+    name: ${MOBILE_PUSH_DB_NETWORK:-nocobase_default}

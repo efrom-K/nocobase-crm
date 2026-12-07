@@ -1760,9 +1760,10 @@ function effectiveArea(rec, rentPeriod) {
   const b = numOf(rec.base_area_sqm);
   return b !== null ? { area: b, lines: false } : null;
 }
-function pricePeriodArea(rec, period) {
+function pricePeriodArea(rec, period, periods, iso) {
   const effective = effectiveArea(rec, period);
-  return effective ? effective.area : numOf(rec.area_sqm);
+  if (effective) return effective.area;
+  return expiredRentArea(periods, iso) ? null : numOf(rec.area_sqm);
 }
 const DERIVED_COLLECTIONS = { rental_contracts: true, forming_contracts: true };
 const DERIVED_SOURCES = ['area_sqm', 'rent_per_sqm', 'utility_per_sqm', 'rent_amount', 'utility_amount', 'base_rent_per_sqm', 'base_utility_per_sqm'];
@@ -1960,13 +1961,21 @@ function compValues(comp, p, rec, iso) {
   else { if (comp.perField) out[comp.perField] = null; out[comp.amtField] = comp.basis(p) === 'period' ? round2(planPeriodMonthlyValue(p, v, iso)) : v; }   // ставку делением суммы на площадь не выводим — только точные числа
   return out;
 }
+function rentPeriodHasArea(p) {
+  return (p.unit || 'month') === 'month' && PRICE_COMPONENTS[0].on(p) && (areaLinesOf(p.rent_lines) || []).length > 0;
+}
+function expiredRentArea(periods, iso) {
+  return (periods || []).some(function(p) { return p.date_to && p.date_to < iso && rentPeriodHasArea(p); });
+}
 // текущие цены договора на дату: { values: {поле: значение}, active: {rent|utility|deposit: период|null} }
 function scheduleTarget(periods, rec, iso, previousPeriod) {
   const values = {}, active = {};
   // несколько площадей: площадь на дату (её берут ставки «за 1 квадратный метр», например сбор) — по периоду аренды или основным площадям
   const ea = effectiveArea(rec, periodFor(periods, iso, PRICE_COMPONENTS[0])), area = ea ? ea.area : null;
-  const base = effectiveArea(rec, null), baseArea = base ? base.area : numOf(rec.area_sqm);
-  const r = area === null ? rec : Object.assign({}, rec, { area_sqm: area });
+  const restoreEmptyArea = !ea && (expiredRentArea(periods, iso) || (previousPeriod && rentPeriodHasArea(previousPeriod) &&
+    previousPeriod.date_from <= iso && iso <= previousPeriod.date_to));
+  const base = effectiveArea(rec, null), baseArea = base ? base.area : restoreEmptyArea ? null : numOf(rec.area_sqm);
+  const r = ea || restoreEmptyArea ? Object.assign({}, rec, { area_sqm: area }) : rec;
   PRICE_COMPONENTS.forEach(function(c) {
     const p = periodFor(periods, iso, c), v = compValues(c, p, r, iso), per = c.basePer ? numOf(rec[c.basePer]) : null;
     const baseAmount = numOf(rec[c.baseAmt]);
@@ -1985,7 +1994,7 @@ function scheduleTarget(periods, rec, iso, previousPeriod) {
     }
     active[c.key] = p; Object.assign(values, v);
   });
-  if (area !== null) values.area_sqm = area;
+  if (ea || restoreEmptyArea) values.area_sqm = area;
   return { values: values, active: active };
 }
 function compLabel(comp, p) {
@@ -2138,7 +2147,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     if (!items.length) { listEl.innerHTML = '<div style="color:#8a92a3;font-size:12px;">Периодов пока нет' + (canEdit ? ' — добавьте кнопкой «+ Период»' : '') + '</div>'; return; }
     const t = today(), rec = baseRec();
     listEl.innerHTML = items.map(function(p) {
-      const a0 = pricePeriodArea(rec, p);
+      const a0 = pricePeriodArea(rec, p, items, p.date_from);
       const a = isoToDate(p.date_from), b = isoToDate(p.date_to);
       const now = a && b && a.getTime() <= t.getTime() && t.getTime() <= b.getTime();
       const lines = PRICE_COMPONENTS.filter(function(c) { return c.on(p); }).map(function(c) {
@@ -2344,7 +2353,10 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     const tgt = scheduleTarget(items, Object.assign({}, r, { area_sqm: recVal('area_sqm'), area_lines: recVal('area_lines') }), todayIsoLocal(), previousPeriod);
     const upd = {}, changed = [];
     // несколько площадей: площадь договора — на сегодня (по периоду аренды или основным площадям)
-    if (hasKey(tgt.values, 'area_sqm') && Math.abs((numOf(r.area_sqm) || 0) - tgt.values.area_sqm) >= 0.005) upd.area_sqm = tgt.values.area_sqm;
+    if (hasKey(tgt.values, 'area_sqm')) {
+      const currentArea = numOf(r.area_sqm), nextArea = tgt.values.area_sqm;
+      if (currentArea === null || nextArea === null ? currentArea !== nextArea : Math.abs(currentArea - nextArea) >= 0.005) upd.area_sqm = nextArea;
+    }
     PRICE_COMPONENTS.forEach(function(c) {
       let touched = false;
       [c.perField, c.amtField].forEach(function(k) {
@@ -2975,7 +2987,7 @@ function contractPdfBilling(r, type, prices, iso) {
     if (next.length) sections.push({ title: 'Ближайшие изменения', rows: next });
   }
   if (prices.length) sections.push({ title: 'Дополнительные расчёты аренды', rows: prices.map(function(p) {
-    const area = pricePeriodArea(r, p);
+    const area = pricePeriodArea(r, p, prices, p.date_from);
     const components = PRICE_COMPONENTS.filter(function(c) { return c.on(p); });
     const appliesNow = active && p.date_from <= iso && (isOpenEnd(p.date_to) || iso <= p.date_to);
     const values = components.map(function(c) {

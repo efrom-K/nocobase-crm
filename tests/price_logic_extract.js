@@ -14,11 +14,11 @@ function grab(startRe) {
   throw new Error('unterminated ' + startRe);
 }
 const names = [
-  /function money\(v\) \{/, /function contractPdfBilling\(r, type, prices, iso\) \{/, /function formatNum\(v\) \{/, /function esc\(v\) \{/, /function escRaw\(v\) \{/, /function numOf\(v\) \{/, /function round2\(n\) \{/, /function mulMoney\(rate, area\) \{/, /function areaLinesOf\(v\) \{/, /function areaLinesTotals\(lines\) \{/, /function areaLinesText\(lines\) \{/, /function effectiveArea\(rec, rentPeriod\) \{/, /function pricePeriodArea\(rec, period\) \{/, /function hasKey\(o, k\) \{/,
+  /function money\(v\) \{/, /function contractPdfBilling\(r, type, prices, iso\) \{/, /function formatNum\(v\) \{/, /function esc\(v\) \{/, /function escRaw\(v\) \{/, /function numOf\(v\) \{/, /function round2\(n\) \{/, /function mulMoney\(rate, area\) \{/, /function areaLinesOf\(v\) \{/, /function areaLinesTotals\(lines\) \{/, /function areaLinesText\(lines\) \{/, /function effectiveArea\(rec, rentPeriod\) \{/, /function pricePeriodArea\(rec, period, periods, iso\) \{/, /function hasKey\(o, k\) \{/,
   /function fromISODateDisplay\(v\) \{/, /function isoToDate\(s\) \{/, /function dateToIso\(d\) \{/, /function addDays\(d, n\) \{/,
   /function fmtDate\(iso\) \{/, /const OPEN_END = /, /function isOpenEnd\(iso\) \{/, /function periodRange\(p\) \{/,
   /const PRICE_COMPONENTS = \[/, /const COMPONENT_BY_FIELD = \{\};/, /PRICE_COMPONENTS\.forEach\(function\(c\) \{ \[c\.perField/,
-  /function periodFor\(periods, iso, comp\) \{/, /function compValues\(comp, p, rec, iso\) \{/, /function scheduleTarget\(periods, rec, iso, previousPeriod\) \{/,
+  /function periodFor\(periods, iso, comp\) \{/, /function compValues\(comp, p, rec, iso\) \{/, /function rentPeriodHasArea\(p\) \{/, /function expiredRentArea\(periods, iso\) \{/, /function scheduleTarget\(periods, rec, iso, previousPeriod\) \{/,
   /function compLabel\(comp, p\) \{/, /function priceLabel\(p\) \{/, /function baseLabel\(comp, rec\) \{/, /function nextFieldChange\(periods, rec, iso, field\) \{/,
   /function totalRentKey\(collection\) \{/, /function calcTotal\(rent, utility\) \{/, /function totalUpdate\(collection, oldRec, values\) \{/, /function areaLinesUpdates\(values, collection, allowManualRent\) \{/
 ];

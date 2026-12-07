@@ -87,3 +87,13 @@ console.log('ok');
   assert.strictEqual(m.util, 1500000);
   assert.strictEqual(planContractMonth(rec, 'active', [], nov).util, 3000000);
 }
+
+// После временных площадей следующая ставка не использует оставшуюся в записи площадь.
+{
+  const rec = { date_act: nov.iso(1), area_sqm: 200, base_area_sqm: null };
+  const temporary = { date_from: nov.iso(1), date_to: nov.iso(15), amount: 20000, basis: 'fixed',
+    rent_lines: [{ area: 200, rate: 100 }] };
+  const subsequent = { date_from: nov.iso(16), date_to: nov.iso(30), amount: 120, basis: 'per_sqm' };
+  assert.strictEqual(planContractMonth(rec, 'active', [temporary, subsequent], nov).rent, 1000000);
+  assert.strictEqual(planContractMonth(rec, 'active', [subsequent], nov).rent, 1200000);
+}

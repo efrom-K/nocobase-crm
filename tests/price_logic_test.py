@@ -89,6 +89,17 @@ for (const field of ['rent_amount', 'utility_amount']) {
     assert.deepEqual([next?.date, next?.value], ['2027-02-01', 2800]);
   }
 }
+const tempArea = {id: 1, date_from: '2026-12-01', date_to: '2026-12-10', amount: 20000, basis: 'fixed', rent_lines: [{area: 200, rate: 100}]};
+const followingRate = {id: 2, date_from: '2026-12-11', date_to: '2026-12-20', amount: 120};
+const duringArea = {...noArea, ...L.scheduleTarget([tempArea], noArea, '2026-12-05').values};
+assert.equal(duringArea.area_sqm, 200);
+assert.equal(L.scheduleTarget([], duringArea, '2026-12-05', tempArea).values.area_sqm, null);
+assert.equal(L.scheduleTarget([{...tempArea, rent_lines: null}], duringArea, '2026-12-05', tempArea).values.area_sqm, null);
+const afterArea = L.scheduleTarget([tempArea, followingRate], duringArea, '2026-12-11').values;
+assert.equal(afterArea.area_sqm, null);
+assert.equal(afterArea.rent_amount, null);
+const afterAreaPdf = L.contractPdfBilling(duringArea, 'active', [tempArea, followingRate], '2026-12-05').at(-1).rows;
+assert.doesNotMatch(afterAreaPdf[1][1], /24.000,00/);
 const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = cases.map(c => {
   const t = L.scheduleTarget(c.periods, c.rec, c.iso);
@@ -152,6 +163,20 @@ case('без площади новые ставки очищают прежни�
 case('после периода без площади возвращаются основные суммы', dict(NA, rent_amount=None, utility_amount=None),
      [P(1, '2026-10-01', '2026-10-31', rent=90, util=30)], '2026-11-01',
      {'rent_amount': 1000, 'utility_amount': 200})
+temp_area = P(1, '2026-12-01', '2026-12-10', lines=[{'area': 200, 'rate': 100}])
+following_rate = P(2, '2026-12-11', '2026-12-20', rent=120)
+during_area = dict(NA, base_area_sqm=None)
+during_area.update(py_values(during_area, [temp_area], '2026-12-05'))
+assert during_area['area_sqm'] == 200
+temp_area_sig = ns['target'](during_area, '2026-12-05')[0]
+ns['periods'].clear()
+assert ns['target'](during_area, '2026-12-05', temp_area_sig)[1]['area_sqm'] is None
+case('после площадей периода возвращается пустая основная площадь', during_area,
+     [temp_area], '2026-12-11', {'area_sqm': None, 'rent_amount': 1000})
+case('следующая ставка не использует площадь завершённого периода', during_area,
+     [temp_area, following_rate], '2026-12-11', {'area_sqm': None, 'rent_per_sqm': 120, 'rent_amount': None})
+case('площадь старого договора без периодов сохраняется', dict(NA, area_sqm=200),
+     [following_rate], '2026-12-11', {'area_sqm': 'ABSENT', 'rent_amount': 24000})
 NB = dict(BASE, base_utility_per_sqm=None, base_utility_amount=None, utility_per_sqm=None, utility_amount=None)
 case('основной сбор не задан, периода нет — сбор не трогаем', NB, [], '2026-10-02', {'utility_amount': 'ABSENT', 'utility_per_sqm': 'ABSENT'})
 temporary_utility = [P(1, '2026-11-01', '2026-11-15', util=30000, util_basis='fixed')]

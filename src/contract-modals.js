@@ -1966,6 +1966,13 @@ function scheduleTarget(periods, rec, iso) {
     const p = periodFor(periods, iso, c), v = compValues(c, p, r, iso), per = c.basePer ? numOf(rec[c.basePer]) : null;
     // основная цена «за 1 квадратный метр», когда площадь задана строками, — от площади на эту дату (площадь могла смениться периодом)
     if (!p && ea && ea.lines && per !== null && area > 0 && !(c.key === 'utility' && areaLinesTotals(areaLinesOf(rec.area_lines)).utility !== null)) v[c.amtField] = mulMoney(per, area);
+    // Если период закончился и основной цены нет, убираем временную цену из текущих полей.
+    if (!p && !hasKey(v, c.amtField) && (periods || []).some(function(prev) {
+      return prev.date_from && prev.date_to && prev.date_to < iso && (prev.unit || 'month') === 'month' && c.on(prev);
+    })) {
+      if (c.perField) v[c.perField] = null;
+      v[c.amtField] = null;
+    }
     active[c.key] = p; Object.assign(values, v);
   });
   if (area !== null) values.area_sqm = area;

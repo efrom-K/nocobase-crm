@@ -43,10 +43,13 @@ function planPeriodMonthlyValue(p, value, iso) {
 }
 // Месячная цена договора на день, в том числе дробные копейки и признак «по периоду»
 function planPrice(r, per, iso) {
-  const ps = per.filter(function(p) { return plIso(p.date_from) <= iso && iso <= plIso(p.date_to) && (p.unit || 'month') === 'month'; }).sort(function(a, b) { return plIso(a.date_from).localeCompare(plIso(b.date_from)) || (a.id - b.id); });
+  const monthly = per.filter(function(p) { return p.date_from && p.date_to && (p.unit || 'month') === 'month'; });
+  const ps = monthly.filter(function(p) { return plIso(p.date_from) <= iso && iso <= plIso(p.date_to); }).sort(function(a, b) { return plIso(a.date_from).localeCompare(plIso(b.date_from)) || (a.id - b.id); });
   const last = function(f) { const l = ps.filter(f); return l.length ? l[l.length - 1] : null; };
-  const rp = last(function(p) { return p.rent_on === true || (p.rent_on !== false && p.amount !== null && p.amount !== undefined); });
-  const up = last(function(p) { return !!p.utility_on; });
+  const setsRent = function(p) { return p.rent_on === true || (p.rent_on !== false && p.amount !== null && p.amount !== undefined); };
+  const setsUtility = function(p) { return !!p.utility_on; };
+  const rp = last(setsRent), up = last(setsUtility);
+  const hasRentPeriods = monthly.some(setsRent), hasUtilityPeriods = monthly.some(setsUtility);
   const rentLines = planLines(rp && rp.rent_lines), baseLines = planLines(r.area_lines);
   const baseArea = planLinesArea(baseLines) || Number(r.base_area_sqm != null ? r.base_area_sqm : r.area_sqm) || 0;
   const periodArea = planLinesArea(rentLines);
@@ -59,7 +62,8 @@ function planPrice(r, per, iso) {
   const baseField = function(key) {
     return per.length && plKop(r['base_' + key + '_amount']) !== null ? 'base_' + key : key;
   };
-  const base = function(key) {
+  const base = function(key, hasPeriods) {
+    if (plKop(r['base_' + key + '_amount']) === null && plKop(r['base_' + key + '_per_sqm']) === null && hasPeriods) return 0;
     const field = baseField(key);
     const amount = plKop(r[field + '_amount']);
     const rate = r[field + '_per_sqm'];
@@ -71,11 +75,11 @@ function planPrice(r, per, iso) {
   const rentByLines = planLineAmount(pricedLines, 'rate');
   const roundedLines = pricedLines.reduce(function(sum, l) { return sum + Math.round(planMul(l.rate, l.area)); }, 0);
   const storedRent = plKop(rp ? rp.amount : r[baseField('rent') + '_amount']);
-  const missingBaseRent = !rp && r.base_rent_amount === null && plKop(r.base_rent_per_sqm) === null;
+  const missingBaseRent = !rp && (r.base_rent_amount === null || hasRentPeriods) && plKop(r.base_rent_amount) === null && plKop(r.base_rent_per_sqm) === null;
   const utilityByLines = planLineAmount(up ? planLines(up.rent_lines) : baseLines, 'utility_rate');
   return {
-    rent: rentByLines !== null && (storedRent === roundedLines || missingBaseRent) ? rentByLines : rp ? val(rp, rp.basis || 'per_sqm', rp.amount) : base('rent'),
-    util: utilityByLines !== null ? utilityByLines : up ? val(up, up.utility_basis || 'per_sqm', up.utility_value) : base('utility'),
+    rent: rentByLines !== null && (storedRent === roundedLines || missingBaseRent) ? rentByLines : rp ? val(rp, rp.basis || 'per_sqm', rp.amount) : base('rent', hasRentPeriods),
+    util: utilityByLines !== null ? utilityByLines : up ? val(up, up.utility_basis || 'per_sqm', up.utility_value) : base('utility', hasUtilityPeriods),
     byPeriod: !!(rp || up)
   };
 }

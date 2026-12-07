@@ -74,3 +74,15 @@ console.log('ok');
     rent_lines: [{ area: 50, rate: 500, utility_rate: 20 }] };
   assert.strictEqual(planContractMonth(rec, 'active', [utility], nov).util, 550000);
 }
+
+// Временный сбор без основной цены начисляется только за дни своего периода.
+{
+  const rec = { date_act: nov.iso(1), base_rent_amount: 100000, rent_amount: 100000,
+    base_utility_amount: null, base_utility_per_sqm: null, utility_amount: 30000 };
+  const periods = [{ date_from: nov.iso(6), date_to: nov.iso(20), utility_on: true,
+    utility_basis: 'fixed', utility_value: 30000 }];
+  const m = planContractMonth(rec, 'active', periods, nov);
+  assert.strictEqual(m.rent, 10000000);
+  assert.strictEqual(m.util, 1500000);
+  assert.strictEqual(planContractMonth(rec, 'active', [], nov).util, 3000000);
+}

@@ -54,6 +54,7 @@
     "files": [
       "server.js",
       "rules.js",
+      "mobile-push.js",
       "routes.js",
       "payments.js",
       "tasks.js",

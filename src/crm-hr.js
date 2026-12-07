@@ -323,8 +323,29 @@ if (!document.getElementById('crm-hr-style')) {
     .hr tbody tr:nth-child(even) td, .hr-modal tbody tr:nth-child(even) td { background:#f3f5f9; }
     .hr tr[data-emp]:hover td, .hr tr[data-rec]:hover td, .hr tr[data-go]:hover td, .hr-modal tr[data-task]:hover td { background:#eef2f9; }
     .hr-empty { color:#3a4256; }
-      /* телефон: список сотрудников — карточки (имя / должность / телефон), график отпусков листается вбок с закреплёнными именами */
+    /* Телефон: карточки сотрудников и прокрутка годовой шкалы внутри календаря. */
     @media (max-width: 700px) {
+      .hr, .hr-box { min-width:0; overflow-wrap:anywhere; }
+      .hr-org-cols, .hr-own-grid, .hr-people, .hr-le, .hr-xls-grid { grid-template-columns:minmax(0,1fr); }
+      .hr-card, .hr-sec { padding:10px 12px; }
+      .hr-box-h, .hr-box-b { padding:12px; }
+      .hr-box.wide { max-width:none; }
+      .hr-box :is(select, input, textarea), .hr select { max-width:100%; }
+      .hr :is(select, input:not([type=checkbox]):not([type=radio]), textarea),
+      .hr-modal :is(select, input:not([type=checkbox]):not([type=radio]), textarea) { font-size:16px; }
+      .hr-bar :is(select, input[type=text]), .hr-btn, .hr-btn.sm, .hr-tab,
+      .hr-seg button, .hr-x, .hr-cb { min-height:44px; box-sizing:border-box; }
+      a.hr-btn, label.hr-btn { display:inline-flex; align-items:center; }
+      .hr-x { min-width:44px; }
+      .hr-seg { flex-wrap:wrap; max-width:100%; }
+      .hr-only, .hr-own-c .hr-card-t, .hr-sec-t, .hr-lines > div, .hr-pr { flex-wrap:wrap; }
+      .hr-pr { align-items:flex-start; }
+      .hr-pr-t { flex-basis:calc(100% - 40px); }
+      .hr-pr-t > b { display:block; }
+      .hr-pr-t > .hr-chip { display:inline-block; margin:3px 0; max-width:100%; box-sizing:border-box; white-space:normal; }
+      .hr-pr .hr-cbs { margin-left:40px; }
+      .hr-pr-t span:not(.hr-chip), .hr-person-n, .hr-person-p { white-space:normal; }
+      .hr-box :is(.hr-sec, .hr-box-b):has(> table) { overflow-x:auto; }
       .hr-list { padding:0; }
       .hr-list table, .hr-list tbody { display:block; }
       .hr-list thead { display:none; }
@@ -335,7 +356,8 @@ if (!document.getElementById('crm-hr-style')) {
       .hr-list td.nm .hr-ava { position:absolute; left:12px; top:12px; margin:0; }
       .hr-list td.nm b { font-size:15px; }
       .hr-list tr[data-emp] td:nth-child(2) { width:100%; color:#3a4256; font-size:13.5px; }
-      .hr-list tr[data-emp] td:nth-child(3), .hr-list tr[data-emp] td:nth-child(5) { display:none; }
+      .hr-list tr[data-emp] td { min-width:0; max-width:100%; }
+      .hr-list tr[data-emp] td:nth-child(3) { width:100%; color:#5b6478; }
       .hr-list tr[data-emp] td .hr-none { display:none; }
       .hr-list td.ph a { font-size:14.5px; }
       .hr-card:has(> .hr-tl) { overflow-x:auto; padding:10px 0; }
@@ -343,8 +365,7 @@ if (!document.getElementById('crm-hr-style')) {
       .hr-tl td.nm { width:120px; position:sticky; left:0; z-index:1; background:#fff; }
       .hr-tl td.rest { width:64px; }
       .hr-head { flex-wrap:wrap; gap:8px; }
-      .hr-tabs { overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; }
-      .hr-tab { flex:none; white-space:nowrap; }
+      .hr-tab { flex:1 1 auto; padding-inline:8px; }
       .hr-tiles:not(.hr-tiles-home) { grid-template-columns:repeat(2, minmax(0, 1fr)); }
     }
   `;
@@ -1785,7 +1806,7 @@ function hRenderStaff() {
     + (hrm ? '<span class="hr-seg"><button data-act="sv" data-v="table" class="' + (!org ? 'on' : '') + '">Таблица</button><button data-act="sv" data-v="org" class="' + (org ? 'on' : '') + '">Структура</button></span>' : '')
     + (!org ? '<input type="text" data-f="q" placeholder="Найти: фамилия, должность, телефон" value="' + hEsc(hr.q) + '">' + leSel + deptSel + (hrm ? typeSel : '')
       + '<label class="hr-hint" style="margin:0;cursor:pointer;"><input type="checkbox" data-f="fired"' + (hr.fired ? ' checked' : '') + '> уволенные</label>'
-      : '<input type="text" data-f="oq" placeholder="Найти: фамилия, должность, отдел, объект" value="' + hEsc(hr.orgQ) + '" style="flex:1;min-width:260px;">'
+      : '<input type="text" data-f="oq" placeholder="Найти: фамилия, должность, отдел, объект" value="' + hEsc(hr.orgQ) + '">'
         + (hCan() ? '<button class="hr-btn sm" data-act="newle"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Юрлицо</button><button class="hr-btn sm" data-act="newdep"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Отдел</button>' : ''))
     + '</div>' + (hr.only && !org ? '<div class="hr-only">Показаны: <b>' + hEsc(hr.only.title) + '</b> (' + hr.only.ids.length + ')<button class="hr-btn sm" data-act="unonly" style="margin-left:auto;">Показать всех</button></div>' : '')
     + '<div data-staff-list></div>';

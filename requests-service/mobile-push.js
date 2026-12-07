@@ -1,0 +1,118 @@
+'use strict';
+
+const {createSign} = require('node:crypto');
+const {readFileSync} = require('node:fs');
+const {DatabaseSync} = require('node:sqlite');
+
+const tokenPattern = /^[A-Za-z0-9_:\-]{32,512}(?![\s\S])/;
+const day = 86400_000;
+const lease = 30 * day;
+const scope = 'https://www.googleapis.com/auth/firebase.messaging';
+const oauth = 'https://oauth2.googleapis.com/token';
+
+function openDevices(filename) {
+  const db = new DatabaseSync(filename);
+  db.exec(`CREATE TABLE IF NOT EXISTS devices (
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, cursor INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+  )`);
+  const register = db.prepare(`INSERT INTO devices VALUES (?, ?, ?, ?)
+    ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, expires=excluded.expires,
+    cursor=CASE WHEN devices.user_id=excluded.user_id THEN devices.cursor ELSE excluded.cursor END`);
+  const remove = db.prepare('DELETE FROM devices WHERE token=?');
+  const advance = db.prepare('UPDATE devices SET cursor=? WHERE token=? AND user_id=? AND cursor=?');
+  const due = db.prepare('SELECT * FROM devices WHERE expires > ? ORDER BY cursor LIMIT 100');
+  const prune = db.prepare('DELETE FROM devices WHERE expires <= ?');
+  const current = db.prepare('SELECT user_id FROM devices WHERE token=?');
+  return {register, remove, advance, due, prune, current};
+}
+
+function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
+  if (!env.MOBILE_PUSH_FCM_KEY || !env.MOBILE_PUSH_PG_URL) return null;
+  const key = JSON.parse(readFileSync(env.MOBILE_PUSH_FCM_KEY, 'utf8'));
+  if (!/^[a-z][a-z0-9-]{4,29}$/.test(key.project_id) || !key.client_email || !key.private_key) {
+    throw new Error('Invalid mobile push configuration');
+  }
+  const {Pool} = require('pg');
+  const pg = new Pool({connectionString: env.MOBILE_PUSH_PG_URL, max: 1, statement_timeout: 5000,
+    connectionTimeoutMillis: 5000});
+  pg.on('error', () => console.error('mobile push: database connection lost'));
+  const {register, remove, advance, due, prune, current} = openDevices(filename);
+  let accessToken, refreshAt = 0, running = false;
+
+  async function bearer() {
+    if (Date.now() < refreshAt) return accessToken;
+    const iat = Math.floor(Date.now() / 1000);
+    const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const unsigned = encode({alg:'RS256', typ:'JWT'}) + '.' +
+      encode({iss:key.client_email, scope, aud:oauth, iat, exp:iat+3600});
+    const signature = createSign('RSA-SHA256').update(unsigned).sign(key.private_key, 'base64url');
+    const response = await fetch(oauth, {method:'POST', signal:AbortSignal.timeout(10000),
+      body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion:unsigned+'.'+signature})});
+    if (!response.ok) throw new Error('FCM authorization failed: ' + response.status);
+    const data = await response.json();
+    if (!data.access_token || !data.expires_in) throw new Error('Invalid FCM authorization response');
+    accessToken = data.access_token;
+    refreshAt = Date.now() + (data.expires_in - 60) * 1000;
+    return accessToken;
+  }
+
+  async function tick() {
+    if (running) return;
+    running = true;
+    try {
+      const now = Date.now();
+      prune.run(now);
+      const upper = now-2000;
+      const devices = due.all(now).filter(device => device.cursor < upper);
+      if (!devices.length) return;
+      const oldest = Math.max(now-day, Math.min(...devices.map(device => device.cursor)));
+      const userIds = [...new Set(devices.map(device => device.user_id))];
+      const {rows} = await pg.query(`SELECT "userId" AS user_id,
+          EXTRACT(EPOCH FROM max("createdAt")) * 1000 AS latest
+        FROM "notificationInAppMessages" WHERE "userId"=ANY($1::bigint[])
+          AND status='unread' AND "createdAt">$2 AND "createdAt"<=$3 GROUP BY "userId"`,
+        [userIds, new Date(oldest), new Date(upper)]);
+      const newest = new Map(rows.map(row => [Number(row.user_id), Number(row.latest)]));
+      for (const device of devices) {
+        if (newest.get(device.user_id) > device.cursor) {
+          const authorization = await bearer();
+          if (current.get(device.token)?.user_id !== device.user_id) continue;
+          const response = await fetch('https://fcm.googleapis.com/v1/projects/' + key.project_id + '/messages:send', {
+            method:'POST', signal:AbortSignal.timeout(10000),
+            headers:{Authorization:'Bearer '+authorization, 'Content-Type':'application/json'},
+            body:JSON.stringify({message:{token:device.token,
+              notification:{title:'КН CRM', body:'Новое уведомление в КН CRM'},
+              android:{ttl:'3600s', notification:{channel_id:'crm', tag:'crm'}}}}),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            if (data.error?.details?.some(item => item.errorCode === 'UNREGISTERED')) {
+              if (current.get(device.token)?.user_id === device.user_id) remove.run(device.token);
+              continue;
+            }
+            if (response.status === 401 || response.status === 403) {
+              throw new Error('FCM send failed: ' + response.status);
+            }
+            console.error('mobile push: FCM send failed:', response.status);
+            continue;
+          }
+        }
+        advance.run(upper, device.token, device.user_id, device.cursor);
+      }
+    } catch (error) {
+      console.error('mobile push:', /^FCM /.test(error.message) ? error.message : 'delivery cycle failed');
+    } finally {
+      running = false;
+    }
+  }
+
+  setInterval(tick, 15000).unref();
+  return {
+    register(token, userId) { const now = Date.now(); register.run(token, userId, now, now+lease); },
+    remove(token) { remove.run(token); },
+  };
+}
+
+module.exports = {createMobilePush, openDevices, tokenPattern};

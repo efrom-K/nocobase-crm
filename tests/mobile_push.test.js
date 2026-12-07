@@ -24,10 +24,11 @@ test('device registration preserves progress and resets it on account change', (
 
 test('push shows the messenger sender and keeps the conversation destination', () => {
   const {pushMessage} = require('../requests-service/mobile-push');
-  const notice = {channel:'messenger', sender:'Тестовая группа · Иван', url:'/admin/msgspage01?openConv=42'};
+  const notice = {channel:'messenger', sender:'Тестовая группа · Иван', preview:'Проверка сообщения', url:'/admin/msgspage01?openConv=42'};
   const push = pushMessage(notice);
-  assert.deepEqual(push.notification, {title:'КН CRM · Мессенджер', body:'Тестовая группа · Иван'});
+  assert.deepEqual(push.notification, {title:'Тестовая группа · Иван', body:'Проверка сообщения'});
   assert.equal(push.data.crm_path, notice.url);
+  assert.equal(push.android.priority, 'HIGH');
   assert.equal(push.android.notification.visibility, 'PRIVATE');
   assert.notEqual(push.android.notification.tag,
     pushMessage({...notice, url:'/admin/msgspage01?openConv=43'}).android.notification.tag);
@@ -35,5 +36,6 @@ test('push shows the messenger sender and keeps the conversation destination', (
     '/admin/chat\\other', 'https://crm.ykinvest.ru/admin/chat', '/admin/chat?bad=\n']) {
     assert.equal(pushMessage({...notice, url}).data, undefined, url);
   }
-  assert.equal(pushMessage({channel:'requests'}).notification.title, 'КН CRM · Заявки');
+  assert.deepEqual(pushMessage({channel:'requests',preview:'Служебное содержание'}).notification,
+    {title:'КН CRM · Заявки', body:'Новое уведомление в КН CRM'});
 });

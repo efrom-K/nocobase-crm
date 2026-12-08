@@ -2091,6 +2091,7 @@ function hFileDocsView(e, p, list) {
 
 // ---------- карточка сотрудника: всё о человеке в одном окне ----------
 function hOpenEmp(id) {
+  if (!hHasHr()) return;
   const e = hEmp(id);
   if (!e) { hToast('Сотрудник не найден'); return; }
   const m = hModal('<div data-hr-emp></div>', true);

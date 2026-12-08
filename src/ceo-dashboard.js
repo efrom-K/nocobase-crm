@@ -100,8 +100,11 @@ async function ceoLoad() {
   const k = ['active', 'forming', 'drafts', 'completed', 'requests', 'tasks', 'users', 'emps', 'vacations', 'safety', 'vacancies', 'candidates', 'events',
     'exp', 'subs', 'routines', 'poa', 'fire', 'mail', 'fines', 'cards', 'skud', 'periods'];
   const v = await Promise.all([
-    cList('rental_contracts'), cList('forming_contracts'), cList('draft_contracts', { fields: ['id'] }), cList('completed_contracts'),
-    cList('object_requests'), cList('crm_tasks'), cList('users', { fields: ['id', 'nickname', 'username'] }),
+    cList('rental_contracts'), cList('forming_contracts', { fields: ['id'] }),
+    cList('draft_contracts', { fields: ['id'] }), cList('completed_contracts', { fields: ['id'] }),
+    cList('object_requests', { fields: ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'demo', 'responsible_id'] }),
+    cList('crm_tasks', { fields: ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'executor_id', 'executor_name'] }),
+    cList('users', { fields: ['id', 'nickname', 'username'] }),
     cList('crm_employees'), cList('crm_vacations'), cList('crm_safety'), cList('crm_vacancies'), cList('crm_candidates', { fields: ['id', 'stage', 'interview_on', 'full_name'] }),
     cList('crm_hr_events'), cList('crm_aho_expenses'), cList('crm_aho_subs'), cList('crm_aho_routines'), cList('crm_aho_poa'), cList('crm_aho_fire'),
     cList('crm_aho_mail'), cList('crm_aho_fines'), cList('crm_skud_cards'), cList('crm_skud_events', { filter: { day: today }, fields: ['card'] }),

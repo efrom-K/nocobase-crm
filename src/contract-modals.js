@@ -3202,8 +3202,10 @@ async function openCompletedContractModal(id) {
 
   const body = overlay.querySelector('#cm-body');
   try {
-    const currentUser = await getCurrentUser();
-    const res = await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members', 'closing_files'] });
+    const [currentUser, res] = await Promise.all([
+      getCurrentUser(),
+      ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members', 'closing_files'] })
+    ]);
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     const pending = r.closure_state === 'pending';
     const isAdmin = !!(currentUser && currentUser.__isAdmin);
@@ -3270,11 +3272,13 @@ async function openCompletedContractModal(id) {
     wireContractPdf(overlay, 'completed_contracts', id, pending ? 'Закрытие документов' : 'Договор в архиве');
     await wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
     paintInnStatus(overlay, r);
-    await wireAddendums(overlay, 'cm-completed', 'completed', id, currentUser);
     const addAddBtn = overlay.querySelector('#cm-completed-addendum-add-btn');
     if (addAddBtn && !isAdmin) addAddBtn.style.display = 'none';
-    await wireContacts(overlay, 'cm-completed', 'completed', id, isAdmin);
-    await wirePrices(overlay, 'cm-completed', 'completed', id, isAdmin, r);
+    await Promise.all([
+      wireAddendums(overlay, 'cm-completed', 'completed', id, currentUser),
+      wireContacts(overlay, 'cm-completed', 'completed', id, isAdmin),
+      wirePrices(overlay, 'cm-completed', 'completed', id, isAdmin, r)
+    ]);
     wireHistory(overlay, 'cm-completed', 'completed', id);
     wireActiveBlockEdits(overlay, id, r, currentUser, 'completed_contracts');
     if (isAdmin) {
@@ -3349,8 +3353,10 @@ async function openContractModal(id) {
 
   const body = overlay.querySelector('#cm-body');
   try {
-    const currentUser = await getCurrentUser();
-    const res = await ctx.api.resource('rental_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] });
+    const [currentUser, res] = await Promise.all([
+      getCurrentUser(),
+      ctx.api.resource('rental_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] })
+    ]);
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     r.__kind = 'active';
     const members = r.contract_members || [];
@@ -3406,9 +3412,11 @@ async function openContractModal(id) {
     body.innerHTML = html;
     wireContractPdf(overlay, 'rental_contracts', id, 'Активный договор');
     paintInnStatus(overlay, r);
-    await wireAddendums(overlay, 'cm-active', 'active', id, currentUser);
-    await wireContacts(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser));
-    await wirePrices(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser), r);
+    await Promise.all([
+      wireAddendums(overlay, 'cm-active', 'active', id, currentUser),
+      wireContacts(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser)),
+      wirePrices(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser), r)
+    ]);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-active', 'active', id);
     wireActiveBlockEdits(overlay, id, r, currentUser);
@@ -5180,9 +5188,11 @@ async function openDraftModal(id, isQuickHint) {
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
     wireContractPdf(overlay, 'draft_contracts', realId, 'Черновик договора');
     paintInnStatus(overlay, r);
-    await wireAddendums(overlay, 'cm-forming', 'draft', realId, currentUser);
-    await wireContacts(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser));
-    await wirePrices(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser), r);
+    await Promise.all([
+      wireAddendums(overlay, 'cm-forming', 'draft', realId, currentUser),
+      wireContacts(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser)),
+      wirePrices(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser), r)
+    ]);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-forming', 'draft', realId);
     if (r.is_quick || (r.current_stage || 0) === 0) {
@@ -5606,8 +5616,10 @@ async function openFormingContractModal(id) {
 
   const body = overlay.querySelector('#cm-body');
   try {
-    const currentUser = await getCurrentUser();
-    const res = await ctx.api.resource('forming_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] });
+    const [currentUser, res] = await Promise.all([
+      getCurrentUser(),
+      ctx.api.resource('forming_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] })
+    ]);
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     const members = r.contract_members || [];
     const isMember = !!(currentUser && members.some(function(m) { return m.id === currentUser.id; }));
@@ -5644,9 +5656,11 @@ async function openFormingContractModal(id) {
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
     wireContractPdf(overlay, 'forming_contracts', id, 'Договор в оформлении');
     paintInnStatus(overlay, r);
-    await wireAddendums(overlay, 'cm-forming', 'forming', id, currentUser);
-    await wireContacts(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser));
-    await wirePrices(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser), r);
+    await Promise.all([
+      wireAddendums(overlay, 'cm-forming', 'forming', id, currentUser),
+      wireContacts(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser)),
+      wirePrices(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser), r)
+    ]);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-forming', 'forming', id);
 

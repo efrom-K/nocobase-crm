@@ -348,6 +348,9 @@ ceoRoot().addEventListener('click', function(e) {
   if (!t) return;
   if (t.closest('[data-act="refresh"]')) { ceoRefresh(); return; }
   const go = t.closest('[data-go]');
-  if (go) window.location.href = go.getAttribute('data-go');
+  if (!go) return;
+  const url = go.getAttribute('data-go');
+  if (ctx.router?.navigate && url.startsWith('/admin/')) ctx.router.navigate(url);
+  else window.location.href = url;
 });
 ceoRefresh();

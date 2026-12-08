@@ -79,7 +79,7 @@ async function whoami(token) {
   } catch (e) { u = null; }
   if (!u || !u.id) { tokenCache.delete(token); return null; }
   const roles = (u.roles || []).map(x => x.name);
-  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), readOnly: roles.includes('crm_readonly'), exp: Date.now() + 60000 };
+  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), isDirector: roles.includes('company_director'), readOnly: roles.includes('crm_readonly'), exp: Date.now() + 60000 };
   tokenCache.set(token, v);
   if (tokenCache.size > 500) for (const [k, x] of tokenCache) if (x.exp < Date.now()) tokenCache.delete(k);
   return v;

@@ -200,7 +200,7 @@ test('authors retain their own conversation, and assigned staff read only their 
   const db = createPayments(':memory:');
   db.loadSnapshot([route],[]);
   const author = user(1), senior = user(2), approver = user(4), chief = user(3), accountant = user(5);
-  const manager = {...user(10),isPaymentManager:true}, director = {...user(11),isCtl:true};
+  const manager = {...user(10),isPaymentManager:true}, director = {...user(11),isAdmin:false,isDirector:true};
   const {id} = db.submit(author,input);
   const other = db.submit(user(9),input);
   const docs = db.detail(id,author).files;
@@ -208,6 +208,8 @@ test('authors retain their own conversation, and assigned staff read only their 
   assert.equal(db.browse(manager).length,2);
   assert.equal(db.browse(director).length,2);
   assert.equal(db.detail(id,director).nextStatus,null);
+  assert.equal(db.detail(id,director).canManage,false);
+  assert.throws(() => db.discuss(director,id,{action:'message',comment:'Тест'},[]),{status:403});
   assert.throws(() => db.detail(other.id,author),{status:404});
   assert.throws(() => db.discuss(author,other.id,{action:'message',comment:'Тест'},[]),{status:404});
   assert.throws(() => db.file(id,docs[0].id,approver),{status:404});
@@ -234,9 +236,10 @@ test('only designated management job titles grant wide payment visibility', () =
   }
 });
 
-test('payment dashboard is limited to administrators and the control role', () => {
+test('payment dashboard is available to administrators, directors and the control role', () => {
   assert.equal(canViewPaymentDashboard({ isAdmin: true }), true);
   assert.equal(canViewPaymentDashboard({ isCtl: true }), true);
+  assert.equal(canViewPaymentDashboard({ isDirector: true }), true);
   assert.equal(canViewPaymentDashboard({ isPaymentManager: true }), false);
   assert.equal(canViewPaymentDashboard({}), false);
   assert.equal(canViewPaymentDashboard({ isAdmin: true, readOnly: true }), false);

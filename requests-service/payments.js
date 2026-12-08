@@ -23,7 +23,7 @@ function paymentManagementPosition(position) {
   return MANAGEMENT_POSITIONS.has(String(position ?? '').trim().toLowerCase().replace(/\s+/g,' '));
 }
 function canViewPaymentDashboard(user) {
-  return !user.readOnly && Boolean(user.isAdmin || user.isCtl);
+  return !user.readOnly && Boolean(user.isAdmin || user.isCtl || user.isDirector);
 }
 const FILE_LABELS = { 11: 'Счёт', 19: 'Платёжное поручение', 21: 'Акт / накладная / счёт-фактура', 22: 'Дополнения', 23: 'Вложение к сообщению' };
 class PaymentError extends Error {
@@ -55,7 +55,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   const read = db.prepare('SELECT id,record FROM payments WHERE id=?');
   const unpack = row => row && { ...JSON.parse(row.record), id: row.id };
   const isParticipant = (r, user) => r.authorId === user.id || r.subscribers?.includes(user.id) || Object.values(r.route).some(id => id === user.id);
-  const canRead = (r, user) => !user.readOnly && (user.isAdmin || user.isCtl || user.isPaymentManager
+  const canRead = (r, user) => !user.readOnly && (user.isAdmin || user.isCtl || user.isDirector || user.isPaymentManager
     || r.authorId === user.id || allowed(r,user).length > 0);
   const get = (id, user) => {
     const r = unpack(read.get(id));
@@ -222,6 +222,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   function discuss(user,id,input,observers) {
     return transaction(() => {
       const r = get(id,user);
+      if (user.isDirector && !user.isAdmin && !isParticipant(r,user)) throw new PaymentError(403,'Обсуждение доступно участникам заявки');
       const subscribers = new Set(r.subscribers || []);
       let event, recipients;
       if (input.action === 'message') {

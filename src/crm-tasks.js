@@ -94,8 +94,10 @@ async function tkLoad() {
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'], fields: ['id', 'name'] }).catch(function() { return null; }),
     ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }).catch(function() { return null; }),
     ctx.api.resource('crm_employees').list({ paginate: false, sort: ['last_name', 'first_name'] }).catch(function() { return null; }),
-    ctx.api.resource('crm_departments').list({ paginate: false, sort: ['sort', 'name'] }).catch(function() { return null; })
+    ctx.api.resource('crm_departments').list({ paginate: false, sort: ['sort', 'name'] }).catch(function() { return null; }),
+    tk.me || tkMe()
   ]);
+  tk.me = all[6];
   const users = {};
   tkRows(all[1]).forEach(function(u) { users[u.id] = u; });   // служебные учётки — только для отображения имени, в выбор не попадают
   tk.data = { tasks: tkRows(all[0]), users: users, objects: tkRows(all[2]), contracts: tkRows(all[3]), emps: tkRows(all[4]), depts: tkRows(all[5]) };
@@ -216,7 +218,6 @@ function tkRoot() { return (ctx.element && ctx.element.querySelector('#crm-tasks
 function tkBody() { return tkRoot().querySelector('[data-tk-body]'); }
 async function tkStart() {
   try {
-    tk.me = await tkMe();
     await tkLoad();
     tk.view = TK_VIEWS[0][2](tk.data.tasks).length ? 'mine' : TK_VIEWS.find(function(v) { return v[0] === 'check'; })[2](tk.data.tasks).length ? 'check' : 'open';
     tkRender();

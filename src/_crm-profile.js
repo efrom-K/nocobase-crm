@@ -72,6 +72,12 @@
   const st = document.createElement('style');
   st.id = 'crm-profile-style';
   st.textContent = `
+    #crmp-mayday-countdown { align-self:center; flex:none; margin-inline-start:8px; white-space:pre; text-align:center;
+      font-size:10px; font-weight:600; line-height:12px; color:#fff; background:rgba(255,255,255,.15); padding:2px 6px; border-radius:9px; }
+    @media (1700px < width <= 1790px) {
+      header.ant-layout-header:has(#crmp-mayday-countdown) .ant-menu-horizontal > .ant-menu-item,
+      header.ant-layout-header:has(#crmp-mayday-countdown) .ant-menu-horizontal > .ant-menu-submenu { padding-inline:4px; }
+    }
     .crmp-task-count { position:absolute; top:5px; right:2px; min-width:16px; height:16px; line-height:16px; padding:0 4px; border-radius:8px;
       background:#c23b3b; color:#fff; font-size:10.5px; font-weight:600; text-align:center; box-sizing:border-box; pointer-events:none; }
     .crmp-ava { position:relative; display:inline-flex; align-items:center; justify-content:center; border-radius:50%; flex:none; color:#fff; font-weight:600;
@@ -1707,32 +1713,22 @@
     if (today > target) target = Date.UTC(now.getFullYear() + 1, 4, 1);
     return (target - today) / 86400000;
   }
-  function paintMayDay(btn) {
-    if (!document.body) return;
+  function paintMayDay() {
+    const group = document.querySelector('header .ant-pro-top-nav-header-main-left');
+    if (!group) return;
     let badge = document.getElementById('crmp-mayday-countdown');
     if (!badge) {
       badge = document.createElement('span');
       badge.id = 'crmp-mayday-countdown';
       badge.setAttribute('role', 'status');
-      badge.style.cssText = 'position:fixed;transform:translateY(-50%);display:inline-flex;align-items:center;white-space:pre-line;text-align:center;font-size:10px;font-weight:600;line-height:12px;color:#fff;background:rgba(255,255,255,.15);padding:2px 6px;border-radius:9px;pointer-events:none;z-index:1000;';
-      document.body.appendChild(badge);
     }
     const days = mayDayCountdown(new Date());
     const text = days === 0 ? 'С 1 Мая!' : 'До 1 мая\n' + days + ' дн.';
-    if (badge.textContent !== text) badge.textContent = text;
-    badge.title = days === 0 ? 'С 1 Мая!' : 'До 1 мая: ' + days + ' дн.';
-    const buttonRect = btn && btn.getBoundingClientRect();
-    if (buttonRect && buttonRect.width) {
-      const group = btn.parentNode.parentNode.parentNode.parentNode;
-      const groupRect = group.getBoundingClientRect();
-      badge.style.left = Math.max(8, groupRect.left - badge.getBoundingClientRect().width - 8) + 'px';
-      badge.style.right = 'auto';
-      badge.style.top = buttonRect.top + buttonRect.height / 2 + 'px';
-    } else {
-      badge.style.left = 'auto';
-      badge.style.right = '44px';
-      badge.style.top = '23px';
+    if (badge.textContent !== text) {
+      badge.textContent = text;
+      badge.title = days === 0 ? 'С 1 Мая!' : 'До 1 мая: ' + days + ' дн.';
     }
+    if (badge.parentNode !== group) group.appendChild(badge);
   }
   let taskCount = 0, taskBadge = null, taskCountRequest = 0;
   let paymentCount = 0, paymentBadge = null, paymentCountRequest = 0;
@@ -1806,7 +1802,7 @@
   }
   function decorate(force) {
     const btn = document.querySelector('[data-testid=user-center-button]');
-    paintMayDay(btn);
+    paintMayDay();
     if (taskCount && !taskBadge?.isConnected) paintTaskCount();
     if (paymentCount && !paymentBadge?.isConnected) paintPaymentCount();
     const me = P.me && (P.byId[P.me.id] || P.me);

@@ -128,8 +128,10 @@ function crmMountFloor(mount) {
     if (!me || !Number(me.id)) throw new Error('User unavailable');
     const roles = (me.roles || []).map(function(r) { return r.name; });
     crmShowDepartmentLinks(mount.querySelector('[data-department-links]'), ctx.api.auth && ctx.api.auth.role, roles, ['rental_dept']);
-    const all = roles.some(function(role) { return ['admin','root','requests_control'].includes(role); });
-    showMoney = roles.some(function(role) { return ['admin','root','crm_readonly','requests_control','rental_dept','legal_dept','accounting_dept'].includes(role); });
+    const activeRole = ctx.api.auth && ctx.api.auth.role;
+    const scopedRoles = activeRole && activeRole !== '__union__' ? [activeRole] : roles;
+    const all = scopedRoles.some(function(role) { return ['admin','root','requests_control','chief_manager','company_director'].includes(role); });
+    showMoney = scopedRoles.some(function(role) { return ['admin','root','crm_readonly','requests_control','rental_dept','legal_dept','accounting_dept','chief_manager','company_director'].includes(role); });
     const available = (await list('contract_objects', { sort:['name'], filter:all ? {} : { $or:[{ manager_user_id:Number(me.id) },{ senior_user_id:Number(me.id) }] } })).filter(function(o) {
       return all || Number(o.manager_user_id) === Number(me.id) || Number(o.senior_user_id) === Number(me.id);
     });

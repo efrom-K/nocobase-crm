@@ -265,6 +265,12 @@ function cRender(slot) {
 function cWire(slot) {
   slot.addEventListener('click', function(e) {
     const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
+    const item = c('a.cal-it[href^="/admin/"]');
+    if (item && ctx.router?.navigate && !e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      ctx.router.navigate(item.getAttribute('href'));
+      return;
+    }
     const g = c('[data-group]');
     if (g) {
       const k = g.getAttribute('data-group'), i = cal.groups.indexOf(k);

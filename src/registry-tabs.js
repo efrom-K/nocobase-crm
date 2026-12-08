@@ -287,8 +287,9 @@ async function initColumnSettings() {
       if (row.table_uid === PS_UID && row.config && row.config.pageSize) { psRowId = row.id; psApply(row.config.pageSize); return; }
       if (TABLES.indexOf(row.table_uid) === -1 || !row.config) return;
       colRowIds[row.table_uid] = row.id;
+      const previous = JSON.stringify(effectiveCfg(row.table_uid));
       rememberCfg(row.table_uid, row.config);
-      applyColCfg(row.table_uid, colCfg[row.table_uid]);
+      if (JSON.stringify(colCfg[row.table_uid]) !== previous) applyColCfg(row.table_uid, colCfg[row.table_uid]);
     });
   } catch (e) { /* остаёмся на localStorage/умолчаниях */ }
 }

@@ -290,8 +290,10 @@ async function rqLoad() {
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'] }),
     ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }).catch(function() { return null; }),
     rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; }),
-    ctx.api.resource('crm_departments').list({ paginate: false, fields: ['name', 'sort'], sort: ['sort'] }).catch(function() { return null; })
+    ctx.api.resource('crm_departments').list({ paginate: false, fields: ['name', 'sort'], sort: ['sort'] }).catch(function() { return null; }),
+    rq.me || rqMe()
   ]);
+  rq.me = all[6];
   const users = {};
   rqRows(all[1]).forEach(function(u) { if (u.username !== 'mail-service' && u.username !== 'requests-service') users[u.id] = u; });
   rq.data = { reqs: rqRows(all[0]), users: users, objects: rqRows(all[2]), contracts: rqRows(all[3]), acts: all[4].acts || {}, pending: all[4].pending || [], svcDown: !!all[4].down,
@@ -326,7 +328,6 @@ ctx.render('<div id="crm-req"><div class="rq-empty">Загрузка…</div></d
 function rqRoot() { return (ctx.element && ctx.element.querySelector('#crm-req')) || document.getElementById('crm-req'); }
 async function rqStart() {
   try {
-    rq.me = await rqMe();
     await rqLoad();
     rqRender();
     rqLive = crmLive('requests', ['object_requests'], rqReload, rqRoot);
@@ -679,9 +680,6 @@ function rqCan(r) { const a = rqActs(r); return RQ_ACT.filter(function(x) { retu
 async function rqRenderCard(m, r) {
   const box = m.querySelector('#rq-card');
   const late = rqLate(r), u = RQ_URG[r.urgency] || RQ_URG.normal;
-  let evs = [];
-  // файл — связь file (belongsTo attachments): отдельный attachments:list в этой версии NocoBase недоступен (404)
-  try { evs = rqRows(await ctx.api.resource('request_events').list({ filter: { request_id: r.id }, sort: ['createdAt'], appends: ['file'], paginate: false })); } catch (e) { evs = []; }
   box.innerHTML = '<div class="rq-box-h"><div class="rq-box-t">№' + r.id + ' · ' + rqEsc(r.title) + '<div style="margin-top:6px;font-size:13px;font-weight:400;">' + rqFromTag(r) + rqPill(r.status)
     + (r.status === 'waiting' && r.wait_reason ? ' <span style="color:#5b6478;">ждём ' + rqEsc(r.wait_reason) + '</span>' : '')
     + (RQ_URG[r.urgency] && r.urgency !== 'normal' ? ' <span class="rq-pill" style="color:' + u.c + ';border-color:' + u.c + '55;">' + rqEsc(u.l) + '</span>' : '') + '</div></div><button class="rq-x">✕</button></div>'
@@ -713,24 +711,12 @@ async function rqRenderCard(m, r) {
     + '<div class="rq-actions">' + rqCan(r).map(function(a) { return '<button class="rq-btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>'
     + '<div id="rq-actbox"></div>'
     + '<div class="rq-tl"><div style="font-weight:600;margin-bottom:4px;">Переписка и история</div>'
-    + evs.map(function(x) {
-        const f = x.file;
-        const pub = x.visibility === 'public';   // видно арендатору на портале; без автора — написал сам арендатор
-        return '<div class="rq-ev' + (x.kind === 'comment' ? '' : ' sys') + '"><div class="rq-ev-d">' + rqDateTime(x.createdAt) + '</div><div style="min-width:0;">' + (pub ? '<span class="rq-pub">видно арендатору</span> ' : '')
-          + '<b style="color:' + (pub && !x.author_id ? '#1c2d58' : '#3a4256') + ';">' + rqEsc(pub && !x.author_id ? 'Арендатор' : rqUser(x.author_id)) + ':</b> ' + rqEsc(x.text)
-          + (f ? ' <a data-file="' + rqEsc(f.url) + '" data-fname="' + rqEsc((f.title || 'файл') + (f.extname || '')) + '">📎 ' + rqEsc((f.title || 'файл') + (f.extname || '')) + '</a>' : '') + '</div></div>';
-      }).join('')
+    + '<div data-rq-history aria-busy="true">Загрузка переписки и истории…</div>'
     + '<div class="rq-comment"><textarea placeholder="Комментарий…" id="rq-cmt"></textarea><input type="file" id="rq-cmt-file" style="display:none;"><button class="rq-btn" id="rq-cmt-attach" title="Приложить фото или файл">📎</button><button class="rq-btn pri" id="rq-cmt-send">Отправить</button></div>'
     + '<div id="rq-cmt-fname" class="rq-hint"></div></div></div>';
   box.querySelectorAll('[data-a]').forEach(function(b) { b.addEventListener('click', function() { rqAction(m, r, b.getAttribute('data-a')); }); });
   box.querySelectorAll('[data-plink]').forEach(function(a) { a.addEventListener('click', function() { rqPortalLink(Number(a.getAttribute('data-plink')), box.querySelector('#rq-actbox')); }); });
   box.querySelectorAll('[data-dec]').forEach(function(b) { b.addEventListener('click', function() { rqDecide(m, r, Number(b.getAttribute('data-dec')), !!b.getAttribute('data-yes')); }); });
-  box.querySelectorAll('[data-file]').forEach(function(a) {
-    a.addEventListener('click', async function() {
-      try { const res = await fetch(a.getAttribute('data-file'), { headers: { Authorization: 'Bearer ' + rqToken() } }); window.open(URL.createObjectURL(await res.blob()), '_blank'); }
-      catch (e) { rqToast('Не удалось открыть файл'); }
-    });
-  });
   const fin = box.querySelector('#rq-cmt-file');
   box.querySelector('#rq-cmt-attach').addEventListener('click', function() { fin.click(); });
   fin.addEventListener('change', function() { box.querySelector('#rq-cmt-fname').textContent = fin.files[0] ? 'Файл: ' + fin.files[0].name : ''; });
@@ -743,6 +729,29 @@ async function rqRenderCard(m, r) {
       await rqSvc('/act', { id: r.id, a: 'comment', v: t || 'Файл', file_id: fid });
       await rqRenderCard(m, r);
     } catch (err) { rqToast('Не удалось отправить'); e.target.disabled = false; }
+  });
+  const history = box.querySelector('[data-rq-history]');
+  let evs = [];
+  // файл — связь file (belongsTo attachments): отдельный attachments:list в этой версии NocoBase недоступен (404)
+  try { evs = rqRows(await ctx.api.resource('request_events').list({ filter: { request_id: r.id }, sort: ['createdAt'], appends: ['file'], paginate: false })); } catch (e) {
+    history.removeAttribute('aria-busy');
+    history.textContent = 'Не удалось загрузить переписку и историю';
+    return;
+  }
+  if (!history.isConnected) return;
+  history.removeAttribute('aria-busy');
+  history.innerHTML = evs.map(function(x) {
+    const f = x.file;
+    const pub = x.visibility === 'public';   // видно арендатору на портале; без автора — написал сам арендатор
+    return '<div class="rq-ev' + (x.kind === 'comment' ? '' : ' sys') + '"><div class="rq-ev-d">' + rqDateTime(x.createdAt) + '</div><div style="min-width:0;">' + (pub ? '<span class="rq-pub">видно арендатору</span> ' : '')
+      + '<b style="color:' + (pub && !x.author_id ? '#1c2d58' : '#3a4256') + ';">' + rqEsc(pub && !x.author_id ? 'Арендатор' : rqUser(x.author_id)) + ':</b> ' + rqEsc(x.text)
+      + (f ? ' <a data-file="' + rqEsc(f.url) + '" data-fname="' + rqEsc((f.title || 'файл') + (f.extname || '')) + '">📎 ' + rqEsc((f.title || 'файл') + (f.extname || '')) + '</a>' : '') + '</div></div>';
+  }).join('');
+  history.querySelectorAll('[data-file]').forEach(function(a) {
+    a.addEventListener('click', async function() {
+      try { const res = await fetch(a.getAttribute('data-file'), { headers: { Authorization: 'Bearer ' + rqToken() } }); window.open(URL.createObjectURL(await res.blob()), '_blank'); }
+      catch (e) { rqToast('Не удалось открыть файл'); }
+    });
   });
 }
 // личная ссылка арендатора на портал заявок: даёт управляющий объекта или руководитель; новая отменяет прежнюю

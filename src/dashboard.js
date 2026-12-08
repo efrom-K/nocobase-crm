@@ -184,6 +184,12 @@ function dv() {
   return Object.assign({}, d, { active: d.active.filter(f), forming: d.forming.filter(f), completed: d.completed.filter(f) });
 }
 const REGISTRY_URL = '/admin/b5znz7yxpy3';
+function dashOpenRegistry(query) {
+  const url = REGISTRY_URL + '?' + query;
+  if (ctx.router?.navigate) ctx.router.navigate(url);
+  else window.location.href = url;
+}
+
 
 function dEsc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function dKop(v) { const n = Number(v); return v === null || v === undefined || v === '' || !isFinite(n) ? null : Math.round(n * 100); }
@@ -561,7 +567,7 @@ function onDashClick(e) {
   const go = c('[data-go]');
   if (go) {
     const q = go.getAttribute('data-go');
-    window.location.href = REGISTRY_URL + '?' + q + (/(^|&)kind=/.test(q) ? '' : kindParam());
+    dashOpenRegistry(q + (/(^|&)kind=/.test(q) ? '' : kindParam()));
     return;
   }
   const act = c('[data-act]');
@@ -569,7 +575,7 @@ function onDashClick(e) {
     const a = act.getAttribute('data-act');
     if (a === 'refresh') refreshDashboard();
     if (a === 'all') dashSetObject('');
-    if (a === 'contracts') window.location.href = REGISTRY_URL + '?obj=' + encodeURIComponent(dashState.obj) + kindParam();
+    if (a === 'contracts') dashOpenRegistry('obj=' + encodeURIComponent(dashState.obj) + kindParam());
     if (a === 'kind') { dashState.kind = act.getAttribute('data-kind') || ''; renderDashboard(); }
     if (a === 'csv') { try { dashExportXlsx(); } catch (err) { console.error(err); } }
     if (a === 'plan') { dashState.view = 'plan'; renderDashboard(); }
@@ -584,7 +590,7 @@ function onDashClick(e) {
   const oc = c('[data-obj-card]');
   if (oc) { dashSetObject(oc.getAttribute('data-obj-card')); return; }
   const op = c('[data-open]');
-  if (op) window.location.href = REGISTRY_URL + '?open=' + op.getAttribute('data-open');   // карточка открывается на странице реестра
+  if (op) dashOpenRegistry('open=' + op.getAttribute('data-open'));   // карточка открывается на странице реестра
 }
 function kindParam() { return dashState.kind ? '&kind=' + encodeURIComponent(dashState.kind) : ''; }
 function dashSetObject(name) { dashState.obj = name || ''; renderDashboard(); try { window.scrollTo(0, 0); } catch (e) { /* ignore */ } }

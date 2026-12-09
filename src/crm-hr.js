@@ -1026,7 +1026,9 @@ async function hStart() {
     hr.tab = HR_MODE === 'hr' ? 'home' : 'staff';
     if (HR_MODE === 'hr') hr.staffView = 'table';
     hRender();
-    hLive = crmLive('hr-' + HR_MODE, ['crm_candidates', 'crm_vacations', 'crm_employees'], hReload, hRoot);
+    const liveCollections = ['crm_vacations', 'crm_employees'];
+    if (HR_MODE === 'hr') liveCollections.push('crm_candidates');
+    hLive = crmLive('hr-' + HR_MODE, liveCollections, hReload, hRoot);
     const sc = HR_OWN_URL && location.search.match(/[?&]sec=(\w+)/);
     if (sc && HR_MODE === 'hr' && HR_SECTIONS[sc[1]]) { hr.tab = sc[1]; hRender(); try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ } }
     const m = HR_OWN_URL && location.search.match(/[?&]open=emp:(\d+)/);

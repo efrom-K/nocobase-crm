@@ -1,0 +1,87 @@
+'use strict';
+
+const memberFields = ['id', 'user_id', 'conversation_id', 'last_read_at', 'joined_at'];
+const messageFields = ['id', 'conversation_id', 'author_id', 'message', 'attachment_id', 'created_at'];
+const personFields = ['id', 'nickname', 'username'];
+const attachmentFields = ['id', 'url', 'title', 'filename', 'extname', 'mimetype', 'size'];
+const conversationFields = ['id', 'name', 'is_group', 'created_by_id', 'created_at', 'avatar_id'];
+
+function pick(row, fields) {
+  return Object.fromEntries(fields.filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]]));
+}
+
+function validId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function createMessenger({nb, list, q, ApiError}) {
+  async function read(user, body) {
+    const { conversationId, media = false, limit = 500 } = body || {};
+    if ((conversationId != null && !validId(conversationId))
+      || typeof media !== 'boolean' || (media && conversationId == null)
+      || !Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new ApiError(400, 'Неверные параметры диалога');
+    }
+
+    const ownFilter = { user_id: user.id };
+    if (conversationId != null) ownFilter.conversation_id = conversationId;
+    const own = await list('chat_conversation_members', '&filter=' + q(ownFilter)
+      + '&appends[]=conversation&appends[]=conversation.avatar');
+    if (!Array.isArray(own)) throw new ApiError(502, 'Не удалось прочитать список диалогов');
+    const ids = [...new Set(own.map(row => row.conversation_id).filter(validId))];
+    if (conversationId != null && !ids.includes(conversationId)) {
+      throw new ApiError(404, 'Диалог недоступен');
+    }
+    if (!ids.length) return { conversations: [], members: [], messages: [] };
+
+    const scope = { conversation_id: { $in: ids } };
+    const messages = media ? { ...scope, attachment_id: { $ne: null } } : scope;
+    const [otherMembers, page] = await Promise.all([
+      list('chat_conversation_members', '&filter=' + q(scope) + '&appends[]=user'),
+      nb('GET', 'chat_messages:list?filter=' + q(messages) + '&sort[]=-created_at&sort[]=-id&pageSize=' + limit
+        + (conversationId == null ? '&appends[]=author' : '&appends[]=author&appends[]=attachment'))
+    ]);
+    if (!Array.isArray(otherMembers) || !Array.isArray(page)) throw new ApiError(502, 'Не удалось прочитать диалог');
+    return {
+      conversations: own.filter(row => row.conversation && ids.includes(row.conversation.id)).map(row => ({
+        ...pick(row.conversation, conversationFields),
+        avatar: row.conversation.avatar ? pick(row.conversation.avatar, attachmentFields) : null,
+        membership: pick(row, memberFields)
+      })),
+      members: otherMembers.filter(row => ids.includes(row.conversation_id)).map(row => ({
+        ...pick(row, memberFields), user: row.user ? pick(row.user, personFields) : null
+      })),
+      messages: page.filter(row => ids.includes(row.conversation_id)).map(row => ({
+        ...pick(row, messageFields),
+        author: row.author ? pick(row.author, personFields) : null,
+        attachment: row.attachment ? pick(row.attachment, attachmentFields) : null
+      }))
+    };
+  }
+
+  async function send(user, body) {
+    if (user.readOnly) throw new ApiError(403, 'Доступ только для просмотра');
+    const { conversationId, message, attachmentId } = body || {};
+    if (!validId(conversationId) || typeof message !== 'string' || message.length > 16000
+      || (attachmentId != null && !validId(attachmentId)) || (!message.trim() && attachmentId == null)) {
+      throw new ApiError(400, 'Некорректное сообщение');
+    }
+    const members = await list('chat_conversation_members', '&fields=id&filter='
+      + q({ user_id: user.id, conversation_id: conversationId }));
+    if (!Array.isArray(members)) throw new ApiError(502, 'Не удалось прочитать список участников');
+    if (!members.length) throw new ApiError(404, 'Диалог недоступен');
+    if (attachmentId != null) {
+      const owned = await list('attachments', '&fields=id&filter=' + q({id: attachmentId, createdById: user.id}));
+      if (!owned?.length) throw new ApiError(403, 'Файл недоступен');
+    }
+    await nb('POST', 'chat_messages:create', {
+      conversation_id: conversationId, author_id: user.id, message,
+      attachment_id: attachmentId ?? null, created_at: new Date().toISOString()
+    });
+    return {};
+  }
+
+  return { read, send };
+}
+
+module.exports = { createMessenger };

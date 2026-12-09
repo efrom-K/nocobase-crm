@@ -79,7 +79,8 @@ async function whoami(token) {
   } catch (e) { u = null; }
   if (!u || !u.id) { tokenCache.delete(token); return null; }
   const roles = (u.roles || []).map(x => x.name);
-  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), isDirector: roles.includes('company_director'), readOnly: roles.includes('crm_readonly'), exp: Date.now() + 60000 };
+  const directorReadOnly = roles.includes('company_director_readonly');
+  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), isDirector: roles.includes('company_director') || directorReadOnly, directorReadOnly, readOnly: roles.includes('crm_readonly') || directorReadOnly, exp: Date.now() + 60000 };
   tokenCache.set(token, v);
   if (tokenCache.size > 500) for (const [k, x] of tokenCache) if (x.exp < Date.now()) tokenCache.delete(k);
   return v;
@@ -614,7 +615,7 @@ http.createServer(async (req, res) => {
     }
     const paymentPath = p.match(/^\/payments(?:\/([1-9]\d*)(?:\/files\/([1-9]\d*))?)?$/);
     if (paymentPath && ['GET', 'POST'].includes(req.method)) {
-      if (user.readOnly) throw new ApiError(403, 'Нет доступа к заявкам на оплату');
+      if (user.readOnly && !user.directorReadOnly) throw new ApiError(403, 'Нет доступа к заявкам на оплату');
       const rf = await refs();
       const actor = {...user,isPaymentManager:rf.paymentManagers.has(user.id)};
       const id = Number(paymentPath[1]), fileId = Number(paymentPath[2]);
@@ -636,7 +637,7 @@ http.createServer(async (req, res) => {
           ? {...row, responsible:responsibleIds.map(id => rf.names[id] || 'Сотрудник № ' + id)}
           : row);
         return send(res, 200, {rows, statuses:PAYMENT_STATUS,
-          canViewDashboard:canViewPaymentDashboard(user), canEditRoutes:!!user.isAdmin, canSubmit:!!user.isAdmin || rf.activeEmployeeIds.has(user.id)}, origin);
+          canViewDashboard:canViewPaymentDashboard(user), canEditRoutes:!!user.isAdmin, canSubmit:!user.readOnly && (!!user.isAdmin || rf.activeEmployeeIds.has(user.id))}, origin);
       }
       if (!id || fileId) throw new ApiError(404, 'Заявка не найдена');
       limit('payment-action:' + user.id, 30, 600000);

@@ -55,18 +55,20 @@ test('binds message author to the session and requires membership and attachment
     ApiError, q: encodeURIComponentJson,
     list: async (collection, params) => {
       const filter = JSON.parse(new URLSearchParams(params).get('filter'));
-      if (collection === 'attachments') return filter.id === 5 && filter.createdById === 7 ? [{ id: 5 }] : [];
       assert.equal(collection, 'chat_conversation_members');
       return filter.conversation_id === 12 && filter.user_id === 7 ? [{ id: 8 }] : [];
+    },
+    query: async (sql, [actor, file]) => {
+      assert.match(sql, /crm_messenger_owns_attachment/);
+      return { rows: [{ owned: actor === 7 && file === 5 }] };
     },
     nb: async (method, path, body) => writes.push({ method, path, body })
   });
   const user = { id: 7 };
   await assert.rejects(send(user, { conversationId: 99, message: 'Hello' }), { status: 404 });
   await assert.rejects(send(user, { conversationId: 12, message: '', attachmentId: 4 }), { status: 403 });
-  await assert.rejects(send({ ...user, readOnly: true }, { conversationId: 12, message: 'Hello' }), { status: 403 });
   assert.equal(writes.length, 0);
-  await send(user, { conversationId: 12, message: 'Hello', attachmentId: 5, author_id: 3 });
+  await send({ ...user, readOnly: true }, { conversationId: 12, message: 'Hello', attachmentId: 5, author_id: 3 });
   assert.equal(writes[0].method, 'POST');
   assert.equal(writes[0].path, 'chat_messages:create');
   assert.equal(writes[0].body.author_id, 7);
@@ -105,4 +107,20 @@ test('setup returns only personal folders and the messenger directory fields', a
     users: [{ id: 8, nickname: 'Employee' }],
     folders: [{ id: 2, name: 'Mine', convIds: [11] }]
   });
+});
+
+test('membership operations use the session actor and reject outsiders', async () => {
+  const calls = [];
+  const { changeMembers } = createMessenger({
+    ApiError, query: async (sql, params) => {
+      assert.match(sql, /crm_messenger_members/);
+      calls.push(params);
+      return { rows: [{ id: params[1] === 99 ? null : '12' }] };
+    }
+  });
+  const actor = { id: 7 };
+  await assert.rejects(changeMembers(actor, { userIds: [7] }), { status: 400 });
+  await assert.rejects(changeMembers(actor, { conversationId: 99, userIds: [8] }), { status: 404 });
+  assert.deepEqual(await changeMembers(actor, { actor: 8, userIds: [8, 8], name: ' Group ' }), { conversationId: 12 });
+  assert.deepEqual(calls, [[7, 99, [8], ''], [7, null, [8], 'Group']]);
 });

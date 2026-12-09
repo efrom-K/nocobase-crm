@@ -65,7 +65,14 @@ async function nb(method, pathName, body) {   // запрос служебной
 const q = (o) => encodeURIComponent(JSON.stringify(o));
 const list = (coll, params) => nb('GET', coll + ':list?paginate=false' + (params || ''));
 const taskAction = require('./tasks').createTaskActions({nb, list, q, ApiError});
-const messenger = require('./messenger').createMessenger({nb, list, q, ApiError});
+const messengerDb = env.MOBILE_PUSH_PG_URL && new (require('pg').Pool)({
+  connectionString: env.MOBILE_PUSH_PG_URL, max: 2, statement_timeout: 5000, connectionTimeoutMillis: 5000
+});
+messengerDb?.on('error', () => console.error('messenger: database connection lost'));
+const messenger = require('./messenger').createMessenger({nb, list, q, ApiError, query: (sql, params) => {
+  if (!messengerDb) throw new ApiError(503, 'Хранилище мессенджера недоступно');
+  return messengerDb.query(sql, params);
+}});
 
 // кто пришёл: сессия NocoBase пользователя
 const tokenCache = new Map();
@@ -597,6 +604,18 @@ http.createServer(async (req, res) => {
     if (user.crmReadOnly && (p === '/object-person' || p === '/portal-link') && req.method === 'POST') {
       throw new ApiError(403, 'Доступ только для просмотра');
     }
+    if (req.method === 'POST' && p.startsWith('/messenger/')) {
+      if (!user.isAdmin && !(await refs()).activeEmployeeIds.has(user.id)) {
+        throw new ApiError(403, 'Мессенджер доступен сотрудникам компании');
+      }
+      switch (p) {
+        case '/messenger/setup': return send(res, 200, await messenger.setup(user), origin);
+        case '/messenger/read': return send(res, 200, await messenger.read(user, await readJson(req, 2048)), origin);
+        case '/messenger/mark-read': return send(res, 200, await messenger.markRead(user, await readJson(req, 2048)), origin);
+        case '/messenger/members': return send(res, 200, await messenger.changeMembers(user, await readJson(req, 4096)), origin);
+        case '/messenger/send': return send(res, 200, await messenger.send(user, await readJson(req, 65536)), origin);
+      }
+    }
     if (!R.allowHttp(user, req.method, p)) throw new ApiError(403, 'Доступ только для просмотра');
     async function paymentEmployees() {
       const employees = await list('crm_employees', '&fields=user_id,full_name,status,fired_on');
@@ -671,10 +690,6 @@ http.createServer(async (req, res) => {
       });
       return send(res, 200, route, origin);
     }
-    if (p === '/messenger/setup' && req.method === 'POST') return send(res, 200, await messenger.setup(user), origin);
-    if (p === '/messenger/read' && req.method === 'POST') return send(res, 200, await messenger.read(user, await readJson(req, 2048)), origin);
-    if (p === '/messenger/mark-read' && req.method === 'POST') return send(res, 200, await messenger.markRead(user, await readJson(req, 2048)), origin);
-    if (p === '/messenger/send' && req.method === 'POST') return send(res, 200, await messenger.send(user, await readJson(req, 65536)), origin);
     if (p === '/task-action' && req.method === 'POST') return send(res, 200, await taskAction(user, await readJson(req)), origin);
     if (p === '/acts' && req.method === 'GET') return send(res, 200, await acts(user), origin);
     if (p === '/create' && req.method === 'POST') return send(res, 200, await create(user, await readJson(req)), origin);

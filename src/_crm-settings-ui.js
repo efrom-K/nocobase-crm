@@ -164,7 +164,7 @@ if (!document.getElementById('crm-cfg-style')) {
   document.head.appendChild(st);
 }
 
-const CS_SKIP_ROLES = ['root', 'mail_service'];          // не выдаются людям
+const CS_SKIP_ROLES = ['root', 'mail_service', 'company_director_readonly'];          // не выдаются людям
 const CS_SERVICE_USERS = ['mail-service'];               // служебные учётки — не сотрудники
 const CS_LINKS = [
   ['/admin/dashpage01/tab/hometabhr01?sec=staff', 'Структура компании', 'Отделы, подчинённость, руководители, карточки сотрудников, юрлица — «Главная» → «Кадры» → «Сотрудники».'],
@@ -392,6 +392,7 @@ function csOpenEdit(u, e) {
     + '<div class="cs-f"><label>Имя в CRM</label><input type="text" data-nick value="' + csEsc(u.nickname || '') + '"></div>'
     + '<div class="cs-f"><label>Почта</label><input type="text" data-mail value="' + csEsc(u.email || '') + '"></div>'
     + csRolesBox(roles)
+    + (self || protectedU ? '' : '<div class="cs-f"><label>Запись в дашбордах, реестре и объектах</label><button type="button" class="cs-btn" data-readonly disabled>Загрузка…</button></div>')
     + '<div class="cs-actions"><button class="cs-btn pri" data-save>Сохранить</button><button class="cs-btn" data-pass>Выдать новый пароль</button></div>'
     + (self || protectedU ? '' : '<div class="cs-danger"><div class="cs-danger-t">Закрыть доступ</div><div class="cs-actions" style="margin-top:0;">'
       + (e ? '<button class="cs-btn" data-unlink>Отвязать от сотрудника</button>' : '')
@@ -400,6 +401,27 @@ function csOpenEdit(u, e) {
       + '<div class="cs-hint" style="margin-top:8px;"><b>Отключить</b> — войти будет нельзя, учётку можно включить обратно (отметить роли и выдать пароль). '
       + '<b>Удалить</b> — учётка исчезнет совсем: задачи, заявки и сообщения останутся, но без автора и исполнителя-человека. Если человек может вернуться — лучше отключить.</div></div>')
     + '</div>');
+  const access = m.querySelector('[data-readonly]');
+  if (access) {
+    let readOnly;
+    const setMode = function(mode) {
+      readOnly = mode;
+      access.textContent = mode ? 'Только чтение' : 'По роли';
+      access.setAttribute('aria-pressed', String(mode));
+      access.disabled = false;
+    };
+    ctx.api.request({ url: 'crmUserAccess:get', params: { filterByTk: u.id } })
+      .then(function(res) { setMode(res.data.data.readOnly); })
+      .catch(function(err) { access.textContent = 'Режим недоступен'; csToast(csErr(err)); });
+    access.addEventListener('click', async function() {
+      access.disabled = true;
+      try {
+        const res = await ctx.api.request({ url: 'crmUserAccess:update', method: 'post', params: { filterByTk: u.id }, data: { readOnly: !readOnly } });
+        setMode(res.data.data.readOnly);
+        csToast('Режим доступа сохранён');
+      } catch (err) { access.disabled = false; csToast(csErr(err)); }
+    });
+  }
   const upd = async function(vals) {
     try { await ctx.api.resource('users').update({ filterByTk: u.id, values: vals }); await csLoad(); csRefresh(); return true; }
     catch (err) { csToast(csErr(err)); return false; }

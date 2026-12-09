@@ -68,10 +68,10 @@ const taskAction = require('./tasks').createTaskActions({nb, list, q, ApiError})
 
 // кто пришёл: сессия NocoBase пользователя
 const tokenCache = new Map();
-async function whoami(token) {
+async function whoami(token, fresh = false) {
   if (!token) return null;
   const c = tokenCache.get(token);
-  if (c && c.exp > Date.now()) return c;
+  if (!fresh && c && c.exp > Date.now()) return c;
   let u = null;
   try {
     const r = await fetch(NB_URL + '/api/auth:check', { headers: { Authorization: 'Bearer ' + token, 'X-Authenticator': 'basic' } });
@@ -80,7 +80,7 @@ async function whoami(token) {
   if (!u || !u.id) { tokenCache.delete(token); return null; }
   const roles = (u.roles || []).map(x => x.name);
   const directorReadOnly = roles.includes('company_director_readonly');
-  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), isDirector: roles.includes('company_director') || directorReadOnly, directorReadOnly, readOnly: roles.includes('crm_readonly') || directorReadOnly, exp: Date.now() + 60000 };
+  const v = { id: u.id, name: u.nickname || u.username || '#' + u.id, knowledgeAudiences: roles, crmReadOnly: u.crmReadOnly === true, isAdmin: roles.includes('admin') || roles.includes('root'), isCtl: roles.includes(CTL_ROLE), isDirector: roles.includes('company_director') || directorReadOnly, directorReadOnly, readOnly: roles.includes('crm_readonly') || directorReadOnly, exp: Date.now() + 60000 };
   tokenCache.set(token, v);
   if (tokenCache.size > 500) for (const [k, x] of tokenCache) if (x.exp < Date.now()) tokenCache.delete(k);
   return v;
@@ -522,7 +522,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token);
+    const user = await whoami(token, p === '/object-person' || p === '/portal-link');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p === '/contract-pdf' && req.method === 'POST') {
       limit('contract-pdf:' + user.id, 15, 60000);
@@ -592,6 +592,9 @@ http.createServer(async (req, res) => {
       } finally {
         paymentInFlight.delete(user.id);
       }
+    }
+    if (user.crmReadOnly && (p === '/object-person' || p === '/portal-link') && req.method === 'POST') {
+      throw new ApiError(403, 'Доступ только для просмотра');
     }
     if (!R.allowHttp(user, req.method, p)) throw new ApiError(403, 'Доступ только для просмотра');
     async function paymentEmployees() {

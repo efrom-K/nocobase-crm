@@ -84,7 +84,7 @@ window.crmStoriesMount = function (bar, me) {
 
   async function load() {
     try {
-      const r = await api.resource('crm_stories').list({ filter: { expires_at: { $gt: new Date().toISOString() } }, appends: ['media'], sort: ['createdAt'], pageSize: 300 });
+      const r = await api.request({ url: 'crm_stories:list', params: { filter: { expires_at: { $gt: new Date().toISOString() } }, appends: ['media'], sort: ['createdAt'], pageSize: 300 }, skipNotify: true });
       S.list = (r.data && r.data.data) || [];
       if (S.list.length) {
         const v = await api.resource('crm_story_views').list({ filter: { viewer_id: S.me.id, story_id: { $in: S.list.map(function (x) { return x.id; }) } }, pageSize: 1000 });

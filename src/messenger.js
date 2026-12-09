@@ -1690,14 +1690,7 @@ function openAddMemberModal(convId) {
     if (!checked.length) return;
     confirmBtn.disabled = true;
     try {
-      for (const uid of checked) {
-        await ctx.api.resource('chat_conversation_members').create({
-          values: { conversation_id: convId, user_id: uid, joined_at: new Date().toISOString() }
-        });
-      }
-      if (!conv.is_group) {
-        await ctx.api.resource('chat_conversations').update({ filterByTk: convId, values: { is_group: true } });
-      }
+      await messengerRequest('members', { conversationId: convId, userIds: checked });
       closeAddMemberModal();
       await loadMyConversations();
       renderConvList(root, currentSearchValue(root));
@@ -1719,7 +1712,6 @@ function openAddMemberModal(convId) {
 }
 
 async function getOrCreateConversation(otherUserIds, groupName) {
-  const meId = state.currentUser.id;
   const isGroup = otherUserIds.length > 1;
 
   if (!isGroup) {
@@ -1729,21 +1721,9 @@ async function getOrCreateConversation(otherUserIds, groupName) {
     if (existing) return existing.id;
   }
 
-  const convRes = await ctx.api.resource('chat_conversations').create({
-    values: {
-      name: isGroup ? (groupName || 'Группа') : null,
-      is_group: isGroup,
-      created_by_id: meId,
-      created_at: new Date().toISOString()
-    }
+  const { conversationId: convId } = await messengerRequest('members', {
+    userIds: otherUserIds, name: groupName || ''
   });
-  const convId = (convRes.data && convRes.data.data && convRes.data.data.id) || (convRes.data && convRes.data.id);
-  const memberIds = [meId].concat(otherUserIds);
-  for (const uid of memberIds) {
-    await ctx.api.resource('chat_conversation_members').create({
-      values: { conversation_id: convId, user_id: uid, joined_at: new Date().toISOString() }
-    });
-  }
   return convId;
 }
 

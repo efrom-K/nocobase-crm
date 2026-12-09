@@ -2560,7 +2560,7 @@ function tenantTypeShowsRegistryStatus(type, registryType) {
 window.__cmPartyCache = window.__cmPartyCache || {};
 function dadataToken() {
   if (!window.__cmDadataToken) {
-    window.__cmDadataToken = ctx.api.resource('app_settings').list({ filter: { name: 'dadata_token' }, pageSize: 1 }).then(function(res) {
+    window.__cmDadataToken = ctx.api.request({ url: 'app_settings:list', params: { filter: { name: 'dadata_token' }, pageSize: 1 }, skipNotify: true }).then(function(res) {
       const rows = histPayload(res);
       return (Array.isArray(rows) && rows[0] && rows[0].value) ? String(rows[0].value).trim() : null;
     }).catch(function() { window.__cmDadataToken = null; return null; });

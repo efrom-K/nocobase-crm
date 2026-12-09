@@ -224,7 +224,7 @@
   async function load() {
     try {
       if (!P.me) { const r = await api.request({ url: 'auth:check' }); P.me = (r.data && r.data.data) || null; }
-      const r = await api.request({ url: 'users:list', params: { pageSize: 500,
+      const r = await api.request({ url: 'users:list', skipNotify: true, params: { pageSize: 500,
         fields: ['id', 'nickname', 'username', 'email', 'phone', 'status_emoji', 'status_text', 'status_until', 'about',
           'cover_style', 'position', 'location', 'telegram', 'github', 'website'], appends: ['avatar', 'cover'] } });
       const m = {};

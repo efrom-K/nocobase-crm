@@ -451,7 +451,7 @@ function renderFilesList(files, currentUser, scans) {
         + (scans.canEdit ? '<a href="#" class="cm-scan-mark" data-scan-kind="contract" data-scan-name="' + escAttr(raw) + '" title="' + (isC ? 'Снять отметку' : 'Отметить как скан подписанного договора') + '" style="font-size:11.5px;white-space:nowrap;">' + (isC ? 'не скан договора' : 'это скан договора') + '</a>'
           + '<a href="#" class="cm-scan-mark" data-scan-kind="act" data-scan-name="' + escAttr(raw) + '" title="' + (isA ? 'Снять отметку' : 'Отметить как скан подписанного акта') + '" style="font-size:11.5px;white-space:nowrap;">' + (isA ? 'не скан акта' : 'это скан акта') + '</a>' : '');
     }
-    const canDelete = !!(currentUser && (currentUser.__isAdmin || currentUser.id === f.createdById));
+    const canDelete = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser) || currentUser.id === f.createdById));
     return '<div class="cm-file-row" data-file-id="' + f.id + '"><span style="flex:1;">' + name + '</span>' + scanHtml
       + '<span style="color:#5b6478;font-size:12px;">' + fmtSize(f.size) + '</span>'
       + '<a href="#" class="cm-file-open" data-url="' + esc(f.url) + '">Открыть</a>'
@@ -851,7 +851,7 @@ async function initChat(contractId, root, currentUser, isMember, contractNumber,
   source = source || 'active';
   const chatCol = root.querySelector('#cm-chat-col');
   const messagesEl = root.querySelector('#cm-chat-messages');
-  const canWrite = !!(currentUser && (currentUser.__isAdmin || isMember));
+  const canWrite = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser) || isMember));
 
   const chatHead = root.querySelector('#cm-chat-head');
   if (chatHead) {
@@ -982,7 +982,7 @@ async function loadAllUsers() {
 let cmUserRolesPromise = null;
 function userRolesMap() {
   if (!cmUserRolesPromise) {
-    cmUserRolesPromise = ctx.api.resource('users').list({ appends: ['roles'], pageSize: 500 }).then(function(res) {
+    cmUserRolesPromise = ctx.api.request({ url: 'users:list', params: { appends: ['roles'], pageSize: 500 }, skipNotify: true }).then(function(res) {
       const map = {};
       (histPayload(res) || []).forEach(function(u) { map[u.id] = (u.roles || []).map(function(r) { return r.name; }); });
       return map;
@@ -1094,7 +1094,18 @@ async function refreshMembers(root, contractId, allUsers, isAdmin, contractNumbe
 
 async function initMembers(contractId, root, initialMembers, isAdmin, contractNumber, state, collectionName, notifSource) {
   let allUsers = [];
-  try { allUsers = await loadAllUsers(); } catch (e) { allUsers = []; }
+  if (isAdmin) {
+    try {
+      if (canManageContractLifecycle(await getCurrentUser())) {
+        const employees = histPayload(await ctx.api.resource('crm_employees').list({
+          fields: ['user_id', 'full_name'], filter: { status: { $ne: 'fired' }, user_id: { $ne: null } }, paginate: false, sort: ['full_name']
+        }));
+        allUsers = employees.map(function(employee) { return { id: Number(employee.user_id), nickname: employee.full_name }; });
+      } else {
+        allUsers = await loadAllUsers();
+      }
+    } catch (e) { allUsers = []; }
+  }
   renderMembers(root, contractId, initialMembers, allUsers, isAdmin, contractNumber, state, collectionName, notifSource);
 
   const addBtn = root.querySelector('#cm-members-add-btn');
@@ -2895,7 +2906,7 @@ async function wireContacts(overlay, prefix, contractType, contractId, canEdit) 
 }
 
 function canArchiveContract(user) {
-  return !!(user && !user.crmReadOnly && !(user.roles || []).some(function(role) { return role.name === 'crm_readonly'; }) && (user.__isAdmin || hasRole(user, 'accounting_dept')));
+  return !!(user && !user.crmReadOnly && !(user.roles || []).some(function(role) { return role.name === 'crm_readonly'; }) && (user.__isAdmin || canManageContractLifecycle(user) || hasRole(user, 'accounting_dept')));
 }
 
 function contractPdfSections(r, collection, billing) {
@@ -3208,7 +3219,7 @@ async function openCompletedContractModal(id) {
     ]);
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     const pending = r.closure_state === 'pending';
-    const isAdmin = !!(currentUser && currentUser.__isAdmin);
+    const canManage = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser)));
     const canCloseDocs = pending && canArchiveContract(currentUser);
     overlay.querySelector('.ant-modal-title').textContent = pending ? 'Закрытие документов' : 'Договор в архиве';
     const members = r.contract_members || [];
@@ -3216,7 +3227,7 @@ async function openCompletedContractModal(id) {
     const contractNumber = r.contract_number || ('#' + id);
     const state = { members: members };
 
-    if (isAdmin) {
+    if (canManage) {
       const delBtn = overlay.querySelector('#cm-delete-btn');
       delBtn.style.display = '';
       delBtn.addEventListener('click', async function() {
@@ -3240,8 +3251,7 @@ async function openCompletedContractModal(id) {
       });
     }
 
-    // администратор: правит архивный договор и может вернуть его в действующие; остальным — только просмотр
-    if (isAdmin && closingCanRestore(r)) {
+    if (canManage && closingCanRestore(r)) {
       const resBtn = overlay.querySelector('#cm-restore-btn');
       resBtn.style.display = '';
       resBtn.textContent = 'Вернуть в активные';
@@ -3255,12 +3265,12 @@ async function openCompletedContractModal(id) {
 
     initChat(id, overlay, currentUser, isMember || canCloseDocs, contractNumber, state, 'completed');
 
-    let html = '<div class="cm-completed-banner">' + (pending ? 'Договор завершён · бухгалтерия собирает закрывающие документы' : isAdmin ? 'Договор в архиве · правка доступна администратору' : 'Договор в архиве · только просмотр') + '</div>';
+    let html = '<div class="cm-completed-banner">' + (pending ? 'Договор завершён · закрывающие документы в работе' : canManage ? 'Договор в архиве · изменения доступны' : 'Договор в архиве · только просмотр') + '</div>';
     html += ACTIVE_BLOCK_DEFS.filter(function(b) { return !b.activeOnly && b.key !== 'areas'; }).map(function(block) { return renderActiveBlockSection(block, r) + (block.key === 'pay' ? renderPricesSection('cm-completed', renderActiveBlockSection(ACTIVE_BLOCK_DEFS.find(function(b) { return b.key === 'areas'; }), r)) : '') + (block.key === 'counterparty' ? renderContactsSection('cm-completed') : ''); }).join('');
     const files = r.contract_files || [];
     html += '<div class="cm-section" id="cm-completed-files-section" style="margin-bottom:0;"><div class="cm-section-title">Файлы</div>'
-      + '<div id="cm-completed-files-list">' + renderFilesList(files, isAdmin ? currentUser : null) + '</div>'
-      + (isAdmin ? '<div class="cm-upload-row"><input type="file" id="cm-completed-file-input" style="display:none;">'
+      + '<div id="cm-completed-files-list">' + renderFilesList(files, canManage ? currentUser : null) + '</div>'
+      + (canManage ? '<div class="cm-upload-row"><input type="file" id="cm-completed-file-input" style="display:none;">'
         + '<button class="cm-upload-btn" id="cm-completed-upload-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Прикрепить файл</button>'
         + '<span id="cm-completed-upload-status" style="font-size:12px;color:#5b6478;"></span></div>' : '')
       + '</div>'
@@ -3273,15 +3283,15 @@ async function openCompletedContractModal(id) {
     await wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
     paintInnStatus(overlay, r);
     const addAddBtn = overlay.querySelector('#cm-completed-addendum-add-btn');
-    if (addAddBtn && !isAdmin) addAddBtn.style.display = 'none';
+    if (addAddBtn && !canManage) addAddBtn.style.display = 'none';
     await Promise.all([
       wireAddendums(overlay, 'cm-completed', 'completed', id, currentUser),
-      wireContacts(overlay, 'cm-completed', 'completed', id, isAdmin),
-      wirePrices(overlay, 'cm-completed', 'completed', id, isAdmin, r)
+      wireContacts(overlay, 'cm-completed', 'completed', id, canManage),
+      wirePrices(overlay, 'cm-completed', 'completed', id, canManage, r)
     ]);
     wireHistory(overlay, 'cm-completed', 'completed', id);
     wireActiveBlockEdits(overlay, id, r, currentUser, 'completed_contracts');
-    if (isAdmin) {
+    if (canManage) {
       wireDerivedHints(overlay);
       const refreshCompletedFiles = async function() {
         const r2 = histPayload(await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files'] }));
@@ -3295,7 +3305,7 @@ async function openCompletedContractModal(id) {
     }
     bindFileOpenLinks(overlay);
 
-    initMembers(id, overlay, members, !!(currentUser && currentUser.__isAdmin), contractNumber, state, 'completed_contracts', 'completed');
+    initMembers(id, overlay, members, canManage, contractNumber, state, 'completed_contracts', 'completed');
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }
@@ -3449,7 +3459,7 @@ async function openContractModal(id) {
     bindFileDeleteLinks(overlay, id, 'rental_contracts', refreshActiveFiles);
     bindFileUpload(overlay, id, 'rental_contracts', { input: 'cm-active-file-input', btn: 'cm-active-upload-btn', status: 'cm-active-upload-status' }, refreshActiveFiles, r);
 
-    initMembers(id, overlay, members, !!(currentUser && currentUser.__isAdmin), contractNumber, state);
+    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state);
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }
@@ -3908,8 +3918,13 @@ const ACTIVE_BLOCK_DEFS = [
   } }
 ];
 
-// завершить и удалить договор — только «Юр. отдел - Договоры» и администраторы
-function canCloseContract(user) { return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'legal_dept'))); }
+function canManageContractLifecycle(user) {
+  return !!(user && !user.crmReadOnly && (user.roles || []).some(function(role) { return role.name === 'document_clerk'; }));
+}
+function canCloseContract(user) { return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'legal_dept') || canManageContractLifecycle(user))); }
+function canAdvanceContractStage(user, role) {
+  return !!(user && !user.crmReadOnly && (hasRole(user, role) || canManageContractLifecycle(user)));
+}
 function canEditContracts(user) {
   return !!(user && !user.crmReadOnly && (user.roles || []).some(function(role) { return ['document_clerk','company_director','contract_editor'].includes(role.name); }));
 }
@@ -4638,7 +4653,7 @@ async function advanceStage(id, root, currentUser) {
   const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
   const stageIndex = r.current_stage || 0;
   const stage = STAGE_DEFS[stageIndex];
-  if (!hasRole(currentUser, stage.role)) {
+  if (!canAdvanceContractStage(currentUser, stage.role)) {
     cmToast('Подтвердить этот этап может только роль «' + STAGE_ROLE_TITLES[stage.role] + '»');
     return;
   }
@@ -4758,10 +4773,10 @@ async function completeContract(id, members, contractNumber) {
   setTimeout(function() { location.reload(); }, 400);
 }
 
-// обратно из «Архива» в «Действующие» — только администратор; зеркально completeContract
+// обратно из «Архива» в «Действующие»
 async function restoreContract(id, contractNumber) {
   const me = await getCurrentUser();
-  if (!(me && me.__isAdmin)) return;
+  if (!(me && (me.__isAdmin || canManageContractLifecycle(me)))) return;
   if (!(await cmConfirm('Вернуть договор «' + contractNumber + '» из «Архива» в действующие?'))) return;
   const f = histPayload(await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members', 'closing_files'] }));
   if (!closingCanRestore(f)) { cmToast('Возврат в активные недоступен: в архиве зафиксирован расчёт обеспечительного платежа'); return; }
@@ -5720,7 +5735,7 @@ async function openFormingContractModal(id) {
     } else {
       const stageIndex = r.current_stage || 0;
       const stage = STAGE_DEFS[stageIndex];
-      const canAdvance = hasRole(currentUser, stage.role);
+      const canAdvance = canAdvanceContractStage(currentUser, stage.role);
       const isLast = stageIndex === STAGE_DEFS.length - 1;
       const actionsHtml = '<div class="cm-stage-actions">'
         + '<button class="cm-btn-save cm-btn-primary" id="cm-stage-save">Сохранить</button>'
@@ -5759,7 +5774,7 @@ async function openFormingContractModal(id) {
       });
     }
 
-    initMembers(id, overlay, members, !!(currentUser && currentUser.__isAdmin), contractNumber, state, 'forming_contracts', 'forming');
+    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state, 'forming_contracts', 'forming');
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }

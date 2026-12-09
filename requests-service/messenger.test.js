@@ -88,3 +88,21 @@ test('read receipts can only move the current participant forward', async () => 
   });
   await assert.rejects(markRead({ id: 7 }, { conversationId: 12, readAt: 'invalid' }), { status: 400 });
 });
+
+test('setup returns only personal folders and the messenger directory fields', async () => {
+  const { setup } = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    nb: async (method, path) => path.startsWith('users:')
+      ? [{ id: 8, nickname: 'Employee', email: 'private' }]
+      : [{ id: 2, user_id: 7, name: 'Mine' }, { id: 3, user_id: 8, name: 'Other' }],
+    list: async (collection, params) => {
+      assert.equal(collection, 'chat_folder_items');
+      assert.deepEqual(JSON.parse(new URLSearchParams(params).get('filter')), { folder_id: { $in: [2] } });
+      return [{ folder_id: 2, conversation_id: 11 }, { folder_id: 3, conversation_id: 12 }];
+    }
+  });
+  assert.deepEqual(await setup({ id: 7 }), {
+    users: [{ id: 8, nickname: 'Employee' }],
+    folders: [{ id: 2, name: 'Mine', convIds: [11] }]
+  });
+});

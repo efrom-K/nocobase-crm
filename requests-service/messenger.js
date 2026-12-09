@@ -95,7 +95,26 @@ function createMessenger({nb, list, q, ApiError}) {
     return {};
   }
 
-  return { read, send, markRead };
+  async function setup(user) {
+    const [people, folders] = await Promise.all([
+      nb('GET', 'users:list?fields=id,nickname,username&pageSize=200&filter=' + q({ username: { $ne: 'mail-service' } })),
+      nb('GET', 'chat_folders:list?pageSize=100&sort=sort_order&filter=' + q({ user_id: user.id }))
+    ]);
+    if (!Array.isArray(people) || !Array.isArray(folders)) throw new ApiError(502, 'Не удалось открыть мессенджер');
+    const owned = folders.filter(folder => folder.user_id === user.id);
+    const ids = owned.map(folder => folder.id).filter(validId);
+    const items = ids.length ? await list('chat_folder_items', '&filter=' + q({ folder_id: { $in: ids } })) : [];
+    if (!Array.isArray(items)) throw new ApiError(502, 'Не удалось прочитать папки мессенджера');
+    return {
+      users: people.map(person => pick(person, personFields)),
+      folders: owned.map(folder => ({
+        ...pick(folder, ['id', 'name', 'sort_order']),
+        convIds: items.filter(item => item.folder_id === folder.id).map(item => item.conversation_id)
+      }))
+    };
+  }
+
+  return { read, send, markRead, setup };
 }
 
 module.exports = { createMessenger };

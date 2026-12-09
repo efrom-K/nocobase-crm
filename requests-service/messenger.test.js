@@ -72,3 +72,19 @@ test('binds message author to the session and requires membership and attachment
   assert.equal(writes[0].body.author_id, 7);
   assert.equal(writes[0].body.attachment_id, 5);
 });
+
+test('read receipts can only move the current participant forward', async () => {
+  const writes = [];
+  const { markRead } = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    nb: async (method, path, body) => writes.push({ method, path, body })
+  });
+  const readAt = '2026-01-01T10:00:00.000Z';
+  await markRead({ id: 7 }, { conversationId: 12, readAt, user_id: 3 });
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(new URLSearchParams(writes[0].path.split('?')[1]).get('filter')), {
+    user_id: 7, conversation_id: 12,
+    $or: [{ last_read_at: null }, { last_read_at: { $lt: readAt } }]
+  });
+  await assert.rejects(markRead({ id: 7 }, { conversationId: 12, readAt: 'invalid' }), { status: 400 });
+});

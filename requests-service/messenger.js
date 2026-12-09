@@ -81,7 +81,21 @@ function createMessenger({nb, list, q, ApiError}) {
     return {};
   }
 
-  return { read, send };
+  async function markRead(user, body) {
+    const { conversationId, readAt } = body || {};
+    const timestamp = typeof readAt === 'string' ? Date.parse(readAt) : NaN;
+    if (!validId(conversationId) || !Number.isFinite(timestamp) || timestamp > Date.now() + 5000) {
+      throw new ApiError(400, 'Некорректная отметка прочтения');
+    }
+    const lastReadAt = new Date(timestamp).toISOString();
+    await nb('POST', 'chat_conversation_members:update?filter=' + q({
+      user_id: user.id, conversation_id: conversationId,
+      $or: [{ last_read_at: null }, { last_read_at: { $lt: lastReadAt } }]
+    }), { last_read_at: lastReadAt });
+    return {};
+  }
+
+  return { read, send, markRead };
 }
 
 module.exports = { createMessenger };

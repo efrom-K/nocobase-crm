@@ -95,7 +95,7 @@ async function tkMe() {
 async function tkLoad() {
   const all = await Promise.all([
     ctx.api.resource('crm_tasks').list({ paginate: false, sort: ['-id'], appends: ['observers'] }),
-    ctx.api.resource('users').list({ paginate: false, fields: ['id', 'nickname', 'username'] }).catch(function() { return null; }),
+    ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).catch(function() { return null; }),
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'], fields: ['id', 'name'] }).catch(function() { return null; }),
     ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }).catch(function() { return null; }),
     ctx.api.resource('crm_employees').list({ paginate: false, sort: ['last_name', 'first_name'] }).catch(function() { return null; }),

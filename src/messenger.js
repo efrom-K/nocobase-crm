@@ -201,19 +201,21 @@ function presenceLabel(iso) {
 async function upsertPresence() {
   if (!state.currentUser) return;
   try {
-    const res = await ctx.api.resource('chat_presence').list({ filter: { user_id: state.currentUser.id }, pageSize: 1 });
+    const res = await ctx.api.request({ url: 'chat_presence:list', skipNotify: true, params: { filter: { user_id: state.currentUser.id }, pageSize: 1 } });
     const rows = listPayload(res);
     if (rows.length) {
-      await ctx.api.resource('chat_presence').update({ filterByTk: rows[0].id, values: { last_seen_at: new Date().toISOString() } });
+      await ctx.api.request({ url: 'chat_presence:update', method: 'post', skipNotify: true, params: { filterByTk: rows[0].id }, data: { last_seen_at: new Date().toISOString() } });
     } else {
-      await ctx.api.resource('chat_presence').create({ values: { user_id: state.currentUser.id, last_seen_at: new Date().toISOString() } });
+      await ctx.api.request({ url: 'chat_presence:create', method: 'post', skipNotify: true, data: { user_id: state.currentUser.id, last_seen_at: new Date().toISOString() } });
     }
   } catch (e) {}
 }
 
 async function loadPresenceMap(userIds) {
   if (!userIds.length) return {};
-  const res = await ctx.api.resource('chat_presence').list({ filter: { user_id: { '$in': userIds } }, pageSize: 500 });
+  const res = await ctx.api.request({ url: 'chat_presence:list', skipNotify: true,
+    params: { filter: { user_id: { '$in': userIds } }, pageSize: 500 }
+  }).catch(function () { return null; });
   const rows = listPayload(res);
   const map = {};
   rows.forEach(function (r) { map[r.user_id] = r.last_seen_at; });

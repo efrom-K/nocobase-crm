@@ -8,7 +8,7 @@ class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-function setup(status = 'done', updateResult = [{}]) {
+function setup(status = 'done', updateResult = [{status: 'closed'}]) {
   const writes = [];
   const task = {id: 8, status, title: 'Test', author_id: 2, executor_id: 3, controller_id: 4, observers: [{id: 5}]};
   const api = createTaskActions({

@@ -37,7 +37,7 @@ function createTaskActions({nb, list, q, ApiError}) {
       const now = new Date().toISOString();
       const values = {status: 'closed', closed_at: now, done_at: task.done_at || now, wait_reason: null};
       const updated = await nb('POST', 'crm_tasks:update?filterByTk=' + id + '&filter=' + q({status: task.status}), values);
-      if (!updated?.length) throw new ApiError(409, 'Задача уже изменилась');
+      if (!updated?.some(row => row.status === 'closed')) throw new ApiError(409, 'Не удалось закрыть задачу');
       await event(user, task, 'status', 'Закрыл задачу');
       await notify(user, task, [...people, ...observers], 'Задача закрыта: ' + task.title);
       return values;

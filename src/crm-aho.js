@@ -374,6 +374,7 @@ async function aLoad() {
   ah.d.cards = r[13]; ah.d.emps = r[14]; ah.d.vacs = r[15]; ah.d.evToday = r[17]; ah.d.sick = r[19];
   ah.d.skud = {}; r[16].forEach(function(s) { ah.d.skud[s.name] = s.value; });
   ah.d.marks = {}; aPutMarks(r[18]);
+  ah.att.month = null;
 }
 async function aNotify(userId, title, text, url) {
   if (!userId) return;
@@ -1170,8 +1171,9 @@ function aAttDay(day, evs) {
 async function aAttLoad(month) {
   const from = month + '-01', to = aAddMonths(from, 1);
   const res = await ctx.api.resource('crm_skud_events').list({ paginate: false, filter: { kind: 'card', day: { $gte: from, $lt: to } }, fields: ['day', 'time', 'card'], sort: ['day', 'time'] });
+  const marks = await ctx.api.resource('crm_skud_marks').list({ paginate: false, filter: { day: { $gte: from, $lt: to } } });
+  aPutMarks(hRows(marks));
   ah.att.ev = hRows(res); ah.att.month = month;
-  try { aPutMarks(hRows(await ctx.api.resource('crm_skud_marks').list({ paginate: false, filter: { day: { $gte: from, $lt: to } } }))); } catch (e) { /* коллекции ещё нет */ }
 }
 function aAttShift(n) {
   const a = ah.att;
@@ -1194,7 +1196,7 @@ const A_ATT_VAC_LEGEND = Array.from(A_ATT_VAC_CODES, function(entry) { return en
 async function aRenderAtt() {
   const a = ah.att;
   a.day = a.day || hToday();
-  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = '<div class="hr-empty">Загрузка проходов…</div>'; try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Нет доступа к данным СКУД</div>'; return; } }
+  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = '<div class="hr-empty">Загрузка проходов…</div>'; try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Не удалось загрузить проходы и отметки СКУД</div>'; return; } }
   const seg = '<div class="hr-seg">' + [['day', 'День'], ['month', 'Месяц'], ['cards', 'Карты']].map(function(x) { return '<button data-act="attv" data-v="' + x[0] + '"' + (a.view === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
   const nav = a.view === 'cards' ? '' : '<button class="hr-btn" data-act="attd" data-d="-1">‹</button>'
     + (a.view === 'day' ? '<input type="date" data-f="attDay" value="' + a.day + '">' : '<b>' + ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'][Number(a.day.slice(5, 7)) - 1] + ' ' + a.day.slice(0, 4) + '</b>')

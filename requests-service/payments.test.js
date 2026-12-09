@@ -207,6 +207,14 @@ test('authors retain their own conversation, and assigned staff read only their 
   assert.deepEqual(db.browse(author).map(row => row.id),[id]);
   assert.equal(db.browse(manager).length,2);
   assert.equal(db.browse(director).length,2);
+  const viewer = {...senior,isDirector:true,directorReadOnly:true,readOnly:true};
+  assert.equal(canViewPaymentDashboard(viewer),true);
+  assert.equal(db.browse(viewer).length,2);
+  assert.equal(db.detail(id,viewer).nextStatus,null);
+  assert.ok(db.file(id,docs[0].id,viewer).bytes.length);
+  assert.throws(() => db.act(viewer,id,{status:2}),{status:403});
+  assert.throws(() => db.discuss(viewer,id,{action:'message',comment:'Тест'},[]),{status:403});
+  assert.throws(() => db.submit(viewer,input),{status:403});
   assert.equal(db.detail(id,director).nextStatus,null);
   assert.equal(db.detail(id,director).canManage,false);
   assert.throws(() => db.discuss(director,id,{action:'message',comment:'Тест'},[]),{status:403});

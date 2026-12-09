@@ -169,7 +169,7 @@ async function whoami(token) {
   } catch (e) { u = null; }
   if (!u || !u.id) { tokenCache.delete(token); return null; }
   await refreshMailUsers(token);
-  const v = { userId: u.id, readOnly: (u.roles || []).some(r => r.name === 'crm_readonly'), email: String(u.email || '').trim().toLowerCase(), name: u.nickname || u.username || '', exp: Date.now() + 60000 };
+  const v = { userId: u.id, readOnly: (u.roles || []).some(r => ['crm_readonly', 'company_director_readonly'].includes(r.name)), email: String(u.email || '').trim().toLowerCase(), name: u.nickname || u.username || '', exp: Date.now() + 60000 };
   tokenCache.set(token, v);
   if (tokenCache.size > 500) for (const [k, x] of tokenCache) if (x.exp < Date.now()) tokenCache.delete(k);
   return v;

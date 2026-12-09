@@ -28,7 +28,7 @@ function createMessenger({nb, list, q, ApiError}) {
     const own = await list('chat_conversation_members', '&filter=' + q(ownFilter)
       + '&appends[]=conversation&appends[]=conversation.avatar');
     if (!Array.isArray(own)) throw new ApiError(502, 'Не удалось прочитать список диалогов');
-    const ids = [...new Set(own.map(row => row.conversation_id).filter(validId))];
+    const ids = [...new Set(own.filter(row => row.user_id === user.id).map(row => row.conversation_id).filter(validId))];
     if (conversationId != null && !ids.includes(conversationId)) {
       throw new ApiError(404, 'Диалог недоступен');
     }

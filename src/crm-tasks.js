@@ -73,6 +73,7 @@ function tkAva(n) {
 }
 function tkExecKey(t) { return t.executor_id ? 'u' + t.executor_id : t.executor_name ? 'n' + t.executor_name : ''; }
 function tkIsAdmin() { return !!(tk.me && tk.me.__isAdmin); }
+function tkIsDirector() { return !!(tk.me && tk.me.__isDirector); }
 function tkPill(s) { const x = TK_ST[s] || { l: s, c: '#5b6478' }; return '<span class="tk-pill" style="color:' + x.c + ';border-color:' + x.c + '55;background:' + x.c + '10;">' + tkEsc(x.l) + '</span>'; }
 function tkChecker(t) { return Number(t.controller_id || t.author_id) || null; }
 function tkEmpTasks(e) {
@@ -84,7 +85,11 @@ function tkEmpTasks(e) {
 async function tkMe() {
   const res = await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + tkToken() } });
   const u = ((await res.json()) || {}).data || null;
-  if (u) { const n = (u.roles || []).map(function(r) { return r.name; }); u.__isAdmin = n.indexOf('admin') !== -1 || n.indexOf('root') !== -1; }
+  if (u) {
+    const n = (u.roles || []).map(function(r) { return r.name; });
+    u.__isAdmin = n.includes('admin') || n.includes('root');
+    u.__isDirector = n.includes('company_director');
+  }
   return u;
 }
 async function tkLoad() {
@@ -108,6 +113,7 @@ async function tkParticipantAction(task, action, data) {
     headers: { Authorization: 'Bearer ' + tkToken(), 'Content-Type': 'application/json' },
     body: JSON.stringify(Object.assign({ id: task.id, action: action }, data)) });
   if (!res.ok) throw new Error('Не удалось сохранить изменение');
+  return res.json();
 }
 function tkObservers(t) { return Array.isArray(t.observers) ? t.observers : []; }
 function tkNotify(userId, title, text, taskId) {
@@ -199,7 +205,7 @@ const TK_VIEWS = [
   ['mine', 'Мне поручено', function(l) { return l.filter(function(t) { return tkIsOpen(t) && Number(t.executor_id) === tk.me.id; }); }],
   ['given', 'Поручил я', function(l) { return l.filter(function(t) { return (tkIsOpen(t) || t.status === 'done') && Number(t.executor_id) !== tk.me.id && (Number(t.author_id) === tk.me.id || Number(t.controller_id) === tk.me.id); }); }],
   ['observe', 'Наблюдаю', function(l) { return l.filter(function(t) { return tkObservers(t).some(function(u) { return Number(u.id) === Number(tk.me.id); }); }); }],
-  ['check', 'Проверить', function(l) { return l.filter(function(t) { return t.status === 'done' && tkChecker(t) === tk.me.id; }); }],
+  ['check', 'Проверить', function(l) { return l.filter(function(t) { return t.status === 'done' && (tkIsDirector() || tkChecker(t) === tk.me.id); }); }],
   ['open', 'Все открытые', function(l) { return l.filter(tkIsOpen); }],
   ['late', 'Просроченные', function(l) { return l.filter(tkLate); }],
   ['closed', 'Закрытые', function(l) { return l.filter(function(t) { return t.status === 'closed' || t.status === 'cancelled'; }); }]
@@ -622,7 +628,9 @@ function tkNext(t) {
     else { title = 'Задача выполнена и ждёт проверки'; text = 'Проверяет ' + chkName + '.'; }
   } else if (t.status === 'closed') { title = 'Задача закрыта'; if (chk) main = [['reopen', 'Возобновить', '']]; }
   else if (t.status === 'cancelled') { title = 'Задача отменена'; if (chk) main = [['reopen', 'Возобновить', '']]; }
+  if (t.status === 'done' && !chk && tkIsDirector()) main.push(['close', 'Принять и закрыть', 'ok']);
   const more = [];
+  if (tkIsOpen(t) && tkIsDirector()) more.push(['close', 'Закрыть задачу', 'ok']);
   if (tkIsOpen(t) && (ex || chk)) more.push(['due', 'Перенести срок', '']);
   if ((tkIsOpen(t) || t.status === 'done') && Number(t.author_id) === Number(me)) {
     more.push(['assign', 'Передать другому', ''], ['observe', 'Добавить наблюдателей', '']);
@@ -762,6 +770,11 @@ function tkAction(m, t, a) {
 // действие по задаче без интерфейса — его зовут и кнопки карточки, и доска. Ошибка ввода → { err, field: 1|2 };
 // ничего не меняется → { skip: true }; сбой сети → исключение. Перерисовку делает вызывающий.
 async function tkDo(t, a, v, v2, v3, v4) {
+  if (a === 'close' && tkIsDirector()) {
+    Object.assign(t, await tkParticipantAction(t, a));
+    if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
+    return null;
+  }
   const now = new Date().toISOString(), title = 'Задача №' + t.id, chk = tkChecker(t);
   let upd = null, ev = '', kind = 'status', notify = [];
   if (a === 'take') { upd = { status: 'in_work' }; ev = 'Взял в работу'; notify = [[chk, 'Взята в работу: ' + t.title]]; }

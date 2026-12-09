@@ -24,11 +24,24 @@ function createTaskActions({nb, list, q, ApiError}) {
   }
   return async function taskAction(user, input) {
     const id = positiveId(input?.id);
-    if (!id || !['assign', 'observe', 'comment', 'event'].includes(input?.action)) throw new ApiError(400, 'Некорректное действие');
+    if (!id || !['assign', 'observe', 'comment', 'event', 'close'].includes(input?.action)) throw new ApiError(400, 'Некорректное действие');
     const [task] = (await list('crm_tasks', '&filter=' + q({id}) + '&appends=observers')) || [];
     if (!task) throw new ApiError(404, 'Задача не найдена');
     const actor = Number(user.id), people = participants(task);
     const observers = (task.observers || []).map(person => positiveId(person.id));
+    if (input.action === 'close') {
+      if (!user.isDirector) throw new ApiError(403, 'Закрыть задачу этим действием может директор');
+      if (!['new', 'in_work', 'waiting', 'done'].includes(task.status)) {
+        throw new ApiError(409, 'Задача уже закрыта');
+      }
+      const now = new Date().toISOString();
+      const values = {status: 'closed', closed_at: now, done_at: task.done_at || now, wait_reason: null};
+      const updated = await nb('POST', 'crm_tasks:update?filterByTk=' + id + '&filter=' + q({status: task.status}), values);
+      if (!updated?.length) throw new ApiError(409, 'Задача уже изменилась');
+      await event(user, task, 'status', 'Закрыл задачу');
+      await notify(user, task, [...people, ...observers], 'Задача закрыта: ' + task.title);
+      return values;
+    }
     if (input.action === 'comment' || input.action === 'event') {
       const comment = input.action === 'comment';
       if (!people.includes(actor) && !(comment && observers.includes(actor)) && !user.isAdmin) {

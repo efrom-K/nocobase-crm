@@ -8,15 +8,15 @@ class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-function setup(status = 'done') {
+function setup(status = 'done', updateResult = [{}]) {
   const writes = [];
   const task = {id: 8, status, title: 'Test', author_id: 2, executor_id: 3, controller_id: 4, observers: [{id: 5}]};
   const api = createTaskActions({
     ApiError, q: JSON.stringify,
     list: async collection => ({crm_tasks: [task], users: [{id: 6, nickname: 'Test user'}], attachments: []})[collection],
-    nb: async (_method, path, data) => { writes.push({path, data}); }
+    nb: async (_method, path, data) => { writes.push({path, data}); return updateResult; }
   });
-  return {run: (id, action, input) => api({id, name: 'Test'}, {id: 8, action, ...input}), writes};
+  return {run: (id, action, input, roles) => api({id, name: 'Test', ...roles}, {id: 8, action, ...input}), writes};
 }
 
 test('only the task author can add observers or reassign after submission', async () => {
@@ -46,4 +46,31 @@ test('closed tasks reject changes to participants', async () => {
   const {run, writes} = setup('closed');
   await assert.rejects(run(2, 'observe', {users: [6]}), {status: 409});
   assert.equal(writes.length, 0);
+});
+
+test('a director can close a task they are not assigned to without other edit rights', async () => {
+  for (const status of ['new', 'in_work', 'waiting', 'done']) {
+    const {run, writes} = setup(status);
+    await assert.rejects(run(9, 'close'), {status: 403});
+    assert.equal(writes.length, 0);
+    const director = {isDirector: true};
+    const result = await run(9, 'close', {}, director);
+    assert.equal(result.status, 'closed');
+    assert.equal(result.closed_at, result.done_at);
+    assert.match(writes[0].path, /filterByTk=8&filter=/);
+    assert.equal(writes[1].data.author_id, 9);
+    assert.equal(writes[1].data.kind, 'status');
+    await assert.rejects(run(9, 'assign', {person: 'u6'}, director), {status: 403});
+  }
+});
+
+test('closing a finished or concurrently updated task records no new history', async () => {
+  for (const status of ['closed', 'cancelled']) {
+    const {run, writes} = setup(status);
+    await assert.rejects(run(9, 'close', {}, {isDirector: true}), {status: 409});
+    assert.equal(writes.length, 0);
+  }
+  const {run, writes} = setup('done', []);
+  await assert.rejects(run(9, 'close', {}, {isDirector: true}), {status: 409});
+  assert.equal(writes.length, 1);
 });

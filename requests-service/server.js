@@ -672,6 +672,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, route, origin);
     }
     if (p === '/messenger/read' && req.method === 'POST') return send(res, 200, await messenger.read(user, await readJson(req, 2048)), origin);
+    if (p === '/messenger/mark-read' && req.method === 'POST') return send(res, 200, await messenger.markRead(user, await readJson(req, 2048)), origin);
     if (p === '/messenger/send' && req.method === 'POST') return send(res, 200, await messenger.send(user, await readJson(req, 65536)), origin);
     if (p === '/task-action' && req.method === 'POST') return send(res, 200, await taskAction(user, await readJson(req)), origin);
     if (p === '/acts' && req.method === 'GET') return send(res, 200, await acts(user), origin);

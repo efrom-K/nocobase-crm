@@ -540,7 +540,7 @@ async function messengerRequest(action, params) {
     headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
     body: JSON.stringify(params)
   });
-  if (!response.ok) throw new Error(action === 'read' ? 'Не удалось загрузить переписку' : 'Не удалось отправить сообщение');
+  if (!response.ok) throw new Error('Не удалось выполнить действие в мессенджере');
   return response.json();
 }
 
@@ -570,7 +570,6 @@ async function loadMyConversations() {
     }).length;
     return {
       id: mem.conversation_id,
-      memberRowId: mem.id,
       title: title,
       is_group: conv.is_group,
       photo: conv.avatar ? conv.avatar.url : null,
@@ -753,11 +752,7 @@ async function markRead(conv, lastMessage, receivedBefore) {
     // Метка начала загрузки учитывает сообщения БД с точностью выше миллисекунд.
     const readAt = lastMessage && new Date(Math.max(receivedBefore, Date.parse(lastMessage.created_at) || 0)).toISOString();
     if (readAt && Date.parse(readAt) > (Date.parse(conv.lastReadAt) || 0)) {
-      await ctx.api.resource('chat_conversation_members').update({
-        filterByTk: conv.memberRowId,
-        filter: { $or: [{ last_read_at: null }, { last_read_at: { $lt: readAt } }] },
-        values: { last_read_at: readAt }
-      });
+      await messengerRequest('mark-read', { conversationId: conv.id, readAt });
       conv.lastReadAt = readAt;
     }
     conv.unread = 0;

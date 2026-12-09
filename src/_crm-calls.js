@@ -207,7 +207,12 @@ if (!window.__crmRtc) {
   // никто не ответил — сообщение в чат (видно в списке чатов и с телефона), колокольчик шлёт сервер
   const missed = function(c) {
     if (!c || !c.conv || !c.out) return;
-    try { ctx.api.resource('chat_messages').create({ values: { conversation_id: c.conv, author_id: R.me, message: '📞 Пропущенный ' + (c.video ? 'видеозвонок' : 'звонок'), created_at: new Date().toISOString() } }); } catch (e) { /* не страшно */ }
+    const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
+    fetch(base + '/messenger/send', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tok(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: Number(c.conv), message: '📞 Пропущенный ' + (c.video ? 'видеозвонок' : 'звонок') })
+    }).catch(function () {});
   };
   const hangup = function() {
     const c = R.call; if (!c) return;

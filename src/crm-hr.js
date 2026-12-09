@@ -565,11 +565,13 @@ async function hMe() {
   return ((await res.json()) || {}).data || null;
 }
 async function hLoad() {
-  const L = function(c, p) { return ctx.api.resource(c).list(Object.assign({ paginate: false }, p || {})).then(hRows); };
+  const L = function(c, p) {
+    return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows);
+  };
   const r = await Promise.all([
     L('crm_employees', { sort: ['last_name', 'first_name'] }), L('crm_departments', { sort: ['sort', 'name'] }), L('crm_legal_entities', { sort: ['sort', 'name'] }),
     // охрана труда, ЛНА, программы и мероприятия сервер отдаёт только HR и администратору — остальным пусто
-    L('crm_vacations', { sort: ['start_date'] }), L('crm_safety', { sort: ['done_on'] }).catch(function() { return []; }), L('crm_sout', { sort: ['workplace'] }).catch(function() { return []; }),
+    L('crm_vacations', { sort: ['start_date'] }).catch(function(e) { if (HR_MODE === 'hr') throw e; return []; }), L('crm_safety', { sort: ['done_on'] }).catch(function() { return []; }), L('crm_sout', { sort: ['workplace'] }).catch(function() { return []; }),
     L('crm_lna', { sort: ['title'], appends: ['file'] }).catch(function() { return []; }), L('crm_hr_programs', { sort: ['title'] }).catch(function() { return []; }), L('crm_hr_events', { sort: ['-event_date'] }).catch(function() { return []; }),
     L('crm_hr_private').catch(function() { return null; }),
     L('crm_hr_files', { appends: ['file'], sort: ['-id'] }).catch(function() { return []; }),

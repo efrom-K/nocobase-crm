@@ -65,10 +65,11 @@ function createMessenger({nb, list, q, ApiError, query}) {
       || (attachmentId != null && !validId(attachmentId)) || (!message.trim() && attachmentId == null)) {
       throw new ApiError(400, 'Некорректное сообщение');
     }
-    const members = await list('chat_conversation_members', '&fields=id&filter='
-      + q({ user_id: user.id, conversation_id: conversationId }));
+    const members = await list('chat_conversation_members', '&filter='
+      + q({ conversation_id: conversationId }) + '&appends[]=conversation');
     if (!Array.isArray(members)) throw new ApiError(502, 'Не удалось прочитать список участников');
-    if (!members.length) throw new ApiError(404, 'Диалог недоступен');
+    const own = members.find(member => member.user_id === user.id && member.conversation_id === conversationId);
+    if (!own) throw new ApiError(404, 'Диалог недоступен');
     if (attachmentId != null) {
       const { rows } = await query('SELECT public.crm_messenger_owns_attachment($1, $2) AS owned', [user.id, attachmentId]);
       if (!rows[0].owned) throw new ApiError(403, 'Файл недоступен');
@@ -77,6 +78,15 @@ function createMessenger({nb, list, q, ApiError, query}) {
       conversation_id: conversationId, author_id: user.id, message,
       attachment_id: attachmentId ?? null, created_at: new Date().toISOString()
     });
+    const recipients = new Set(members.filter(member => member.conversation_id === conversationId
+      && member.user_id !== user.id && validId(member.user_id)).map(member => member.user_id));
+    const title = own.conversation?.is_group ? (own.conversation.name || 'Группа') + ' · ' + user.name : user.name;
+    const text = message.replace(/^::(?:reply|forward):[^\n]*\n/, '').trim().slice(0, 90)
+      || (attachmentId ? 'Вложение' : 'Сообщение');
+    await Promise.allSettled([...recipients].map(userId => nb('POST', 'chat_notifications:create', {
+      user_id: userId, conversation_id: conversationId, title, text, is_read: false, created_at: new Date().toISOString()
+    })));
+
     return {};
   }
 
@@ -129,7 +139,29 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return { conversationId: Number(rows[0].id) };
   }
 
-  return { read, send, markRead, setup, changeMembers };
+  async function preferences(user, body) {
+    const { operation, conversationId = null, folderId = null, name = null, attachmentId = null, add = null } = body || {};
+    const validName = typeof name === 'string' && name.trim() && name.length <= 200;
+    const valid = operation === 'presence-touch'
+      || (operation === 'presence-list' && validId(conversationId))
+      || (operation === 'folder-create' && (conversationId === null || validId(conversationId)) && validName)
+      || (operation === 'folder-set' && validId(conversationId) && validId(folderId) && typeof add === 'boolean')
+      || (operation === 'group-update' && validId(conversationId)
+        && ((validName && attachmentId === null) || (validId(attachmentId) && name === null)));
+    if (!valid) throw new ApiError(400, 'Неверные параметры мессенджера');
+    const { rows } = await query('SELECT public.crm_messenger_preferences($1,$2,$3,$4,$5,$6,$7) AS result', [
+      user.id, operation, operation === 'presence-touch' ? null : conversationId, operation === 'folder-set' ? folderId : null,
+      operation === 'folder-create' || operation === 'group-update' ? name?.trim() ?? null : null,
+      operation === 'group-update' ? attachmentId : null, operation === 'folder-set' ? add : null
+    ]).catch(error => {
+      if (error.code === '42501') throw new ApiError(403, 'Файл недоступен');
+      throw error;
+    });
+    if (!rows[0].result) throw new ApiError(404, 'Запись недоступна');
+    return rows[0].result;
+  }
+
+  return { read, send, markRead, setup, changeMembers, preferences };
 }
 
 module.exports = { createMessenger };

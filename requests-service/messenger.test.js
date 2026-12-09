@@ -56,7 +56,8 @@ test('binds message author to the session and requires membership and attachment
     list: async (collection, params) => {
       const filter = JSON.parse(new URLSearchParams(params).get('filter'));
       assert.equal(collection, 'chat_conversation_members');
-      return filter.conversation_id === 12 && filter.user_id === 7 ? [{ id: 8 }] : [];
+      return filter.conversation_id === 12 ? [{ id: 8, user_id: 7, conversation_id: 12 },
+        { id: 9, user_id: 8, conversation_id: 12 }] : [];
     },
     query: async (sql, [actor, file]) => {
       assert.match(sql, /crm_messenger_owns_attachment/);
@@ -73,6 +74,8 @@ test('binds message author to the session and requires membership and attachment
   assert.equal(writes[0].path, 'chat_messages:create');
   assert.equal(writes[0].body.author_id, 7);
   assert.equal(writes[0].body.attachment_id, 5);
+  assert.equal(writes[1].path, 'chat_notifications:create');
+  assert.equal(writes[1].body.user_id, 8);
 });
 
 test('read receipts can only move the current participant forward', async () => {

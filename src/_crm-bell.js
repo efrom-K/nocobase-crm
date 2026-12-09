@@ -16,6 +16,17 @@ if (!window.__nbBellUnreadTimer) {
   }, 250);
 }
 
+async function messengerUnread(token, conversationId) {
+  const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
+  const response = await fetch(base + '/messenger/unread', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversationId })
+  });
+  if (!response.ok) throw new Error('Messenger badge unavailable');
+  return response.json();
+}
+
 // Значки разделов используют те же непрочитанные уведомления, что колокольчик.
 // У мессенджера свой статус прочтения: последнее прочитанное сообщение в беседе.
 if (!window.crmRefreshMenuBadges) {
@@ -51,21 +62,6 @@ if (!window.crmRefreshMenuBadges) {
       });
     }
 
-    async function unreadChat(get, userId) {
-      const members = await get('chat_conversation_members:list?paginate=false&fields=conversation_id,last_read_at&filter='
-        + encodeURIComponent(JSON.stringify({ user_id: userId })));
-      const conversations = members.data.map(function (m) {
-        return { conversation_id: m.conversation_id, created_at: { $gt: m.last_read_at || '1970-01-01T00:00:00.000Z' } };
-      });
-      let count = 0;
-      for (let i = 0; i < conversations.length; i += 30) {
-        const messages = await get('chat_messages:list?pageSize=1&fields=id&filter='
-          + encodeURIComponent(JSON.stringify({ author_id: { $ne: userId }, $or: conversations.slice(i, i + 30) })));
-        count += messages.meta.count;
-      }
-      return count;
-    }
-
     async function refresh() {
       if (busy || /\/signin|\/signup/.test(location.pathname)) return;
       const token = localStorage.getItem('NOCOBASE_TOKEN');
@@ -86,7 +82,7 @@ if (!window.crmRefreshMenuBadges) {
           account = { token: token, id: (await get('auth:check')).data.id };
         }
         await Promise.all([
-          unreadChat(get, account.id).then(function (count) { counts['Мессенджер'] = count; }).catch(function () {}),
+          messengerUnread(token).then(function (result) { counts['Мессенджер'] = result.count; }).catch(function () {}),
           get('myInAppMessages:list?filter[status]=unread&pageSize=200').then(function (result) {
             Object.keys(counts).forEach(function (key) { if (key !== 'Мессенджер') delete counts[key]; });
             result.data.messages.forEach(function (message) {
@@ -267,15 +263,8 @@ if (!window.crmRefreshNotificationPopups) {
       if (!match) return false;
       if (!chatChecks.has(match[1])) {
         chatChecks.set(match[1], (async function () {
-          const conversationId = Number(match[1]);
-          const members = await api('chat_conversation_members:list?pageSize=1&fields=last_read_at&'
-            + notificationFilter({ user_id: userId, conversation_id: conversationId }));
-          const lastRead = members.data[0]?.last_read_at;
-          if (!lastRead) return false;
-          const messages = await api('chat_messages:list?pageSize=1&fields=id&' + notificationFilter({
-            conversation_id: conversationId, author_id: { $ne: userId }, created_at: { $gt: lastRead }
-          }));
-          return messages.data.length === 0;
+          const result = await messengerUnread(token, Number(match[1]));
+          return result.hasRead && result.count === 0;
         })().catch(function () { return false; }));
       }
       return chatChecks.get(match[1]);

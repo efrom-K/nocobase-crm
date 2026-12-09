@@ -38,7 +38,7 @@ jobs:
           # хранится в Settings → Secrets → Actions, в публичный репозиторий не попадает
           CI_DENYLIST_REGEX: ${{ secrets.CI_DENYLIST_REGEX }}
       - name: CRM access-mode rules
-        run: node plugins/user-access/guard.test.js
+        run: node --test plugins/user-access/guard.test.js plugins/accountant-scope/filters.test.js
       - name: Price logic tests (card JS vs nightly Python vs expected values)
         run: python3 tests/price_logic_test.py
       - name: Dashboard accrual tests

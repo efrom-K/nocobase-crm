@@ -1,0 +1,6 @@
+{
+  "name": "@kn-crm/plugin-accountant-scope",
+  "main": "server.js",
+  "version": "1.0.0",
+  "displayName": "CRM accountant object scope"
+}

@@ -3911,7 +3911,7 @@ const ACTIVE_BLOCK_DEFS = [
 // завершить и удалить договор — только «Юр. отдел - Договоры» и администраторы
 function canCloseContract(user) { return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'legal_dept'))); }
 function canEditContracts(user) {
-  return !!(user && !user.crmReadOnly && (user.roles || []).some(function(role) { return role.name === 'contract_editor'; }));
+  return !!(user && !user.crmReadOnly && (user.roles || []).some(function(role) { return ['document_clerk','company_director','contract_editor'].includes(role.name); }));
 }
 function canEditActiveBlocks(user) {
   return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'rental_dept') || hasRole(user, 'legal_dept') || hasRole(user, 'accounting_dept') || canEditContracts(user)));

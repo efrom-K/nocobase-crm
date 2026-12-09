@@ -199,27 +199,11 @@ function presenceLabel(iso) {
 }
 
 async function upsertPresence() {
-  if (!state.currentUser) return;
-  try {
-    const res = await ctx.api.request({ url: 'chat_presence:list', skipNotify: true, params: { filter: { user_id: state.currentUser.id }, pageSize: 1 } });
-    const rows = listPayload(res);
-    if (rows.length) {
-      await ctx.api.request({ url: 'chat_presence:update', method: 'post', skipNotify: true, params: { filterByTk: rows[0].id }, data: { last_seen_at: new Date().toISOString() } });
-    } else {
-      await ctx.api.request({ url: 'chat_presence:create', method: 'post', skipNotify: true, data: { user_id: state.currentUser.id, last_seen_at: new Date().toISOString() } });
-    }
-  } catch (e) {}
+  await messengerRequest('preferences', { operation: 'presence-touch' }).catch(function () {});
 }
 
-async function loadPresenceMap(userIds) {
-  if (!userIds.length) return {};
-  const res = await ctx.api.request({ url: 'chat_presence:list', skipNotify: true,
-    params: { filter: { user_id: { '$in': userIds } }, pageSize: 500 }
-  }).catch(function () { return null; });
-  const rows = listPayload(res);
-  const map = {};
-  rows.forEach(function (r) { map[r.user_id] = r.last_seen_at; });
-  return map;
+async function loadPresenceMap(conversationId) {
+  return messengerRequest('preferences', { operation: 'presence-list', conversationId }).catch(function () { return {}; });
 }
 
 const state = {
@@ -600,15 +584,8 @@ function openFolderMenu(root, anchorEl, convId) {
       const folderId = Number(el.getAttribute('data-folder'));
       const folder = state.folders.find(function (f) { return f.id === folderId; });
       const already = (folder.convIds || []).indexOf(convId) !== -1;
-      if (already) {
-        const itemsRes = await ctx.api.resource('chat_folder_items').list({ filter: { folder_id: folderId, conversation_id: convId } });
-        const items = listPayload(itemsRes);
-        for (const it of items) await ctx.api.resource('chat_folder_items').destroy({ filterByTk: it.id });
-        folder.convIds = (folder.convIds || []).filter(function (id) { return id !== convId; });
-      } else {
-        await ctx.api.resource('chat_folder_items').create({ values: { folder_id: folderId, conversation_id: convId } });
-        folder.convIds = (folder.convIds || []).concat([convId]);
-      }
+      await messengerRequest('preferences', { operation: 'folder-set', folderId, conversationId: convId, add: !already });
+      folder.convIds = already ? folder.convIds.filter(function (id) { return id !== convId; }) : folder.convIds.concat(convId);
       closeFolderMenu();
       renderFolders(root);
       renderConvList(root, currentSearchValue(root));
@@ -644,15 +621,7 @@ function promptNewFolder(root, convIdToAdd) {
   box.querySelector('#msgr-nf-create').addEventListener('click', async function () {
     const name = box.querySelector('#msgr-nf-input').value.trim();
     if (!name) return;
-    const res = await ctx.api.resource('chat_folders').create({
-      values: { name: name, user_id: state.currentUser.id, sort_order: state.folders.length, created_at: new Date().toISOString() }
-    });
-    const folder = (res.data && res.data.data) || res.data;
-    folder.convIds = [];
-    if (convIdToAdd) {
-      await ctx.api.resource('chat_folder_items').create({ values: { folder_id: folder.id, conversation_id: convIdToAdd } });
-      folder.convIds = [convIdToAdd];
-    }
+    const folder = await messengerRequest('preferences', { operation: 'folder-create', name, conversationId: convIdToAdd ?? null });
     state.folders.push(folder);
     close();
     renderFolders(root);
@@ -1086,7 +1055,6 @@ function openMessageActions(win, message) {
     }
     dialog.close();
     toastRec(win, 'Сообщение переслано');
-    await notifyOthers(dest.id, msgPreview(meta.text) || (message.attachment ? attachmentName(message.attachment) : 'Сообщение'));
     if (state.activeConvId === dest.id) await loadAndRenderMessages(win, dest.id);
     await refreshLoop(root);
   };
@@ -1215,7 +1183,6 @@ async function sendSticker(rootPage, win, convId, path) {
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
-    await notifyOthers(convId, 'Стикер');
   } catch (e) { /* нет прав / сеть */ }
 }
 
@@ -1424,7 +1391,6 @@ function attachRecorder(rootPage, win, convId) {
         await loadAndRenderMessages(win, convId);
         await loadMyConversations();
         renderConvList(rootPage, currentSearchValue(rootPage));
-        await notifyOthers(convId, msgPreview(text));
       } catch (x) { toastRec(win, 'Не удалось отправить запись'); }
       my.ui.remove();
     };
@@ -1459,7 +1425,7 @@ function renderHero(win, conv) {
         try {
           const att = await uploadFile(f);
           if (!att || !att.id) return;
-          await ctx.api.resource('chat_conversations').update({ filterByTk: conv.id, values: { avatar_id: att.id } });
+          await messengerRequest('preferences', { operation: 'group-update', conversationId: conv.id, attachmentId: att.id });
           await refreshConvUi(win, conv.id);
         } catch (x) { /* нет прав */ }
       };
@@ -1493,7 +1459,7 @@ function renameGroup(win, conv) {
     if (done) return; done = true;
     const v = inp.value.trim();
     if (ok && v && v !== conv.title) {
-      try { await ctx.api.resource('chat_conversations').update({ filterByTk: conv.id, values: { name: v } }); } catch (x) { /* нет прав */ }
+      try { await messengerRequest('preferences', { operation: 'group-update', conversationId: conv.id, name: v }); } catch (x) { /* нет прав */ }
     }
     await refreshConvUi(win, conv.id);
   };
@@ -1515,22 +1481,6 @@ async function refreshConvUi(win, convId) {
   renderHero(win, conv);
 }
 
-async function notifyOthers(convId, textPreview) {
-  try {
-    const conv = state.conversations.find(function (c) { return c.id === convId; });
-    if (!conv) return;
-    const senderLabel = userLabel(state.currentUser);
-    const title = conv.is_group ? (conv.title + ' · ' + senderLabel) : senderLabel;
-    const preview = (textPreview || '').slice(0, 90);
-    const others = conv.members.filter(function (m) { return m.user_id !== state.currentUser.id; });
-    for (const m of others) {
-      await ctx.api.resource('chat_notifications').create({
-        values: { user_id: m.user_id, conversation_id: convId, title: title, text: preview, is_read: false, created_at: new Date().toISOString() }
-      });
-    }
-  } catch (e) {}
-}
-
 async function sendFile(rootPage, win, convId, file) {
   const sendBtn = win.querySelector('#msgr-send-btn');
   const attachBtn = win.querySelector('#msgr-attach-btn');
@@ -1545,7 +1495,6 @@ async function sendFile(rootPage, win, convId, file) {
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
-    await notifyOthers(convId, caption || ('📎 ' + file.name));
   } catch (e) {
     toastRec(win, 'Не удалось отправить файл');
   } finally {
@@ -1567,7 +1516,6 @@ async function sendMessage(rootPage, win, convId) {
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
-    await notifyOthers(convId, text);
   } catch (e) {
   } finally {
     sendBtn.disabled = false;
@@ -1813,8 +1761,7 @@ async function renderInfoPanel(win, convId, tab) {
   const body = panel.querySelector('#msgr-info-body');
   if (tab === 'members') {
     body.innerHTML = '<div class="msgr-empty">Загрузка…</div>';
-    const memberIds = conv.members.map(function (m) { return m.user_id; });
-    const presence = await loadPresenceMap(memberIds);
+    const presence = await loadPresenceMap(convId);
     body.innerHTML = '<button class="msgr-add-member-btn" id="msgr-add-member-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Добавить участника</button>' +
       conv.members.map(function (m) {
       const iso = presence[m.user_id];
@@ -1934,7 +1881,6 @@ window.__msgrSendDm = async function (userId, text) {
   const convId = await getOrCreateConversation([userId]);
   await messengerRequest('send', { conversationId: convId, message: text });
   await loadMyConversations();
-  await notifyOthers(convId, text);
   if (root.isConnected) renderConvList(root, currentSearchValue(root));
 };
 if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-stories'), state.currentUser);

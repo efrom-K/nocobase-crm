@@ -14,7 +14,7 @@ function validId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function createMessenger({nb, list, q, ApiError}) {
+function createMessenger({nb, list, q, ApiError, query}) {
   async function read(user, body) {
     const { conversationId, media = false, limit = 500 } = body || {};
     if ((conversationId != null && !validId(conversationId))
@@ -60,7 +60,6 @@ function createMessenger({nb, list, q, ApiError}) {
   }
 
   async function send(user, body) {
-    if (user.readOnly) throw new ApiError(403, 'Доступ только для просмотра');
     const { conversationId, message, attachmentId } = body || {};
     if (!validId(conversationId) || typeof message !== 'string' || message.length > 16000
       || (attachmentId != null && !validId(attachmentId)) || (!message.trim() && attachmentId == null)) {
@@ -71,8 +70,8 @@ function createMessenger({nb, list, q, ApiError}) {
     if (!Array.isArray(members)) throw new ApiError(502, 'Не удалось прочитать список участников');
     if (!members.length) throw new ApiError(404, 'Диалог недоступен');
     if (attachmentId != null) {
-      const owned = await list('attachments', '&fields=id&filter=' + q({id: attachmentId, createdById: user.id}));
-      if (!owned?.length) throw new ApiError(403, 'Файл недоступен');
+      const { rows } = await query('SELECT public.crm_messenger_owns_attachment($1, $2) AS owned', [user.id, attachmentId]);
+      if (!rows[0].owned) throw new ApiError(403, 'Файл недоступен');
     }
     await nb('POST', 'chat_messages:create', {
       conversation_id: conversationId, author_id: user.id, message,
@@ -114,7 +113,23 @@ function createMessenger({nb, list, q, ApiError}) {
     };
   }
 
-  return { read, send, markRead, setup };
+  async function changeMembers(user, body) {
+    const { conversationId = null, userIds, name = '' } = body || {};
+    if ((conversationId !== null && !validId(conversationId)) || !Array.isArray(userIds)
+      || !userIds.length || userIds.length > 100 || userIds.some(id => !validId(id) || id === user.id)
+      || typeof name !== 'string' || name.length > 200) {
+      throw new ApiError(400, 'Неверные параметры диалога');
+    }
+    const { rows } = await query('SELECT public.crm_messenger_members($1, $2, $3, $4) AS id',
+      [user.id, conversationId, [...new Set(userIds)], name.trim()]).catch(error => {
+      if (error.code === '22023') throw new ApiError(400, 'Неверные участники диалога');
+      throw error;
+    });
+    if (!rows[0].id) throw new ApiError(404, 'Диалог недоступен');
+    return { conversationId: Number(rows[0].id) };
+  }
+
+  return { read, send, markRead, setup, changeMembers };
 }
 
 module.exports = { createMessenger };

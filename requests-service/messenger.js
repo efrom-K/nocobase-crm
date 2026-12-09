@@ -59,6 +59,26 @@ function createMessenger({nb, list, q, ApiError, query}) {
     };
   }
 
+  async function unread(user, body) {
+    const { conversationId = null } = body || {};
+    if (conversationId !== null && !validId(conversationId)) throw new ApiError(400, 'Неверный диалог');
+    const filter = { user_id: user.id };
+    if (conversationId !== null) filter.conversation_id = conversationId;
+    const rows = await list('chat_conversation_members', '&fields=conversation_id,user_id,last_read_at&filter=' + q(filter));
+    const own = rows.filter(row => row.user_id === user.id && (conversationId === null || row.conversation_id === conversationId));
+    if (conversationId !== null && !own.length) throw new ApiError(404, 'Диалог недоступен');
+    let count = 0;
+    for (let i = 0; i < own.length; i += 30) {
+      const match = own.slice(i, i + 30).map(row => ({
+        conversation_id: row.conversation_id, created_at: { $gt: row.last_read_at || '1970-01-01T00:00:00.000Z' }
+      }));
+      const result = await nb('GET', 'chat_messages:list?pageSize=1&fields=id&filter='
+        + q({ author_id: { $ne: user.id }, $or: match }), undefined, true);
+      count += result.meta.count;
+    }
+    return { count, hasRead: own.some(row => row.last_read_at) };
+  }
+
   async function send(user, body) {
     const { conversationId, message, attachmentId } = body || {};
     if (!validId(conversationId) || typeof message !== 'string' || message.length > 16000
@@ -161,7 +181,7 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return rows[0].result;
   }
 
-  return { read, send, markRead, setup, changeMembers, preferences };
+  return { read, unread, send, markRead, setup, changeMembers, preferences };
 }
 
 module.exports = { createMessenger };

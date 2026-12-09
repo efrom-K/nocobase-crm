@@ -43,7 +43,7 @@ class ApiError extends Error { constructor(status, message, field) { super(messa
 
 // ---------- NocoBase ----------
 let svcToken = null;
-async function nb(method, pathName, body) {   // запрос служебной учёткой
+async function nb(method, pathName, body, includeMeta = false) {   // запрос служебной учёткой
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!svcToken) {
       const r = await fetch(NB_URL + '/api/auth:signIn', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Authenticator': 'basic' },
@@ -58,7 +58,7 @@ async function nb(method, pathName, body) {   // запрос служебной
     const nt = r.headers.get('x-new-token'); if (nt) svcToken = nt;
     const j = await r.json().catch(() => null);
     if (!r.ok) { console.error('nb', method, pathName, r.status, JSON.stringify(j).slice(0, 300)); throw new ApiError(502, 'CRM не приняла изменение'); }
-    return j && j.data;
+    return includeMeta ? j : j && j.data;
   }
   throw new ApiError(502, 'Сервис заявок не смог войти в CRM');
 }
@@ -610,6 +610,7 @@ http.createServer(async (req, res) => {
       }
       switch (p) {
         case '/messenger/setup': return send(res, 200, await messenger.setup(user), origin);
+        case '/messenger/unread': return send(res, 200, await messenger.unread(user, await readJson(req, 2048)), origin);
         case '/messenger/read': return send(res, 200, await messenger.read(user, await readJson(req, 2048)), origin);
         case '/messenger/mark-read': return send(res, 200, await messenger.markRead(user, await readJson(req, 2048)), origin);
         case '/messenger/preferences': return send(res, 200, await messenger.preferences(user, await readJson(req, 2048)), origin);

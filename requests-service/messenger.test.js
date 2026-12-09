@@ -127,3 +127,19 @@ test('membership operations use the session actor and reject outsiders', async (
   assert.deepEqual(await changeMembers(actor, { actor: 8, userIds: [8, 8], name: ' Group ' }), { conversationId: 12 });
   assert.deepEqual(calls, [[7, 99, [8], ''], [7, null, [8], 'Group']]);
 });
+
+test('unread counters only query conversations of the session member', async () => {
+  const { unread } = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    list: async () => [{ user_id: 7, conversation_id: 12, last_read_at: '2026-01-01' },
+      { user_id: 8, conversation_id: 99 }],
+    nb: async (method, path, body, includeMeta) => {
+      assert.equal(includeMeta, true);
+      const filter = JSON.parse(new URLSearchParams(path.split('?')[1]).get('filter'));
+      assert.deepEqual(filter, { author_id: { $ne: 7 }, $or: [{ conversation_id: 12, created_at: { $gt: '2026-01-01' } }] });
+      return { meta: { count: 2 } };
+    }
+  });
+  await assert.rejects(unread({ id: 7 }, { conversationId: 99 }), { status: 404 });
+  assert.deepEqual(await unread({ id: 7 }, {}), { count: 2, hasRead: true });
+});

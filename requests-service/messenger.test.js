@@ -1,0 +1,74 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createMessenger } = require('./messenger');
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+test('reads only member conversations and returns only approved fields', async () => {
+  const calls = [];
+  const own = { id: 8, user_id: 7, conversation_id: 12, conversation: { id: 12, name: 'Group' } };
+  const filterOf = path => JSON.parse(new URLSearchParams(path.split('?').at(-1)).get('filter'));
+  const { read } = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    list: async (collection, params) => {
+      assert.equal(collection, 'chat_conversation_members');
+      const filter = filterOf(params);
+      calls.push(filter);
+      return filter.user_id ? [own] : [own, { conversation_id: 99 }];
+    },
+    nb: async (method, path) => {
+      assert.equal(method, 'GET');
+      calls.push(filterOf(path));
+      return [
+        { id: 10, conversation_id: 12, author: { id: 2, email: 'private' } },
+        { id: 11, conversation_id: 99 }
+      ];
+    }
+  });
+  const result = await read({ id: 7 }, { conversationId: 12, media: true });
+  assert.deepEqual(calls, [
+    { user_id: 7, conversation_id: 12 },
+    { conversation_id: { $in: [12] } },
+    { conversation_id: { $in: [12] }, attachment_id: { $ne: null } }
+  ]);
+  assert.equal(result.members.length, 1);
+  assert.deepEqual(result.messages.map(row => row.author), [{ id: 2 }]);
+  await assert.rejects(read({ id: 7 }, { conversationId: 99 }), { status: 404 });
+  assert.equal(calls.length, 4);
+  await assert.rejects(read({ id: 7 }, { limit: 501 }), { status: 400 });
+});
+
+function encodeURIComponentJson(value) {
+  return encodeURIComponent(JSON.stringify(value));
+}
+
+test('binds message author to the session and requires membership and attachment ownership', async () => {
+  const writes = [];
+  const { send } = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    list: async (collection, params) => {
+      const filter = JSON.parse(new URLSearchParams(params).get('filter'));
+      if (collection === 'attachments') return filter.id === 5 && filter.createdById === 7 ? [{ id: 5 }] : [];
+      assert.equal(collection, 'chat_conversation_members');
+      return filter.conversation_id === 12 && filter.user_id === 7 ? [{ id: 8 }] : [];
+    },
+    nb: async (method, path, body) => writes.push({ method, path, body })
+  });
+  const user = { id: 7 };
+  await assert.rejects(send(user, { conversationId: 99, message: 'Hello' }), { status: 404 });
+  await assert.rejects(send(user, { conversationId: 12, message: '', attachmentId: 4 }), { status: 403 });
+  await assert.rejects(send({ ...user, readOnly: true }, { conversationId: 12, message: 'Hello' }), { status: 403 });
+  assert.equal(writes.length, 0);
+  await send(user, { conversationId: 12, message: 'Hello', attachmentId: 5, author_id: 3 });
+  assert.equal(writes[0].method, 'POST');
+  assert.equal(writes[0].path, 'chat_messages:create');
+  assert.equal(writes[0].body.author_id, 7);
+  assert.equal(writes[0].body.attachment_id, 5);
+});

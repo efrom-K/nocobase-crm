@@ -533,33 +533,28 @@ async function loadFolders() {
   }
 }
 
+async function messengerRequest(action, params) {
+  const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
+  const response = await fetch(base + '/messenger/' + action, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+  if (!response.ok) throw new Error(action === 'read' ? 'Не удалось загрузить переписку' : 'Не удалось отправить сообщение');
+  return response.json();
+}
+
 async function loadMyConversations() {
   const meId = state.currentUser.id;
-  const membRes = await ctx.api.resource('chat_conversation_members').list({
-    filter: { user_id: meId }, appends: ['conversation', 'conversation.avatar'], pageSize: 200
-  });
-  const myMemberships = listPayload(membRes);
-  if (!myMemberships.length) { state.conversations = []; return; }
-  const convIds = myMemberships.map(function (m) { return m.conversation_id; });
-
-  const allMembersRes = await ctx.api.resource('chat_conversation_members').list({
-    filter: { conversation_id: { '$in': convIds } }, appends: ['user'], pageSize: 1000
-  });
-  const allMembers = listPayload(allMembersRes);
-
-  const msgRes = await ctx.api.resource('chat_messages').list({
-    filter: { conversation_id: { '$in': convIds } }, appends: ['author'],
-    sort: ['-created_at'], pageSize: 500
-  });
-  const msgs = listPayload(msgRes);
+  const { conversations, members: allMembers, messages: msgs } = await messengerRequest('read', {});
 
   const lastMsgByConv = {};
   msgs.forEach(function (m) {
     if (!lastMsgByConv[m.conversation_id]) lastMsgByConv[m.conversation_id] = m;
   });
 
-  state.conversations = myMemberships.map(function (mem) {
-    const conv = mem.conversation || {};
+  state.conversations = conversations.map(function (conv) {
+    const mem = conv.membership;
     const members = allMembers.filter(function (x) { return x.conversation_id === mem.conversation_id; });
     const others = members.filter(function (x) { return x.user_id !== meId; });
     let title;
@@ -895,17 +890,15 @@ async function openChatWindow(rootPage, convId) {
 
 async function loadAndRenderMessages(win, convId, isPoll) {
   const receivedBefore = Date.now();
-  const res = await ctx.api.resource('chat_messages').list({
-    filter: { conversation_id: convId }, appends: ['author', 'attachment'], sort: ['-created_at', '-id'], pageSize: 500
-  });
-  const msgs = listPayload(res).reverse();
+  const { messages, members } = await messengerRequest('read', { conversationId: convId });
+  const msgs = messages.reverse();
   const lastMessage = msgs[msgs.length - 1];
-  // отметки прочтения: собеседники — их last_read_at в chat_conversation_members (в группе — прочитал хоть один)
   let readAt = 0;
-  try {
-    const mr = await ctx.api.resource('chat_conversation_members').list({ filter: { conversation_id: convId }, fields: ['user_id', 'last_read_at'], pageSize: 200 });
-    listPayload(mr).forEach(function (x) { if (x.user_id !== state.currentUser.id && x.last_read_at) readAt = Math.max(readAt, new Date(x.last_read_at).getTime()); });
-  } catch (e) { /* без отметок */ }
+  members.forEach(function (member) {
+    if (member.user_id !== state.currentUser.id && member.last_read_at) {
+      readAt = Math.max(readAt, new Date(member.last_read_at).getTime());
+    }
+  });
   if (state.activeConvId !== convId || !win.isConnected) return;
   state.readAt = readAt;
   if (isPoll && lastMessage?.id === state.lastRenderedMessageId) {
@@ -1042,11 +1035,11 @@ function setReply(win, message) {
 async function createChatMessage(win, convId, text, attachmentId) {
   const reply = win.__replyTo;
   if (!reply && /^(?:::reply:|::forward:|\u200b)/.test(text)) text = '\u200b' + text;
-  await ctx.api.resource('chat_messages').create({ values: {
-    conversation_id: convId, author_id: state.currentUser.id,
+  await messengerRequest('send', {
+    conversationId: convId,
     message: reply ? '::reply:' + reply.id + '\n' + text : text,
-    attachment_id: attachmentId, created_at: new Date().toISOString()
-  } });
+    attachmentId
+  });
   if (reply && win.__replyTo === reply) setReply(win, null);
 }
 
@@ -1104,11 +1097,11 @@ function openMessageActions(win, message) {
         if (!copy || !copy.id) throw new Error('Не удалось загрузить вложение');
         attachmentId = copy.id;
       }
-      await ctx.api.resource('chat_messages').create({ values: {
-        conversation_id: dest.id, author_id: state.currentUser.id,
+      await messengerRequest('send', {
+        conversationId: dest.id,
         message: '::forward:' + source + '\n' + meta.text,
-        attachment_id: attachmentId, created_at: new Date().toISOString()
-      } });
+        attachmentId
+      });
     } catch (e) {
       status.textContent = 'Не удалось переслать сообщение';
       forward.disabled = select.disabled = close.disabled = false;
@@ -1891,11 +1884,8 @@ async function renderInfoPanel(win, convId, tab) {
       '<div class="msgr-media-search"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>' +
       '<input id="msgr-media-search-input" placeholder="Поиск по файлам"></div>' +
       '<div id="msgr-media-list"><div class="msgr-empty">Загрузка…</div></div>';
-    const res = await ctx.api.resource('chat_messages').list({
-      filter: { conversation_id: convId, attachment_id: { '$ne': null } }, appends: ['attachment'],
-      sort: ['-created_at'], pageSize: 300
-    });
-    const withMedia = listPayload(res).filter(function (m) { return m.attachment; });
+    const { messages } = await messengerRequest('read', { conversationId: convId, media: true, limit: 300 });
+    const withMedia = messages.filter(function (m) { return m.attachment; });
     function draw(filterText) {
       const listEl = body.querySelector('#msgr-media-list');
       let items = withMedia;
@@ -1985,7 +1975,7 @@ if (!state.currentUser) {
 // сторис над списком чатов; ответ на сторис — личным сообщением автору
 window.__msgrSendDm = async function (userId, text) {
   const convId = await getOrCreateConversation([userId]);
-  await ctx.api.resource('chat_messages').create({ values: { conversation_id: convId, author_id: state.currentUser.id, message: text, created_at: new Date().toISOString() } });
+  await messengerRequest('send', { conversationId: convId, message: text });
   await loadMyConversations();
   await notifyOthers(convId, text);
   if (root.isConnected) renderConvList(root, currentSearchValue(root));

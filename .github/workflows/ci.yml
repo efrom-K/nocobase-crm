@@ -70,7 +70,7 @@ jobs:
       - name: Object routing permissions and provider handling
         run: node requests-service/routes.test.js
       - name: CRM task participant permissions
-        run: node --test requests-service/tasks.test.js
+        run: node --test requests-service/tasks.test.js requests-service/messenger.test.js
       - name: Local payment workflow
         run: node --test requests-service/payments.test.js tests/payment_stats.test.js tests/mobile_push.test.js
       - name: Object directory migration (isolated PostgreSQL schema)

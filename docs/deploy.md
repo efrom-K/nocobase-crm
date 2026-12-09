@@ -88,6 +88,8 @@ NB_NOTIFY_USER_IDS=2 python3 nb_deploy.py init   # считаем текущее
 `plugins/user-access` из того же коммита штатными командами NocoBase
 `pm add <архив плагина>` и `pm enable @kn-crm/plugin-user-access`.
 Архив содержит каталог `package/` с `package.json`, `server.js` и `guard.js`.
+Файл `client.js` положите в архив как `package/dist/client/index.js` — это
+точка входа для загрузчика NocoBase.
 После установки проверьте поле `crmReadOnly` в ответе `auth:check` и доступ
 администратора к `crmUserAccess:get`. Переключатель находится в управлении
 учёткой сотрудника. Мутирующие действия реестра, объектов и дашбордов получают
@@ -98,7 +100,8 @@ NB_NOTIFY_USER_IDS=2 python3 nb_deploy.py init   # считаем текущее
 
 Миграция 019 подготавливает права просмотра роли «Бухгалтер». До выдачи роли
 установите и включите серверный плагин `plugins/accountant-scope` (архив
-`package/` с `package.json`, `server.js` и `filters.js`). Затем запустите
+`package/` с `package.json`, `server.js`, `filters.js` и клиентской точкой
+входа `client.js`, уложенной как `package/dist/client/index.js`). Затем запустите
 `python3 scripts/sync_accountant_objects.py` и обновите кэш прав
 `roles:update` для `object_accountant`. Скрипт читает действующие маршруты оплат
 и обновляет только таблицу видимости объектов. Повторите синхронизацию после

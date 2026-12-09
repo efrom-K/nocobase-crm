@@ -164,6 +164,15 @@ function rememberCfg(uid, cfg) {
   colCfg[uid] = { order: (cfg.order || []).slice(), hidden: (cfg.hidden || []).slice() };
   try { localStorage.setItem(colLsKey(uid), JSON.stringify(colCfg[uid])); } catch (e) { /* ignore */ }
 }
+function tableSettings(action, params, values) {
+  return ctx.api.request({
+    url: 'user_table_settings:' + action,
+    method: action === 'list' ? 'GET' : 'POST',
+    params: params,
+    data: values,
+    skipNotify: true
+  });
+}
 function saveColCfgRemote(uid) {
   clearTimeout(colSaveTimers[uid]);
   colSaveTimers[uid] = setTimeout(async function() {
@@ -171,9 +180,9 @@ function saveColCfgRemote(uid) {
     try {
       const values = { user_id: colUserId, table_uid: uid, config: colCfg[uid] };
       if (colRowIds[uid]) {
-        await ctx.api.resource('user_table_settings').update({ filterByTk: colRowIds[uid], values: values });
+        await tableSettings('update', { filterByTk: colRowIds[uid] }, values);
       } else {
-        const res = await ctx.api.resource('user_table_settings').create({ values: values });
+        const res = await tableSettings('create', {}, values);
         const rec = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : null;
         if (rec && rec.id) colRowIds[uid] = rec.id;
       }
@@ -216,12 +225,12 @@ function psApply(n, except) {
 async function psSave(n) {
   try { localStorage.setItem(psLsKey(), String(n)); } catch (e) { /* ignore */ }
   if (colUserId === null) return;
-  const api = ctx.api.resource('user_table_settings'), values = { user_id: colUserId, table_uid: PS_UID, config: { pageSize: n } };
+  const values = { user_id: colUserId, table_uid: PS_UID, config: { pageSize: n } };
   const one = function(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : null; return Array.isArray(d) ? d[0] : d; };
   try {
-    if (!psRowId) { const ex = one(await api.list({ filter: { user_id: colUserId, table_uid: PS_UID }, pageSize: 1 })); if (ex && ex.id) psRowId = ex.id; }   // запись уже есть — обновляем, иначе сервер ругается «уже существует»
-    if (psRowId) await api.update({ filterByTk: psRowId, values: values });
-    else { const rec = one(await api.create({ values: values })); if (rec && rec.id) psRowId = rec.id; }
+    if (!psRowId) { const ex = one(await tableSettings('list', { filter: { user_id: colUserId, table_uid: PS_UID }, pageSize: 1 })); if (ex && ex.id) psRowId = ex.id; }   // запись уже есть — обновляем, иначе сервер ругается «уже существует»
+    if (psRowId) await tableSettings('update', { filterByTk: psRowId }, values);
+    else { const rec = one(await tableSettings('create', {}, values)); if (rec && rec.id) psRowId = rec.id; }
   } catch (e) { /* нет прав или сеть: остаётся в этом браузере */ }
 }
 // перехват смены размера страницы. Таблица сама зовёт setPageSize при загрузке (20) — это не выбор человека,
@@ -281,7 +290,7 @@ async function initColumnSettings() {
   try { const ls = Number(localStorage.getItem(psLsKey())); if (ls) psApply(ls); } catch (e) { /* ignore */ }
   // основной источник: личные настройки из БД
   try {
-    const res = await ctx.api.resource('user_table_settings').list({ filter: { user_id: colUserId }, pageSize: 20 });
+    const res = await tableSettings('list', { filter: { user_id: colUserId }, pageSize: 20 });
     const rows = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
     (Array.isArray(rows) ? rows : []).forEach(function(row) {
       if (row.table_uid === PS_UID && row.config && row.config.pageSize) { psRowId = row.id; psApply(row.config.pageSize); return; }

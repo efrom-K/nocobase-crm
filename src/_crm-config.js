@@ -109,7 +109,7 @@ const CRM_SETTINGS = {
 async function crmCfgLoad() {
   const c = window.__crmCfg;
   if (c && Date.now() - c.at < 60000) return c.p;
-  const p = ctx.api.resource('crm_config').list({ paginate: false, fields: ['key', 'value'] })
+  const p = ctx.api.request({ url: 'crm_config:list', params: { paginate: false, fields: ['key', 'value'] }, skipNotify: true })
     .then(function(r) { const d = (r && r.data && r.data.data) || []; const o = {}; d.forEach(function(x) { if (x.value != null) o[x.key] = x.value; }); return o; })
     .catch(function() { return {}; });   // нет коллекции или прав — значения по умолчанию
   window.__crmCfg = { at: Date.now(), p: p };

@@ -3910,8 +3910,11 @@ const ACTIVE_BLOCK_DEFS = [
 
 // завершить и удалить договор — только «Юр. отдел - Договоры» и администраторы
 function canCloseContract(user) { return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'legal_dept'))); }
+function canEditContracts(user) {
+  return !!(user && !user.crmReadOnly && (user.roles || []).some(function(role) { return role.name === 'contract_editor'; }));
+}
 function canEditActiveBlocks(user) {
-  return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'rental_dept') || hasRole(user, 'legal_dept') || hasRole(user, 'accounting_dept')));
+  return !!(user && !user.crmReadOnly && (user.__isAdmin || hasRole(user, 'rental_dept') || hasRole(user, 'legal_dept') || hasRole(user, 'accounting_dept') || canEditContracts(user)));
 }
 
 function renderActiveBlockSection(block, r) {
@@ -3981,7 +3984,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
   root.__cmActiveId = id;      // для подстановки реквизитов по ИНН в блок «Данные по договору»
   root.__cmActiveRec = r;
   root.__cmActiveColl = coll;
-  if (coll === 'completed_contracts' ? !(currentUser && currentUser.__isAdmin) : !canEditActiveBlocks(currentUser)) return;
+  if (coll === 'completed_contracts' ? !(currentUser && (currentUser.__isAdmin || canEditContracts(currentUser))) : !canEditActiveBlocks(currentUser)) return;
   root.querySelectorAll('[data-active-edit-toggle]').forEach(function(btn) { btn.style.display = ''; });
 
   root.querySelectorAll('[data-active-edit-toggle]').forEach(function(btn) {
@@ -4107,7 +4110,7 @@ function renderFormingBody(r, currentUser) {
     if (i > cur) return;
     const isCurrent = i === cur;
     const isDone = i < cur;
-    const canEdit = isDone && !!(currentUser && (currentUser.__isAdmin || hasRole(currentUser, stage.role)));
+    const canEdit = isDone && !!(currentUser && (currentUser.__isAdmin || canEditContracts(currentUser) || hasRole(currentUser, stage.role)));
 
     html += '<div class="cm-section" data-stage-section="' + i + '">';
     html += '<div class="cm-section-title-row">';
@@ -4432,7 +4435,7 @@ async function wireAddendums(overlay, prefix, contractType, contractId, currentU
   if (!listEl || !addBtn) return;
 
   // изменять и удалять — те же, кто работает с карточкой (в архиве — только администратор)
-  const canEdit = contractType === 'completed' ? !!(currentUser && currentUser.__isAdmin) : (contractType === 'draft' || canEditActiveBlocks(currentUser));
+  const canEdit = contractType === 'completed' ? !!(currentUser && (currentUser.__isAdmin || canEditContracts(currentUser))) : (contractType === 'draft' || canEditActiveBlocks(currentUser));
   let items = [], editId = null;
   let keepFiles = [], newFiles = [];   // уже прикреплённые (при изменении) и выбранные сейчас
   function renderChosen() {

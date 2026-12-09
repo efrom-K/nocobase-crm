@@ -37,11 +37,10 @@ module.exports = class UserAccess extends Plugin {
       actions: {
         get: async ctx => { ctx.body = { readOnly: await readOnly(target(ctx)) }; },
         update: async ctx => {
-          if (await readOnly(ctx.state.currentUser.id)) ctx.throw(403, 'Доступ только для просмотра');
           const id = target(ctx);
           const mode = ctx.action.params.values?.readOnly;
           if (typeof mode !== 'boolean') ctx.throw(400, 'Укажите режим доступа');
-          if (id === Number(ctx.state.currentUser.id) || id === 1) ctx.throw(403, 'Режим этой учётки нельзя изменить');
+          if (id === 1) ctx.throw(403, 'Режим этой учётки нельзя изменить');
           const user = await db.getRepository('users').findOne({ filterByTk: id, appends: ['roles'] });
           if (!user) ctx.throw(404, 'Учётка не найдена');
           if (user.roles?.some(role => role.name === 'root')) ctx.throw(403, 'Режим этой учётки нельзя изменить');

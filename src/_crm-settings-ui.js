@@ -392,7 +392,7 @@ function csOpenEdit(u, e) {
     + '<div class="cs-f"><label>Имя в CRM</label><input type="text" data-nick value="' + csEsc(u.nickname || '') + '"></div>'
     + '<div class="cs-f"><label>Почта</label><input type="text" data-mail value="' + csEsc(u.email || '') + '"></div>'
     + csRolesBox(roles)
-    + (self || protectedU ? '' : '<div class="cs-f"><label>Запись в дашбордах, реестре и объектах</label><button type="button" class="cs-btn" data-readonly disabled>Загрузка…</button></div>')
+    + (protectedU ? '' : '<div class="cs-f"><label>Запись в дашбордах, реестре и объектах</label><button type="button" class="cs-btn" data-readonly disabled>Загрузка…</button></div>')
     + '<div class="cs-actions"><button class="cs-btn pri" data-save>Сохранить</button><button class="cs-btn" data-pass>Выдать новый пароль</button></div>'
     + (self || protectedU ? '' : '<div class="cs-danger"><div class="cs-danger-t">Закрыть доступ</div><div class="cs-actions" style="margin-top:0;">'
       + (e ? '<button class="cs-btn" data-unlink>Отвязать от сотрудника</button>' : '')

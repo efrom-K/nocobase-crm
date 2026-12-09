@@ -33,12 +33,14 @@ assert.strictEqual(context.closingCanRestore({closure_state:'pending',closure_de
 
 // hasRole grants administrators every capability; readonly membership must be checked directly.
 const modals = fs.readFileSync('src/contract-modals.js', 'utf8');
-for (const name of ['hasRole', 'canArchiveContract']) {
+for (const name of ['hasRole', 'canManageContractLifecycle', 'canArchiveContract']) {
   vm.runInContext(modals.match(new RegExp('function ' + name + '\\([^]*?\\n}'))[0], context);
 }
 assert.strictEqual(context.canArchiveContract({__isAdmin:true,roles:[{name:'admin'}]}), true);
 assert.strictEqual(context.canArchiveContract({roles:[{name:'accounting_dept'}]}), true);
 assert.strictEqual(context.canArchiveContract({roles:[{name:'legal_dept'}]}), false);
+assert.strictEqual(context.canArchiveContract({roles:[{name:'document_clerk'}]}), true);
+assert.strictEqual(context.canArchiveContract({roles:[{name:'document_clerk'}],crmReadOnly:true}), false);
 assert.strictEqual(context.canArchiveContract({roles:[{name:'accounting_dept'},{name:'crm_readonly'}]}), false);
 assert.strictEqual(context.canArchiveContract({__isAdmin:true,roles:[{name:'admin'},{name:'crm_readonly'}]}), false);
 assert.strictEqual(context.canArchiveContract(null), false);

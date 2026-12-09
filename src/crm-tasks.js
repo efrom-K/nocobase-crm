@@ -361,7 +361,8 @@ function tkDropAction(from, col) {
   if (col === 'in_work') return from === 'new' ? 'take' : from === 'waiting' ? 'resume' : !open ? 'reopen' : null;
   if (col === 'waiting') return (from === 'new' || from === 'in_work') ? 'wait' : null;
   if (col === 'done') return open ? 'done' : null;
-  if (col === 'closed') return from === 'done' ? 'close' : open ? 'cancel' : null;
+  if (col === 'closed' && (from === 'done' || (open && tkIsDirector()))) return 'close';
+  if (col === 'closed' && open) return 'cancel';
   return null;
 }
 function tkDropAllowed(t, col) {

@@ -513,26 +513,6 @@ function convAvatar(c, size, card) {
   return avatarHtml(c.title, c.id, size, c.is_group ? null : c.others[0] && c.others[0].user_id, card);
 }
 
-async function loadUsers() {
-  // служебная учётка почтового сервиса — не собеседник
-  const res = await ctx.api.resource('users').list({ fields: ['id', 'nickname', 'username'], pageSize: 200, filter: { username: { $ne: 'mail-service' } } });
-  return listPayload(res);
-}
-
-async function loadFolders() {
-  const res = await ctx.api.resource('chat_folders').list({ filter: { user_id: state.currentUser.id }, sort: ['sort_order'], pageSize: 100 });
-  state.folders = listPayload(res);
-  if (state.folders.length) {
-    const itemsRes = await ctx.api.resource('chat_folder_items').list({
-      filter: { folder_id: { '$in': state.folders.map(function (f) { return f.id; }) } }, pageSize: 1000
-    });
-    const items = listPayload(itemsRes);
-    state.folders.forEach(function (f) {
-      f.convIds = items.filter(function (i) { return i.folder_id === f.id; }).map(function (i) { return i.conversation_id; });
-    });
-  }
-}
-
 async function messengerRequest(action, params) {
   const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
   const response = await fetch(base + '/messenger/' + action, {
@@ -1977,8 +1957,9 @@ window.__msgrSendDm = async function (userId, text) {
 };
 if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-stories'), state.currentUser);
 
-state.users = await loadUsers();
-await loadFolders();
+const setup = await messengerRequest('setup', {});
+state.users = setup.users;
+state.folders = setup.folders;
 renderFolders(root);
 await loadMyConversations();
 renderConvList(root, '');

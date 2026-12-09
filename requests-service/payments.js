@@ -23,7 +23,7 @@ function paymentManagementPosition(position) {
   return MANAGEMENT_POSITIONS.has(String(position ?? '').trim().toLowerCase().replace(/\s+/g,' '));
 }
 function canViewPaymentDashboard(user) {
-  return !user.readOnly && Boolean(user.isAdmin || user.isCtl || user.isDirector);
+  return (!user.readOnly || !!user.directorReadOnly) && Boolean(user.isAdmin || user.isCtl || user.isDirector);
 }
 const FILE_LABELS = { 11: 'Счёт', 19: 'Платёжное поручение', 21: 'Акт / накладная / счёт-фактура', 22: 'Дополнения', 23: 'Вложение к сообщению' };
 class PaymentError extends Error {
@@ -55,7 +55,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   const read = db.prepare('SELECT id,record FROM payments WHERE id=?');
   const unpack = row => row && { ...JSON.parse(row.record), id: row.id };
   const isParticipant = (r, user) => r.authorId === user.id || r.subscribers?.includes(user.id) || Object.values(r.route).some(id => id === user.id);
-  const canRead = (r, user) => !user.readOnly && (user.isAdmin || user.isCtl || user.isDirector || user.isPaymentManager
+  const canRead = (r, user) => (!user.readOnly || user.directorReadOnly) && (user.isAdmin || user.isCtl || user.isDirector || user.isPaymentManager
     || r.authorId === user.id || allowed(r,user).length > 0);
   const get = (id, user) => {
     const r = unpack(read.get(id));
@@ -76,7 +76,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
     return [];
   }
   function allowed(r, user) { return pending(r).filter(([, id]) => id === user.id); }
-  function actionRoles(r, user) { return user.isAdmin ? pending(r) : allowed(r,user); }
+  function actionRoles(r, user) { return user.readOnly ? [] : user.isAdmin ? pending(r) : allowed(r,user); }
   function nextStatus(r, roles) {
     if (!roles.length) return null;
     if (r.status !== 3) return r.status + 1;
@@ -86,7 +86,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   function summary(r, user) {
     const next = nextStatus(r,actionRoles(r,user));
     return { id:r.id, legacyId:r.legacyId, purpose:r.purpose, object:r.object, counterparty:r.counterparty, amount:r.amount,
-      due:r.due, status:r.status, created:r.created, author:r.author, isAuthor:r.authorId === user.id, needsAction:allowed(r,user).length > 0, nextStatus:next };
+      due:r.due, status:r.status, created:r.created, author:r.author, isAuthor:r.authorId === user.id, needsAction:!user.readOnly && allowed(r,user).length > 0, nextStatus:next };
   }
   const readRoute = db.prepare('SELECT route FROM payment_routes WHERE id=?');
   const routeRows = () => db.prepare('SELECT id,route FROM payment_routes ORDER BY id').all()
@@ -120,6 +120,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
     });
   }
   function submit(user, input) {
+    if (user.readOnly) throw new PaymentError(403,'Доступ только для просмотра');
     const {object, amount, due, file} = input || {};
     const routeRow = Number.isSafeInteger(object) && readRoute.get(object);
     const date = typeof due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(due) ? new Date(due) : null;
@@ -222,7 +223,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   function discuss(user,id,input,observers) {
     return transaction(() => {
       const r = get(id,user);
-      if (user.isDirector && !user.isAdmin && !isParticipant(r,user)) throw new PaymentError(403,'Обсуждение доступно участникам заявки');
+      if (user.readOnly || (user.isDirector && !user.isAdmin && !isParticipant(r,user))) throw new PaymentError(403,'Обсуждение доступно участникам заявки');
       const subscribers = new Set(r.subscribers || []);
       let event, recipients;
       if (input.action === 'message') {
@@ -256,7 +257,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
     const r = get(id,user);
     return { ...summary(r,user), contact:r.contact, phone:r.phone, email:r.email, comment:r.comment,
       history:r.history, subscribers:[...new Set(r.subscribers || [])], observerExclusions:user.isAdmin ? [r.authorId, ...Object.values(r.route), ...(r.subscribers || [])] : undefined,
-      canWatch:!!user.isAdmin, canManage:canManage(r,user), actsAsAdmin:actionRoles(r,user).some(([,person]) => person !== user.id), revision:r.history.length, awaiting:pending(r).map(([role, id]) => ({role,id})),
+      readOnly:!!user.readOnly, canWatch:!!user.isAdmin && !user.readOnly, canManage:canManage(r,user), actsAsAdmin:actionRoles(r,user).some(([,person]) => person !== user.id), revision:r.history.length, awaiting:pending(r).map(([role, id]) => ({role,id})),
       files:db.prepare('SELECT id,kind,name FROM payment_files WHERE payment_id=? ORDER BY id').all(id) };
   }
   function file(id,fileId,user) {

@@ -1340,9 +1340,9 @@
               + (own ? '' : '<b class="tk-msg-author">'+e(entry.author)+'</b>') + '<div class="tk-msg-t">'+e(entry.text)+'</div>'
               + (file ? fileButton(file) : '') + '<time class="tk-msg-time">'+time+'</time></div></div>';
           }).join('') + (messageCount ? '' : '<div class="tk-hint">Сообщений пока нет.</div>') + '</div>'
-          + '<form class="tk-comment" data-pay-message><textarea name="comment" aria-label="Сообщение" placeholder="Написать сообщение…" maxlength="2000"></textarea>'
+          + (r.readOnly ? '' : '<form class="tk-comment" data-pay-message><textarea name="comment" aria-label="Сообщение" placeholder="Написать сообщение…" maxlength="2000"></textarea>'
           + '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" hidden><button type="button" class="tk-btn" data-pay-attach title="Приложить файл" aria-label="Приложить файл">📎</button>'
-          + '<button type="submit" class="tk-btn pri" title="Отправить (Ctrl/⌘ + Enter)" aria-label="Отправить сообщение">➤</button></form>'
+          + '<button type="submit" class="tk-btn pri" title="Отправить (Ctrl/⌘ + Enter)" aria-label="Отправить сообщение">➤</button></form>')
           + '<div class="tk-hint tk-comment-file" data-pay-filename aria-live="polite"></div></section></div><p class="tk-hint" role="status" data-pay-status></p>';
         bindTaskPeople(body);
         const thread = body.querySelector('.tk-thread');
@@ -1385,21 +1385,23 @@
           } catch (error) { status.textContent = error.message; button.disabled = false; }
         }
         const message = body.querySelector('[data-pay-message]');
-        message.querySelector('[data-pay-attach]').onclick = () => message.elements.file.click();
-        message.elements.file.onchange = () => {
-          body.querySelector('[data-pay-filename]').textContent = message.elements.file.files[0]?.name || '';
-        };
-        message.elements.comment.onkeydown = event => {
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        if (message) {
+          message.querySelector('[data-pay-attach]').onclick = () => message.elements.file.click();
+          message.elements.file.onchange = () => {
+            body.querySelector('[data-pay-filename]').textContent = message.elements.file.files[0]?.name || '';
+          };
+          message.elements.comment.onkeydown = event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              message.requestSubmit();
+            }
+          };
+          message.onsubmit = event => {
             event.preventDefault();
-            message.requestSubmit();
-          }
-        };
-        message.onsubmit = event => {
-          event.preventDefault();
-          discuss(message.querySelector('[type=submit]'),async () => ({action:'message',comment:message.elements.comment.value,
-            file:await paymentFile(message.elements.file.files[0])}));
-        };
+            discuss(message.querySelector('[type=submit]'),async () => ({action:'message',comment:message.elements.comment.value,
+              file:await paymentFile(message.elements.file.files[0])}));
+          };
+        }
         const watchForm = body.querySelector('[data-pay-watch]');
         if (watchForm) watchForm.onsubmit = event => {
           event.preventDefault();

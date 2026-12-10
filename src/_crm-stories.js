@@ -2,6 +2,7 @@
 // Данные: crm_stories (author_id, media → attachments, text, bg, expires_at — 24 ч), crm_story_views (story_id, viewer_id); scripts/setup_stories.py.
 // window.crmStoriesMount(el, me) — нарисовать ленту в el; ответ на сторис уходит личным сообщением через window.__msgrSendDm(userId, text).
 window.crmStoriesMount = function (bar, me) {
+  if (crmClerkOnly(me)) return;
   const api = ctx.api;
   const S = { list: [], seen: {}, me: me };
   const e = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };

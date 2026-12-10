@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // плавающая кнопка «Открыть ИИ-чат» плагина AI не используется — прячем (выключать сам плагин нельзя: на нём держится клиент NocoBase)
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js

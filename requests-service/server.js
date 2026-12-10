@@ -644,6 +644,10 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && p.startsWith('/messenger/')) {
       if (!user.isAdmin && !(await refs()).activeEmployeeIds.has(user.id)) {
+        if (p === '/messenger/unread') {
+          const { conversationId } = (await readJson(req, 2048)) || {};
+          if (conversationId == null) return send(res, 200, { count: 0, hasRead: false }, origin);
+        }
         throw new ApiError(403, 'Мессенджер доступен сотрудникам компании');
       }
       switch (p) {

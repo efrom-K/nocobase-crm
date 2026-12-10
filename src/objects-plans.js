@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // @include src/_crm-room-card.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js

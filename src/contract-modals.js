@@ -1165,12 +1165,17 @@ function normalizeValue(name, raw) {
   return v;
 }
 
-// значение для API: числовые поля — Number/null, остальные без изменений
-function toApiValue(name, v) {
-  if (name === 'area_lines') { const l = areaLinesOf(v); return l && l.length ? l : null; }   // в форме — JSON строкой, в базе — массив
+function isContractNumber(name) {
   const rule = FIELD_RULES[name];
-  if (rule && (rule.kind === 'decimal' || rule.kind === 'money')) {
-    if (v === '' || v === null || v === undefined) return null;
+  return rule && (rule.kind === 'decimal' || rule.kind === 'money');
+}
+
+// значение поля для API: пустое число — null, очищенное пользователем — 0
+function toApiValue(name, el) {
+  const v = normalizeValue(name, el.value);
+  if (name === 'area_lines') { const l = areaLinesOf(v); return l && l.length ? l : null; }   // в форме — JSON строкой, в базе — массив
+  if (isContractNumber(name)) {
+    if (v === '') return el.__cmClearedNumber ? 0 : null;
     const n = Number(String(v).replace(',', '.'));
     return isFinite(n) ? n : null;
   }
@@ -1496,8 +1501,18 @@ function wireFieldRules(formEl) {
     msg.className = 'cm-field-msg';
     el.parentNode.appendChild(msg);
     el.__cmMsg = msg;
-    el.addEventListener('input', function() { sanitizeInput(el, kind); showFieldState(el); });
+    el.addEventListener('input', function() {
+      const wasEmpty = el.value === '';
+      sanitizeInput(el, kind);
+      if (isContractNumber(name)) {
+        const value = normalizeValue(name, el.value);
+        if (value && !validateValue(name, value, el)) el.__cmHadNumber = true;
+        el.__cmClearedNumber = wasEmpty && (el.__cmHadNumber || !!el.__origNorm);
+      }
+      showFieldState(el);
+    });
     el.addEventListener('blur', function() {
+      if (el.value === '' && el.__cmClearedNumber) el.value = '0';
       if (kind === 'url' && el.value.trim()) el.value = normalizeValue(name, el.value);
       if ((kind === 'decimal' || kind === 'money') && /^\d+(,\d{0,2})?$/.test(el.value.trim())) el.value = fixed2Input(el.value);
       showFieldState(el);
@@ -3705,7 +3720,7 @@ function renderEditableField(f, value, rec) {
     return '<div class="cm-field-row"><div class="cm-label">' + esc(f.label) + '</div><input type="url" class="cm-field-input" data-field="' + f.name + '" placeholder="https://…" value="' + escAttr(value) + '"></div>';
   }
   const maskAttr = f.mask ? ' data-mask="' + f.mask + '"' : '';
-  const maskPlaceholder = f.placeholder ? ' placeholder="' + escAttr(f.placeholder) + '"' : f.mask === 'bankaccount' ? ' placeholder="0000 0000 0000 0000 0000"' : (f.mask === 'bik' ? ' placeholder="000000000"' : '');
+  const maskPlaceholder = f.placeholder ? ' placeholder="' + escAttr(f.placeholder) + '"' : f.mask === 'bankaccount' ? ' placeholder="0000 0000 0000 0000 0000"' : f.mask === 'bik' ? ' placeholder="000000000"' : isContractNumber(f.name) ? ' placeholder="—"' : '';
   return '<div class="cm-field-row"><div class="cm-label">' + esc(f.label) + '</div><input type="text" class="cm-field-input" data-field="' + f.name + '"' + maskAttr + maskPlaceholder + ' value="' + escAttr(value) + '"></div>';
 }
 
@@ -3978,7 +3993,7 @@ function collectFormValues(formEl, fieldTypes) {
     } else if (fieldTypes[name] === 'status') {
       values[name] = el.value ? el.value : null;
     } else {
-      values[name] = toApiValue(name, normalizeValue(name, el.value));
+      values[name] = toApiValue(name, el);
     }
   });
   return values;
@@ -4315,7 +4330,7 @@ function collectStageValues(root, stageIndex) {
     } else if (fieldTypes[name] === 'date') {
       values[name] = el.value ? el.value : null;
     } else {
-      values[name] = toApiValue(name, normalizeValue(name, el.value));
+      values[name] = toApiValue(name, el);
     }
   });
   return values;

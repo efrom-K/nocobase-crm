@@ -648,6 +648,7 @@ http.createServer(async (req, res) => {
           const { conversationId } = (await readJson(req, 2048)) || {};
           if (conversationId == null) return send(res, 200, { count: 0, hasRead: false }, origin);
         }
+        if (p === '/messenger/setup') return send(res, 200, { enabled: false }, origin);
         throw new ApiError(403, 'Мессенджер доступен сотрудникам компании');
       }
       switch (p) {

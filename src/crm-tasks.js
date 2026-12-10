@@ -96,10 +96,10 @@ async function tkLoad() {
   const all = await Promise.all([
     ctx.api.resource('crm_tasks').list({ paginate: false, sort: ['-id'], appends: ['observers'] }),
     ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'], fields: ['id', 'name'] }).catch(function() { return null; }),
-    ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }).catch(function() { return null; }),
-    ctx.api.resource('crm_employees').list({ paginate: false, sort: ['last_name', 'first_name'] }).catch(function() { return null; }),
-    ctx.api.resource('crm_departments').list({ paginate: false, sort: ['sort', 'name'] }).catch(function() { return null; }),
+    ctx.api.request({ url: 'contract_objects:list', params: { paginate: false, sort: ['name'], fields: ['id', 'name'] }, skipNotify: true }).catch(function() { return null; }),
+    ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }),
+    ctx.api.request({ url: 'crm_employees:list', params: { paginate: false, sort: ['last_name', 'first_name'] }, skipNotify: true }).catch(function() { return null; }),
+    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, sort: ['sort', 'name'] }, skipNotify: true }).catch(function() { return null; }),
     tk.me || tkMe()
   ]);
   tk.me = all[6];

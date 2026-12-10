@@ -608,6 +608,7 @@ function paintNotifRows() {
 }
 async function refreshClosingCount() {
   try {
+    if (!(await crmCanRequest('completed_contracts', 'list'))) return;
     const r = await fetch('/api/completed_contracts:list?pageSize=1&fields=id&filter=' + encodeURIComponent(JSON.stringify({ closure_state: 'pending' })), { headers: colAuthHeaders() });
     if (!r.ok) return;
     const j = await r.json();
@@ -634,7 +635,7 @@ async function refreshNotifRows() {
     });
     const completedIds = Object.keys(map.ipb7gfluldk || {});
     const states = {};
-    if (completedIds.length) {
+    if (completedIds.length && await crmCanRequest('completed_contracts', 'list')) {
       const rr = await fetch('/api/completed_contracts:list?paginate=false&fields=id,closure_state&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: completedIds } })), { headers: colAuthHeaders() });
       const jj = await rr.json();
       (jj.data || []).forEach(function(c) { states[c.id] = c.closure_state; });
@@ -752,6 +753,7 @@ async function xcGet(url) {
 }
 async function refreshExtraRows() {
   try {
+    if (!(await crmCanRequest('contract_price_periods', 'list'))) return;
     const periods = await xcGet('/api/contract_price_periods:list?paginate=false&sort=date_from&sort=id');
     if (!periods) return;
     const map = {}, today = xcToday();
@@ -763,7 +765,7 @@ async function refreshExtraRows() {
     });
     // для активных — сам договор (основные цены, площадь) нужен для расчёта ближайшего изменения
     const act = Object.keys(map[EXTRA_TABLE_BY_TYPE.active] || {});
-    if (act.length) {
+    if (act.length && await crmCanRequest('rental_contracts', 'list')) {
       const recs = await xcGet('/api/rental_contracts:list?paginate=false&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: act.map(Number) } })));
       (recs || []).forEach(function(r) { const x = map[EXTRA_TABLE_BY_TYPE.active][r.id]; if (x) x.rec = r; });
     }

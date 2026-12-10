@@ -35,7 +35,7 @@ function cDefaultGroups() {
 
 // ---------- данные ----------
 async function cList(coll, params) {
-  try { return cRows(await ctx.api.resource(coll).list(Object.assign({ paginate: false }, params || {}))); } catch (e) { return null; }   // нет прав — раздела нет
+  try { return cRows(await ctx.api.request({ url: coll + ':list', params: Object.assign({ paginate: false }, params || {}), skipNotify: true })); } catch (e) { return null; }   // нет прав — раздела нет
 }
 async function cService(path) {
   try {

@@ -99,7 +99,7 @@ const COL_DEFAULT_HIDDEN = ['termination_date', 'rent_amount', 'deposit_amount',
 const colDefaults = {};   // uid -> { order: [...], hidden: [...] } (как настроено администратором)
 const colCfg = {};        // uid -> текущая конфигурация пользователя { order, hidden }
 const colRowIds = {};     // uid -> id строки в user_table_settings
-let colUserId = null;
+let colUserId = null, colRemote = true;
 let colSync = true;
 let colSaveTimers = {};
 
@@ -176,7 +176,7 @@ function tableSettings(action, params, values) {
 function saveColCfgRemote(uid) {
   clearTimeout(colSaveTimers[uid]);
   colSaveTimers[uid] = setTimeout(async function() {
-    if (colUserId === null) return;
+    if (colUserId === null || !colRemote) return;
     try {
       const values = { user_id: colUserId, table_uid: uid, config: colCfg[uid] };
       if (colRowIds[uid]) {
@@ -224,7 +224,7 @@ function psApply(n, except) {
 }
 async function psSave(n) {
   try { localStorage.setItem(psLsKey(), String(n)); } catch (e) { /* ignore */ }
-  if (colUserId === null) return;
+  if (colUserId === null || !colRemote) return;
   const values = { user_id: colUserId, table_uid: PS_UID, config: { pageSize: n } };
   const one = function(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : null; return Array.isArray(d) ? d[0] : d; };
   try {
@@ -276,6 +276,7 @@ async function initColumnSettings() {
     const r = await fetch('/api/auth:check', { headers: colAuthHeaders() });
     const j = await r.json();
     colUserId = j && j.data ? j.data.id : null;
+    colRemote = !crmClerkOnly(j?.data);
   } catch (e) { colUserId = null; }
   if (colUserId === null) return;
   try { colSync = localStorage.getItem('cm-cols-sync-' + colUserId) !== '0'; } catch (e) { /* ignore */ }
@@ -288,6 +289,7 @@ async function initColumnSettings() {
   });
   psWrap();
   try { const ls = Number(localStorage.getItem(psLsKey())); if (ls) psApply(ls); } catch (e) { /* ignore */ }
+  if (!colRemote) return;
   // основной источник: личные настройки из БД
   try {
     const res = await tableSettings('list', { filter: { user_id: colUserId }, pageSize: 20 });

@@ -304,7 +304,7 @@ async function rqLoad() {
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'] }),
     (await crmCanRequest('rental_contracts', 'list')) ? ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }) : null,
     rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; }),
-    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, skipNotify: true }).catch(function() { return null; })
+    (await crmCanRequest('crm_departments', 'list')) ? ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, skipNotify: true }).catch(function() { return null; }) : null
   ]);
   const users = {};
   all[1].forEach(function(u) { if (u.username !== 'mail-service' && u.username !== 'requests-service') users[u.id] = u; });

@@ -9,7 +9,7 @@ function crmLive(name, colls, reload, root) {
   let last = null, running = false;
   const sig = function() {
     return Promise.all(colls.map(function(c) {
-      return ctx.api.resource(c).list({ fields: ['id', 'updatedAt'], sort: ['-updatedAt'], pageSize: 1 }).then(function(r) {
+      return ctx.api.request({ url: c + ':list', params: { fields: ['id', 'updatedAt'], sort: ['-updatedAt'], pageSize: 1 }, skipNotify: true }).then(function(r) {
         const d = (r && r.data) || {}, row = (d.data || [])[0] || {};
         return ((d.meta || {}).count || 0) + '@' + (row.updatedAt || '');
       }, function() { return '-'; });   // коллекция недоступна этой роли — просто не следим за ней

@@ -1270,11 +1270,11 @@ async function loadContacts() {
   const map = new Map();
   const add = function(address, name, hint) { address = String(address || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || map.has(address)) return; map.set(address, { address: address, name: name || '', hint: hint || '' }); };
   try {
-    const r = await ctx.api.resource('users').list({ pageSize: 500, fields: ['email', 'nickname'] });
+    const r = await ctx.api.request({ url: 'users:list', params: { pageSize: 500, fields: ['email', 'nickname'] }, skipNotify: true });
     ((r && r.data && r.data.data) || []).forEach(function(u) { if (!/test\.local$|nocobase\.com$/.test(u.email || '')) add(u.email, u.nickname, 'сотрудник'); });
   } catch (e) { /* ignore */ }
   try {
-    const r = await ctx.api.resource('contract_contacts').list({ pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } });
+    const r = await ctx.api.request({ url: 'contract_contacts:list', params: { pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } }, skipNotify: true });
     ((r && r.data && r.data.data) || []).forEach(function(c) { add(c.email, c.name, c.position || 'контакт по договору'); });
   } catch (e) { /* ignore */ }
   S.items.forEach(function(m) { (m.from || []).concat(m.to || []).forEach(function(a) { add(a.address, a.name, ''); }); });

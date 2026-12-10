@@ -118,7 +118,7 @@ function crmMountFloor(mount) {
   const body = mount.querySelector('[data-floor-body]');
   let data, objectId, selected, requestId, lateOnly = false, showRequests = false, expanded = false;
   const list = async function(name, extra) {
-    const response = await ctx.api.resource(name).list(Object.assign({ paginate:false }, extra));
+    const response = await ctx.api.request({ url: name + ':list', params: Object.assign({ paginate:false }, extra), skipNotify:true });
     const rows = response && response.data && (response.data.data || response.data);
     return Array.isArray(rows) ? rows : [];
   };

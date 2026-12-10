@@ -221,10 +221,16 @@
     setTimeout(function () { d.remove(); }, 1800);
   }
 
+  let profileListDenied;
   async function load() {
+    const token = localStorage.getItem('NOCOBASE_TOKEN');
+    if (!token) return;
+    const role = api.auth?.role;
     try {
-      if (!P.me) { const r = await api.request({ url: 'auth:check' }); P.me = (r.data && r.data.data) || null; }
-      if (P.me && !(await crmCanRequest('users', 'list'))) {
+      if (!P.me) { const r = await api.request({ url: 'auth:check', skipNotify: true }); P.me = (r.data && r.data.data) || null; }
+      if (!P.me) return;
+      if ((profileListDenied?.token === token && profileListDenied.role === role && Date.now() < profileListDenied.until)
+        || !(await crmCanRequest('users', 'list'))) {
         P.byId = { [P.me.id]: P.me };
         P.at = Date.now();
         return;
@@ -236,7 +242,13 @@
       ((r.data && r.data.data) || []).forEach(function (u) { m[u.id] = u; });
       P.byId = m; P.at = Date.now();
       const evt = document.createEvent('Event'); evt.initEvent('crm-profiles', false, false); window.dispatchEvent(evt);  // new Event() в песочнице блоков нет
-    } catch (x) { /* нет прав на список — остаются инициалы */ }
+    } catch (x) {
+      if (x.response?.status === 403 && P.me) {
+        profileListDenied = { token: token, role: role, until: Date.now() + 300000 };
+        P.byId = { [P.me.id]: P.me };
+        P.at = Date.now();
+      }
+    }
   }
   async function saveMe(vals) {
     try {

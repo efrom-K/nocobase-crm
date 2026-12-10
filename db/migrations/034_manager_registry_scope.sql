@@ -31,10 +31,15 @@ FROM manager_registry_collections WHERE field_key IS NOT NULL;
 INSERT INTO "dataSourcesRolesResourcesScopes" (id, "createdAt", "updatedAt", key, "dataSourceKey", name, "resourceName", scope)
 SELECT (SELECT max(id) FROM "dataSourcesRolesResourcesScopes") + row_number() OVER (ORDER BY name),
        now(), now(), 'manager_registry_' || name, 'main', 'Назначенные объекты', name,
-       CASE WHEN field_key IS NULL THEN predicate
-            ELSE json_build_object('crm_assigned_object', predicate) END
-FROM manager_registry_collections
-CROSS JOIN (SELECT '{"$or":[{"manager_user_id":{"$eq":"{{ ctx.state.currentUser.id }}"}},{"senior_user_id":{"$eq":"{{ ctx.state.currentUser.id }}"}}]}'::json AS predicate) assignment;
+       json_build_object('$or', (
+         SELECT json_agg(CASE WHEN field_key IS NULL THEN predicate
+                              ELSE json_build_object('crm_assigned_object', predicate) END)
+         FROM (VALUES
+           ('{"manager_user_id":{"$eq":"{{ ctx.state.currentUser.id }}"}}'::json),
+           ('{"senior_user_id":{"$eq":"{{ ctx.state.currentUser.id }}"}}'::json)
+         ) assignment(predicate)
+       ))
+FROM manager_registry_collections;
 
 INSERT INTO "dataSourcesRolesResources" (id, "createdAt", "updatedAt", "dataSourceKey", "roleName", name, "usingActionsConfig")
 SELECT (SELECT max(id) FROM "dataSourcesRolesResources") + row_number() OVER (ORDER BY name),

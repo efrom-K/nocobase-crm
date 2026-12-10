@@ -3192,8 +3192,9 @@ async function openManagerContract(collection, id) {
 
   const body = overlay.querySelector('.cm-section');
   try {
+    const appends = collection === 'completed_contracts' ? ['contract_files', 'closing_files'] : ['contract_files'];
     const response = await ctx.api.request({
-      url: collection + ':get', params: { filterByTk: id }, skipNotify: true
+      url: collection + ':get', params: { filterByTk: id, appends: appends }, skipNotify: true
     });
     const contract = histPayload(response);
     if (!contract?.id) {
@@ -3204,11 +3205,20 @@ async function openManagerContract(collection, id) {
       ['Номер договора', contract.contract_number], ['Объект', contract.object_name],
       ['Арендатор', contract.tenant_name], ['Назначение', contract.purpose],
       ['Площадь, м²', contract.area_sqm], ['Начало аренды', contract.actual_start_date],
-      ['Окончание аренды', contract.end_date], ['Дата расторжения', contract.termination_date]
+      ['Окончание аренды', contract.end_date], ['Дата расторжения', contract.termination_date],
+      ['Арендная плата', money(contract.rent_amount)], ['Эксплуатационный сбор', money(contract.utility_amount)],
+      ['Обеспечительный платёж', money(contract.deposit_amount)], ['Сумма договора', money(contract.total_amount)]
     ];
     body.innerHTML = fields.map(function(field) {
       return row(field[0], esc(String(field[1] ?? '—')));
-    }).join('');
+    }).join('')
+      + row('Файлы договора', renderFilesList(contract.contract_files || []))
+      + (collection === 'completed_contracts' ? row('Закрывающие документы', renderFilesList(contract.closing_files || [])) : '');
+    body.querySelectorAll('.cm-file-open').forEach(function(link) {
+      link.href = link.dataset.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    });
   } catch (error) {
     body.textContent = [403, 404].includes(error.response?.status)
       ? 'Договор недоступен' : 'Не удалось загрузить договор';

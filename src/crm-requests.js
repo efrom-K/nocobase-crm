@@ -286,16 +286,22 @@ async function rqMe() {
 async function rqLoad() {
   const all = await Promise.all([
     ctx.api.resource('object_requests').list({ paginate: false, sort: ['-id'] }),
-    ctx.api.resource('users').list({ paginate: false, fields: ['id', 'nickname', 'username'] }),
+    ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).then(rqRows).catch(async function(e) {
+      if (e.response?.status !== 403) throw e;
+      const employees = rqRows(await ctx.api.resource('crm_employees').list({
+        paginate: false, fields: ['user_id', 'full_name'], filter: { status: { $ne: 'fired' }, user_id: { $ne: null } }
+      }));
+      return employees.map(function(employee) { return { id: Number(employee.user_id), nickname: employee.full_name }; });
+    }),
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'] }),
-    ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }).catch(function() { return null; }),
+    ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }),
     rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; }),
-    ctx.api.resource('crm_departments').list({ paginate: false, fields: ['name', 'sort'], sort: ['sort'] }).catch(function() { return null; }),
+    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, skipNotify: true }).catch(function() { return null; }),
     rq.me || rqMe()
   ]);
   rq.me = all[6];
   const users = {};
-  rqRows(all[1]).forEach(function(u) { if (u.username !== 'mail-service' && u.username !== 'requests-service') users[u.id] = u; });
+  all[1].forEach(function(u) { if (u.username !== 'mail-service' && u.username !== 'requests-service') users[u.id] = u; });
   rq.data = { reqs: rqRows(all[0]), users: users, objects: rqRows(all[2]), contracts: rqRows(all[3]), acts: all[4].acts || {}, pending: all[4].pending || [], svcDown: !!all[4].down,
     depts: rqRows(all[5]).map(function(d) { return d.name; }).filter(function(n) { return n && n !== 'Руководство компании'; }) };
   rq.me.__isCtl = !!(all[4].me && all[4].me.isCtl); rq.me.__depts = (all[4].me && all[4].me.depts) || [];

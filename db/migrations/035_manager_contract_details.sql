@@ -19,7 +19,7 @@ BEGIN
     AND chief."roleName" = 'chief_manager'
     AND own.name IN ('rental_contracts', 'forming_contracts', 'draft_contracts', 'completed_contracts')
     AND target."rolesResourceId" = own.id AND target.name = 'view' AND target."scopeId" = scope.id
-    AND reference.fields IS NOT NULL AND json_array_length(reference.fields) > 0;
+    AND reference.fields IS NOT NULL AND jsonb_array_length(reference.fields) > 0;
   GET DIAGNOSTICS updated = ROW_COUNT;
   IF updated <> 4 THEN
     RAISE EXCEPTION 'Unexpected manager contract ACL count: %', updated;

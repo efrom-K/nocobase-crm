@@ -3168,7 +3168,55 @@ function wireContractPdf(root, collection, id, kind) {
   });
 }
 
+async function openManagerContract(collection, id) {
+  const overlay = document.createElement('div');
+  overlay.id = 'contract-modal-root';
+  overlay.className = 'cm-open';
+  overlay.innerHTML = `
+    <div class="ant-modal-mask" style="position:fixed;inset:0;background:#0007;z-index:1000;"></div>
+    <div class="ant-modal-wrap" style="position:fixed;inset:0;z-index:1001;overflow:auto;padding:24px 16px;">
+      <div class="ant-modal" role="dialog" aria-modal="true" aria-labelledby="cm-manager-title" style="width:100%;max-width:680px;margin:auto;">
+        <div class="ant-modal-content" style="position:relative;background:#fff;border-radius:8px;padding:24px;">
+          <div class="cm-modal-toolbar"><button type="button" class="ant-btn" aria-label="Закрыть карточку">✕</button></div>
+          <h2 class="ant-modal-title" id="cm-manager-title">Карточка договора</h2>
+          <div class="cm-section" aria-live="polite">Загрузка…</div>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById(overlay.id)?.remove();
+  document.body.appendChild(overlay);
+  const close = overlay.querySelector('button');
+  close.addEventListener('click', closeContractModal);
+  document.addEventListener('keydown', onModalEscape);
+  close.focus();
+
+  const body = overlay.querySelector('.cm-section');
+  try {
+    const response = await ctx.api.request({
+      url: collection + ':get', params: { filterByTk: id }, skipNotify: true
+    });
+    const contract = histPayload(response);
+    if (!contract?.id) {
+      body.textContent = 'Договор недоступен';
+      return;
+    }
+    const fields = [
+      ['Номер договора', contract.contract_number], ['Объект', contract.object_name],
+      ['Арендатор', contract.tenant_name], ['Назначение', contract.purpose],
+      ['Площадь, м²', contract.area_sqm], ['Начало аренды', contract.actual_start_date],
+      ['Окончание аренды', contract.end_date], ['Дата расторжения', contract.termination_date]
+    ];
+    body.innerHTML = fields.map(function(field) {
+      return row(field[0], esc(String(field[1] ?? '—')));
+    }).join('');
+  } catch (error) {
+    body.textContent = [403, 404].includes(error.response?.status)
+      ? 'Договор недоступен' : 'Не удалось загрузить договор';
+  }
+}
+
 async function openCompletedContractModal(id) {
+  if (ctx.api.auth?.role === 'object_manager') return openManagerContract('completed_contracts', id);
   const overlay = document.createElement('div');
   overlay.id = 'contract-modal-root';
   overlay.innerHTML = `
@@ -3319,6 +3367,7 @@ async function openCompletedContractModal(id) {
 }
 
 async function openContractModal(id) {
+  if (ctx.api.auth?.role === 'object_manager') return openManagerContract('rental_contracts', id);
   const overlay = document.createElement('div');
   overlay.id = 'contract-modal-root';
   overlay.innerHTML = `
@@ -5176,6 +5225,7 @@ async function publishDraftContract(id, root, nextStage, doneStageTitle) {
 }
 
 async function openDraftModal(id, isQuickHint) {
+  if (ctx.api.auth?.role === 'object_manager') return openManagerContract('draft_contracts', id);
   const overlay = document.createElement('div');
   overlay.id = 'draft-modal-root';
   overlay.innerHTML = `
@@ -5590,6 +5640,7 @@ window.__cmShowDraftsPanel = function(show) {
 };
 
 async function openFormingContractModal(id) {
+  if (ctx.api.auth?.role === 'object_manager') return openManagerContract('forming_contracts', id);
   const overlay = document.createElement('div');
   overlay.id = 'forming-modal-root';
   overlay.innerHTML = `

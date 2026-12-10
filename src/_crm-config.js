@@ -105,23 +105,18 @@ const CRM_SETTINGS = {
   'org.hrDept': { m: 'Компания', t: 'Отдел кадров (его сотрудники правят кадровые данные)', type: 'dept', v: 'HR служба персонала' },
   'org.objDept': { m: 'Компания', t: 'Отдел «по объектам» (люди группируются по объектам)', type: 'dept', v: 'Управление объектами' }
 };
-function crmClerkOnly(user) {
-  return user?.roles?.length === 1 && user.roles[0].name === 'document_clerk';
-}
-async function crmClerkStartup() {
-  const r = await ctx.api.request({ url: 'auth:check', skipNotify: true }).catch(function() { return null; });
-  return crmClerkOnly(r?.data?.data);
-}
 // загрузка изменений: один запрос на страницу, кэш 60 с (после сохранения на странице настроек кэш сбрасывается)
 async function crmCfgLoad() {
+  const token = localStorage.getItem('NOCOBASE_TOKEN');
+  const role = ctx.api.auth?.role;
   const c = window.__crmCfg;
-  if (c && Date.now() - c.at < 60000) return c.p;
-  const p = crmClerkStartup().then(function(clerk) {
-    if (!clerk) return ctx.api.request({ url: 'crm_config:list', params: { paginate: false, fields: ['key', 'value'] }, skipNotify: true });
+  if (c && c.token === token && c.role === role && Date.now() - c.at < 60000) return c.p;
+  const p = crmCanRequest('crm_config', 'list').then(function(allowed) {
+    if (allowed) return ctx.api.request({ url: 'crm_config:list', params: { paginate: false, fields: ['key', 'value'] }, skipNotify: true });
   })
     .then(function(r) { const d = (r && r.data && r.data.data) || []; const o = {}; d.forEach(function(x) { if (x.value != null) o[x.key] = x.value; }); return o; })
     .catch(function() { return {}; });   // нет коллекции или прав — значения по умолчанию
-  window.__crmCfg = { at: Date.now(), p: p };
+  window.__crmCfg = { at: Date.now(), token: token, role: role, p: p };
   return p;
 }
 const CRM_CFG = await crmCfgLoad();

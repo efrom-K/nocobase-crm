@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // Вкладка «Почта»: почтовый клиент в духе привычной веб-почты (папки слева, список писем, чтение, новое письмо).
 // Письма получает почтовый сервис (mail-service/, порт 8096 на том же сервере), вход — по сессии NocoBase:
 // пароль от ящика вводится один раз, дальше почта открывается сама.
@@ -1270,14 +1271,14 @@ async function loadContacts() {
   const map = new Map();
   const add = function(address, name, hint) { address = String(address || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || map.has(address)) return; map.set(address, { address: address, name: name || '', hint: hint || '' }); };
   try {
-    const clerk = await crmClerkStartup();
-    const r = await ctx.api.request(clerk
+    const useEmployees = !(await crmCanRequest('users', 'list'));
+    const r = await ctx.api.request(useEmployees
       ? { url: 'crm_employees:list', params: { paginate: false, fields: ['email', 'full_name'], filter: { status: { $ne: 'fired' } } }, skipNotify: true }
       : { url: 'users:list', params: { pageSize: 500, fields: ['email', 'nickname'] }, skipNotify: true });
     ((r && r.data && r.data.data) || []).forEach(function(u) { if (!/test\.local$|nocobase\.com$/.test(u.email || '')) add(u.email, u.nickname || u.full_name, 'сотрудник'); });
   } catch (e) { /* ignore */ }
   try {
-    const r = await ctx.api.request({ url: 'contract_contacts:list', params: { pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } }, skipNotify: true });
+    const r = (await crmCanRequest('contract_contacts', 'list')) && await ctx.api.request({ url: 'contract_contacts:list', params: { pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } }, skipNotify: true });
     ((r && r.data && r.data.data) || []).forEach(function(c) { add(c.email, c.name, c.position || 'контакт по договору'); });
   } catch (e) { /* ignore */ }
   S.items.forEach(function(m) { (m.from || []).concat(m.to || []).forEach(function(a) { add(a.address, a.name, ''); }); });
@@ -1609,6 +1610,11 @@ window.__mlOpenTimer = setInterval(function() { if (!root.isConnected) { clearIn
 async function start() {
   root.innerHTML = '<div class="ml-loading">Открываем почту…</div>';
   try {
+    const availability = await api('/availability');
+    if (!availability.enabled) {
+      if (!handleFatal(availability)) showCard('<h2>Почта недоступна для этой учётной записи</h2>');
+      return;
+    }
     try { S.boxes = (await api('/boxes')).boxes || []; } catch (e) { S.boxes = []; }
     if (S.box && !S.boxes.some(function(b) { return b.email === S.box && !b.primary; })) { S.box = ''; try { localStorage.removeItem('ml-box'); } catch (e) { /* ignore */ } }
     S.me = await api('/me');

@@ -571,7 +571,11 @@ async function hMe() {
   return ((await res.json()) || {}).data || null;
 }
 async function hLoad() {
+  const clerk = crmClerkOnly(hr.me);
   const L = function(c, p) {
+    if (clerk && !['crm_employees', 'crm_departments', 'crm_legal_entities', 'crm_vacations', 'contract_objects', 'crm_tasks'].includes(c)) {
+      return Promise.resolve(c === 'crm_hr_private' ? null : []);
+    }
     return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows);
   };
   const r = await Promise.all([

@@ -93,16 +93,15 @@ async function tkMe() {
   return u;
 }
 async function tkLoad() {
+  tk.me = tk.me || await tkMe();
   const all = await Promise.all([
     ctx.api.resource('crm_tasks').list({ paginate: false, sort: ['-id'], appends: ['observers'] }),
-    ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).catch(function() { return null; }),
+    crmClerkOnly(tk.me) ? null : ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).catch(function() { return null; }),
     ctx.api.request({ url: 'contract_objects:list', params: { paginate: false, sort: ['name'], fields: ['id', 'name'] }, skipNotify: true }).catch(function() { return null; }),
     ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }),
     ctx.api.request({ url: 'crm_employees:list', params: { paginate: false, sort: ['last_name', 'first_name'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, sort: ['sort', 'name'] }, skipNotify: true }).catch(function() { return null; }),
-    tk.me || tkMe()
+    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, sort: ['sort', 'name'] }, skipNotify: true }).catch(function() { return null; })
   ]);
-  tk.me = all[6];
   const users = {};
   tkRows(all[1]).forEach(function(u) { users[u.id] = u; });   // служебные учётки — только для отображения имени, в выбор не попадают
   tk.data = { tasks: tkRows(all[0]), users: users, objects: tkRows(all[2]), contracts: tkRows(all[3]), emps: tkRows(all[4]), depts: tkRows(all[5]) };

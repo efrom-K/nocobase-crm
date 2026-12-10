@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const source = name => fs.readFileSync(path.join(__dirname, '../src/', name), 'utf8');
 const apiData = data => ({data: {data}});
 const calls = [];
+const denied = [];
 const collections = {
   rental_contracts: [{id: 1, tenant_name: 'Tenant', end_date: '2099-01-02'}],
   contract_price_periods: [{contract_ref_id: 1, date_from: '2099-01-01'}, {contract_ref_id: 9, date_from: '2099-01-03'}],
@@ -23,6 +24,7 @@ const context = {
   ctx: {
     api: {
       request: async ({url, skipNotify}) => {
+        if (url === 'roles:check') return apiData({ strategy: { actions: ['view'] }, actionAlias: { list: 'view' }, resources: denied });
         if (url === 'auth:check') return apiData({id:42});
         if (url === 'desktopRoutes:listAccessible') return apiData(routes.map(schemaUid => ({schemaUid})));
         assert.equal(skipNotify, true);
@@ -34,14 +36,15 @@ const context = {
   },
   cfg: () => 30,
   crmSettingsGear: () => "",
-  localStorage: {getItem: () => null},
+  window: {},
+  localStorage: {getItem: key => key === 'NOCOBASE_TOKEN' ? 'test-token' : null},
   fetch: async url => ({ok:true, json:async () => url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
     {id:6, status:4, due:'2099-01-01', needsAction:true}, {id:7, status:5, due:'2099-01-01'},
     {id:8, status:3, due:'2099-01-01', isAuthor:true},
     {id:9, status:4, due:'2099-01-01'},
   ]}}),
 };
-const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible, cRender})', context);
+const app = vm.runInNewContext(source('_crm-permissions.js') + source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible, cRender})', context);
 (async () => {
   await app.cLoad();
   assert.equal(app.cal.mine, true);
@@ -71,4 +74,9 @@ const app = vm.runInNewContext(source('_crm-object-request-visibility.js') + cal
   await app.cLoad();
   assert.equal(app.cal.items.filter(event => event.group === 'contracts').length, 2);
   assert.ok(!app.cal.items.some(event => event.url.endsWith('active:9')));
+  denied.push('rental_contracts');
+  calls.length = 0;
+  await app.cLoad();
+  assert.ok(!calls.includes('rental_contracts'));
+  assert.ok(!app.cal.avail.contracts);
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // «Главная» (/admin/dashpage01), вкладка «Компания» (блок dashblock001): сводка по объектам аренды. Вкладки «Кадры» и «АХО» — crm-hr.js / crm-aho.js, scripts/setup_home_page.py.
 // Главный экран — общие цифры и карточки объектов; клик по карточке — экран объекта (статусы, оформление, договоры, сроки, пробелы в данных).
 // Всё считается в браузере из тех же коллекций, что и реестр (права те же). Суммы — в целых копейках, без округлений и средних:
@@ -213,11 +214,13 @@ function dChip(text, color, num, go) {
 }
 
 async function dashList(coll, extra) {
+  if (!(await crmCanRequest(coll, 'list'))) return [];
   const res = await ctx.api.resource(coll).list(Object.assign({ paginate: false }, extra || {}));
   const rows = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
   return Array.isArray(rows) ? rows : [];
 }
 async function loadDashData() {
+  if (!(await crmCanRequest('rental_contracts', 'list'))) return null;
   const all = await Promise.all([
     dashList('rental_contracts', { appends: ['contract_members'] }),
     dashList('forming_contracts'),
@@ -249,7 +252,8 @@ async function refreshDashboard() {
   if (dashState.loading) return dashState.loading;
   dashState.loading = loadDashData().then(function(d) {
     dashState.data = d; dashState.loadedAt = Date.now();
-    renderDashboard();
+    if (d) renderDashboard();
+    else panel.innerHTML = '<div class="dash-empty">Сводка по договорам недоступна для выбранной роли.</div>';
   }).catch(function() {
     panel.innerHTML = '<div class="dash-bad" style="padding:8px 0;">Не удалось загрузить данные дашборда</div>';
   }).then(function() { dashState.loading = null; });

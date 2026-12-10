@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // Один код — две страницы (режим по адресу):
 //  • «Сотрудники (тест)» (/admin/hrpage01, блок crmblock003) — общий раздел для всех: справочник, структура, отпуска; только просмотр.
 //  • «Дашборд HR» — вкладка «Кадры» на «Главной» (/admin/dashpage01/tab/hometabhr01, блок crmblock007; старая /admin/hrdash01, crmblock004, оставлена для ссылок) — рабочее место HR-службы: без вкладок, главный экран = плитки разделов
@@ -470,13 +471,18 @@ async function hUpload(file) {
 
 // ---------- данные ----------
 function hHasHr() { return !!(hr.d && hr.d.priv !== null); }   // сервер отдал закрытые данные → admin или hr
-function hDirectorDashboard() {
+function hRoleNames() {
   const role = ctx.api.auth && ctx.api.auth.role;
-  const roles = (hr.me?.roles || []).map(function(r) { return r.name; });
-  return HR_MODE === 'hr' && (role === 'company_director' || ((!role || role === '__union__')
-    && roles.includes('company_director') && !roles.some(function(r) { return ['admin','root','hr'].includes(r); })));
+  if (role && role !== '__union__') return [role];
+  return (hr.me?.roles || []).map(function(r) { return r.name; });
 }
-function hCan() { return HR_MODE === 'hr' && hHasHr(); }       // править можно только в дашборде HR
+function hHrEditor() {
+  return hRoleNames().some(function(role) { return ['admin', 'root', 'hr'].includes(role); });
+}
+function hDirectorDashboard() {
+  return HR_MODE === 'hr' && hRoleNames().includes('company_director') && !hHrEditor();
+}
+function hCan() { return HR_MODE === 'hr' && hHrEditor() && hHasHr(); }
 function hEmp(id) { return hr.d.emps.find(function(e) { return e.id === Number(id); }) || null; }
 function hActive() { return hr.d.emps.filter(function(e) { return e.status !== 'fired'; }); }
 function hStaff() { return hActive().filter(function(e) { return (e.employment_type || 'staff') === 'staff'; }); }
@@ -571,10 +577,12 @@ async function hMe() {
   return ((await res.json()) || {}).data || null;
 }
 async function hLoad() {
-  const clerk = crmClerkOnly(hr.me);
-  const L = function(c, p) {
-    if (clerk && !['crm_employees', 'crm_departments', 'crm_legal_entities', 'crm_vacations', 'contract_objects', 'crm_tasks'].includes(c)) {
-      return Promise.resolve(c === 'crm_hr_private' ? null : []);
+  const director = hDirectorDashboard();
+  const directorOverview = ['crm_employees', 'crm_departments', 'crm_legal_entities',
+    'crm_vacations', 'crm_safety', 'crm_hr_events', 'crm_vacancies'];
+  const L = async function(c, p) {
+    if ((director && !directorOverview.includes(c)) || !(await crmCanRequest(c, 'list'))) {
+      return c === 'crm_hr_private' || c === 'crm_sick_leaves' ? null : [];
     }
     return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows);
   };

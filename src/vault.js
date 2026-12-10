@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // «Пароли» (/admin/vaultpage01, блок vaultblock01) — Vaultwarden внутри CRM: /vault/ на том же домене.

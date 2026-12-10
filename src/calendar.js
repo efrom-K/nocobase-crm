@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // Календарь сроков доступных разделов CRM.
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
@@ -35,6 +36,7 @@ function cDefaultGroups() {
 
 // ---------- данные ----------
 async function cList(coll, params) {
+  if (!(await crmCanRequest(coll, 'list'))) return null;
   try { return cRows(await ctx.api.request({ url: coll + ':list', params: Object.assign({ paginate: false }, params || {}), skipNotify: true })); } catch (e) { return null; }   // нет прав — раздела нет
 }
 async function cService(path) {

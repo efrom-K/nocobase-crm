@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // Страница «Задачи (тест)» (/admin/tskpage01, блок crmblock002) — тестовый контур CRM.
 // Коллекции — scripts/setup_crm_tasks.py, начальные данные — scripts/import_pyrus.py.
 // Процесс задачи: Новая → В работе → Ждёт → На проверке (исполнитель отметил «Выполнена») → Закрыта проверяющим, + Отменена.
@@ -94,13 +95,17 @@ async function tkMe() {
 }
 async function tkLoad() {
   tk.me = tk.me || await tkMe();
+  const related = async function(resource, params) {
+    if (!(await crmCanRequest(resource, 'list'))) return null;
+    return ctx.api.request({ url: resource + ':list', params: params, skipNotify: true }).catch(function() { return null; });
+  };
   const all = await Promise.all([
     ctx.api.resource('crm_tasks').list({ paginate: false, sort: ['-id'], appends: ['observers'] }),
-    crmClerkOnly(tk.me) ? null : ctx.api.request({ url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.request({ url: 'contract_objects:list', params: { paginate: false, sort: ['name'], fields: ['id', 'name'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.request({ url: 'crm_employees:list', params: { paginate: false, sort: ['last_name', 'first_name'] }, skipNotify: true }).catch(function() { return null; }),
-    ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, sort: ['sort', 'name'] }, skipNotify: true }).catch(function() { return null; })
+    related('users', { paginate: false, fields: ['id', 'nickname', 'username'] }),
+    related('contract_objects', { paginate: false, sort: ['name'], fields: ['id', 'name'] }),
+    related('rental_contracts', { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }),
+    related('crm_employees', { paginate: false, sort: ['last_name', 'first_name'] }),
+    related('crm_departments', { paginate: false, sort: ['sort', 'name'] })
   ]);
   const users = {};
   tkRows(all[1]).forEach(function(u) { users[u.id] = u; });   // служебные учётки — только для отображения имени, в выбор не попадают

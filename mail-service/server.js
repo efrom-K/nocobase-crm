@@ -855,6 +855,14 @@ const server = http.createServer(async (req, res) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     let user = await whoami(token);
     if (!user) throw new ApiError(401, 'NO_SESSION', 'Войдите в NocoBase заново');
+    if (p === '/api/availability' && req.method === 'GET') {
+      const code = user.readOnly ? 'READ_ONLY' : !mailEnabled(user.email) ? 'NOT_ENABLED' : null;
+      return send(res, 200, { enabled: !code, code }, origin);
+    }
+    if (p === '/api/unread' && req.method === 'GET' && !url.searchParams.has('box')
+        && (user.readOnly || !mailEnabled(user.email))) {
+      return send(res, 200, { unseen: 0, configured: false }, origin);
+    }
     requireMailboxAccess(user);
     // звонки мессенджера — всем вошедшим (не только тем, кому включена почта)
     if (p === '/rtc/stream') return rtcStream(req, res, user, origin);

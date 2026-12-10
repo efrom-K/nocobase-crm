@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // @include src/_crm-object-request-visibility.js
 // @include src/_crm-request-row.js
 // «Тестовая страница» (/admin/j3a32zo1jzo, блок crmblock001): заявки по объектам — ремонт, эксплуатация, вопросы
@@ -293,7 +294,7 @@ async function rqLoad() {
   }
   const all = await Promise.all([
     ctx.api.resource('object_requests').list({ paginate: false, sort: ['-id'] }),
-    crmClerkOnly(rq.me) ? employeeUsers() : ctx.api.request({
+    !(await crmCanRequest('users', 'list')) ? employeeUsers() : ctx.api.request({
       url: 'users:list', params: { paginate: false, fields: ['id', 'nickname', 'username'] }, skipNotify: true
     }).then(rqRows).catch(function(e) {
       if (e.response?.status !== 403) throw e;

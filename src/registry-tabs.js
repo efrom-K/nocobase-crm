@@ -1,3 +1,4 @@
+// @include src/_crm-permissions.js
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
@@ -164,7 +165,8 @@ function rememberCfg(uid, cfg) {
   colCfg[uid] = { order: (cfg.order || []).slice(), hidden: (cfg.hidden || []).slice() };
   try { localStorage.setItem(colLsKey(uid), JSON.stringify(colCfg[uid])); } catch (e) { /* ignore */ }
 }
-function tableSettings(action, params, values) {
+async function tableSettings(action, params, values) {
+  if (action !== 'list' && !(await crmCanRequest('user_table_settings', action))) return null;
   return ctx.api.request({
     url: 'user_table_settings:' + action,
     method: action === 'list' ? 'GET' : 'POST',
@@ -276,7 +278,7 @@ async function initColumnSettings() {
     const r = await fetch('/api/auth:check', { headers: colAuthHeaders() });
     const j = await r.json();
     colUserId = j && j.data ? j.data.id : null;
-    colRemote = !crmClerkOnly(j?.data);
+    colRemote = await crmCanRequest('user_table_settings', 'list');
   } catch (e) { colUserId = null; }
   if (colUserId === null) return;
   try { colSync = localStorage.getItem('cm-cols-sync-' + colUserId) !== '0'; } catch (e) { /* ignore */ }

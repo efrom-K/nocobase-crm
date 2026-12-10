@@ -224,7 +224,7 @@
   async function load() {
     try {
       if (!P.me) { const r = await api.request({ url: 'auth:check' }); P.me = (r.data && r.data.data) || null; }
-      if (P.me?.roles?.length === 1 && P.me.roles[0].name === 'document_clerk') {
+      if (P.me && !(await crmCanRequest('users', 'list'))) {
         P.byId = { [P.me.id]: P.me };
         P.at = Date.now();
         return;
@@ -1790,6 +1790,10 @@
     if (!P.me || document.hidden || !location.pathname.startsWith('/admin')) return;
     const request = ++taskCountRequest;
     try {
+      if (!(await crmCanRequest('crm_tasks', 'list'))) {
+        if (request === taskCountRequest) { taskCount = 0; paintTaskCount(); }
+        return;
+      }
       const res = await api.request({ url: 'crm_tasks:list', params: {
         pageSize: 1, fields: ['id'], filter: { status: 'new', executor_id: P.me.id }
       } });

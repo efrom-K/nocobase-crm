@@ -353,10 +353,27 @@ if (!window.__crmRtc) {
   // ---------- поток событий: держим, пока пользователь вошёл; переподключаемся ----------
   (async function loop() {
     const dec = W.TextDecoder ? new W.TextDecoder('utf-8') : null;
+    let account = null;
     for (;;) {
-      if (!tok()) { await sleep(15000); continue; }
+      const token = tok();
+      if (!token || /\/signin|\/signup/.test(location.pathname)) { account = null; await sleep(15000); continue; }
       try {
-        const r = await fetch(BASE + '/rtc/stream', { headers: { Authorization: 'Bearer ' + tok() } });
+        const headers = { Authorization: 'Bearer ' + token };
+        if (!account || account.token !== token || Date.now() >= account.until) {
+          const session = await fetch('/api/auth:check', { headers: headers });
+          const user = session.ok ? (await session.json()).data : null;
+          if (!user?.id) { account = null; await sleep(60000); continue; }
+          R.me = user.id;
+          R.myName = user.nickname || user.username;
+          account = {
+            token: token, until: Date.now() + 60000,
+            allowed: !(user.roles || []).some(function(role) {
+              return role.name === 'crm_readonly' || role.name === 'company_director_readonly';
+            })
+          };
+        }
+        if (!account.allowed) { await sleep(60000); continue; }
+        const r = await fetch(BASE + '/rtc/stream', { headers: headers });
         if (r.status === 401 || r.status === 403) { await sleep(60000); continue; }
         if (!r.ok || !r.body || !r.body.getReader || !dec) { await sleep(30000); continue; }
         const rd = r.body.getReader(); let buf = '';
@@ -373,8 +390,6 @@ if (!window.__crmRtc) {
       await sleep(3000);
     }
   })();
-  // имя для собеседника
-  fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + tok() } }).then(function(r) { return r.json(); }).then(function(j) { const u = j && j.data; if (u) { R.me = R.me || u.id; R.myName = u.nickname || u.username; } }).catch(function() {});
   // закрыли или обновили страницу посреди звонка — сообщить собеседникам (keepalive переживает выгрузку страницы)
   W.addEventListener('beforeunload', function() {
     const c = R.call; if (!c) return;

@@ -2484,12 +2484,18 @@ if (!document.getElementById('cm-extra-style')) {
   document.head.appendChild(st);
 }
 
+async function registryRequisite(kind, value) {
+  const r = await fetch('/rqsvc/registry/requisites', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: kind, value: value })
+  });
+  if (!r.ok) throw new Error('Справочник недоступен');
+  return r.json();
+}
 const bikCache = {};
 async function lookupBik(bik) {
   if (Object.prototype.hasOwnProperty.call(bikCache, bik)) return bikCache[bik];
-  const res = await ctx.api.resource('bik_directory').list({ filter: { bik: bik }, pageSize: 1 });
-  const payload = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
-  const rec = (Array.isArray(payload) && payload[0]) ? payload[0] : null;
+  const rec = await registryRequisite('bik', bik);
   bikCache[bik] = rec;
   return rec;
 }
@@ -2563,35 +2569,18 @@ function attachBikLookup(el) {
 }
 
 // ---------- реквизиты арендатора по ИНН из DaData (findById/party) ----------
-// Ключ хранится в коллекции app_settings (name = dadata_token), не в коде: репозиторий публичный.
+// Сервис реестра выполняет запрос DaData и возвращает реквизиты.
 const PARTY_STATUS = { LIQUIDATING: 'ликвидируется', LIQUIDATED: 'ликвидирована', BANKRUPT: 'банкротство', REORGANIZING: 'реорганизация' };
 function tenantTypeShowsRegistryStatus(type, registryType) {
   return !type || ((type === 'ИП' || type === 'Юрлицо') && (!registryType || type === registryType));
 }
 window.__cmPartyCache = window.__cmPartyCache || {};
-function dadataToken() {
-  if (!window.__cmDadataToken) {
-    window.__cmDadataToken = crmClerkStartup().then(function(clerk) {
-      if (!clerk) return ctx.api.request({ url: 'app_settings:list', params: { filter: { name: 'dadata_token' }, pageSize: 1 }, skipNotify: true });
-    }).then(function(res) {
-      const rows = histPayload(res);
-      return (Array.isArray(rows) && rows[0] && rows[0].value) ? String(rows[0].value).trim() : null;
-    }).catch(function() { window.__cmDadataToken = null; return null; });
-  }
-  return window.__cmDadataToken;
-}
 // { found:false } | { found:true, values:{…поля договора}, status, statusText, name } ; null — DaData недоступна
 async function lookupParty(inn) {
   if (window.__cmPartyCache[inn]) return window.__cmPartyCache[inn];
-  const token = await dadataToken();
-  if (!token) return null;
-  const r = await fetch('https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/party', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Token ' + token },
-    body: JSON.stringify({ query: inn, count: 1, branch_type: 'MAIN' })
-  });
-  if (!r.ok) return null;
-  const j = await r.json();
-  const sug = j && j.suggestions && j.suggestions[0];
+  let sug;
+  try { sug = await registryRequisite('inn', inn); }
+  catch (e) { return null; }
   let out;
   if (!sug) out = { found: false };
   else {

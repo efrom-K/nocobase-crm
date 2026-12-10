@@ -297,7 +297,7 @@ if (!document.getElementById('crm-hr-style')) {
     .hr-tile-go { font-weight:600; }
     .hr-home-groups { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; margin-bottom:14px; }
     .hr-home-groups h2 { margin:0 0 8px; font-size:15px; font-weight:600; }
-    .hr-tiles-home { grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:0; }
+    .hr-dashboard-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:0; }
     .hr-own-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:14px; align-items:start; }
     .hr-own-grid .hr-card { margin:0; }
     .hr-own-c .hr-card-t { display:flex; align-items:flex-start; gap:8px; flex-wrap:nowrap; }
@@ -366,7 +366,7 @@ if (!document.getElementById('crm-hr-style')) {
       .hr-tl td.rest { width:64px; }
       .hr-head { flex-wrap:wrap; gap:8px; }
       .hr-tab { flex:1 1 auto; padding-inline:8px; }
-      .hr-tiles:not(.hr-tiles-home) { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+      .hr-tiles:not(.hr-dashboard-tiles) { grid-template-columns:repeat(2, minmax(0, 1fr)); }
     }
   `;
   document.head.appendChild(st);
@@ -1697,19 +1697,19 @@ function hRenderHome() {
     const n = function(k) { return l.filter(function(e) { return (e.employment_type || 'staff') === k; }).length; };
     return '<tr data-go="' + hEsc(JSON.stringify({ tab: 'staff', le: x[0] === '' ? '-' : String(x[0]), type: '' })) + '" style="cursor:pointer;"><td>' + hEsc(x[1]) + '</td><td class="n">' + n('staff') + '</td><td class="n">' + n('external') + '</td><td class="n">' + n('self') + '</td><td class="n"><b>' + l.length + '</b></td></tr>';
   }).join('');
-  hBody().innerHTML = '<a class="hr-att-jump" href="#hr-attention" data-att-jump>К требованиям внимания (' + al.length + ') ↓</a><div class="hr-home-groups"><section><h2>Команда</h2><div class="hr-tiles hr-tiles-home">'
+  hBody().innerHTML = '<a class="hr-att-jump" href="#hr-attention" data-att-jump>К требованиям внимания (' + al.length + ') ↓</a><div class="hr-home-groups"><section><h2>Команда</h2><div class="hr-tiles hr-dashboard-tiles">'
     + tile('staff', act.length, 'штат ' + byType('staff') + ' · внештатные ' + byType('external') + ' · самозанятые ' + byType('self'))
     + tile('hire', d.vacancies.filter(function(v) { return v.status === 'open'; }).length + ' <small style="font-size:13px;font-weight:400;">вакансий</small>',
         'кандидатов в работе ' + d.cands.filter(function(c) { return ['new', 'interview', 'offer'].indexOf(c.stage) !== -1; }).length
         + ' · собеседований на неделе ' + d.cands.filter(function(c) { return c.stage === 'interview' && c.interview_on && hDays(t, c.interview_on) >= 0 && hDays(t, c.interview_on) <= 7; }).length
         + ' · свободно ставок ' + d.pos.reduce(function(n, p) { return n + Math.max(0, hPosFree(p)); }, 0))
-    + '</div></section><section><h2>Отсутствия</h2><div class="hr-tiles hr-tiles-home">'
+    + '</div></section><section><h2>Отсутствия</h2><div class="hr-tiles hr-dashboard-tiles">'
     + tile('vac', onVac.length + ' <small style="font-size:13px;font-weight:400;">в отпуске</small>', soon.length ? 'в ближайший месяц уходят ' + soon.length : 'в ближайший месяц никто не уходит')
     + tile('sick', (d.sick || []).filter(function(v) { return hD(v.start_date) <= t && hD(v.end_date) >= t; }).length, 'на больничном')
-    + '</div></section><section><h2>Безопасность и учёт</h2><div class="hr-tiles hr-tiles-home">'
+    + '</div></section><section><h2>Безопасность и учёт</h2><div class="hr-tiles hr-dashboard-tiles">'
     + tile('safety', lateSafety ? '<span style="color:#c23b3b;">' + lateSafety + '</span> <small style="font-size:13px;font-weight:400;">просрочено</small>' : '✓', 'обучение, инструктажи, пожарная безопасность, СОУТ · ' + d.sout.length + ' раб. мест')
     + tile('mil', liable + ' <small style="font-size:13px;font-weight:400;">на учёте</small>', 'организации: сверки и планы; военнообязанные')
-    + '</div></section><section><h2>Документы и юрлица</h2><div class="hr-tiles hr-tiles-home">'
+    + '</div></section><section><h2>Документы и юрлица</h2><div class="hr-tiles hr-dashboard-tiles">'
     + tile('docs', d.lna.length + ' <small style="font-size:13px;font-weight:400;">ЛНА</small>', (noAck ? 'не ознакомлены: ' + noAck + ' · ' : '') + (nextEv ? 'ближайшее мероприятие ' + hDate(nextEv.event_date).slice(0, 5) : 'мероприятий не запланировано'))
     + (function() {
         const withOwn = d.les.filter(function(l) { return hOwnersOf(l.id).length; }).length, owners = {};

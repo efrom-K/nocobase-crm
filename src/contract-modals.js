@@ -616,8 +616,12 @@ const PYRUS_DOC_CHOICES = [SCAN_CHOICES[0], SCAN_CHOICES[1],
 
 async function createNotification(userId, contractId, title, text, source, channel) {
   try {
-    await ctx.api.resource('contract_notifications').create({
-      values: {
+    if (!(await crmCanRequest('contract_notifications', 'create'))) return;
+    await ctx.api.request({
+      url: 'contract_notifications:create',
+      method: 'post',
+      skipNotify: true,
+      data: {
         user_id: userId,
         contract_id: contractId,
         title: title,

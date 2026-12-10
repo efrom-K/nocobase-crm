@@ -8,7 +8,8 @@ function crmLive(name, colls, reload, root) {
   if (window[key]) clearInterval(window[key]);
   let last = null, running = false;
   const sig = function() {
-    return Promise.all(colls.map(function(c) {
+    return Promise.all(colls.map(async function(c) {
+      if (!(await crmCanRequest(c, 'list'))) return '-';
       return ctx.api.request({ url: c + ':list', params: { fields: ['id', 'updatedAt'], sort: ['-updatedAt'], pageSize: 1 }, skipNotify: true }).then(function(r) {
         const d = (r && r.data) || {}, row = (d.data || [])[0] || {};
         return ((d.meta || {}).count || 0) + '@' + (row.updatedAt || '');

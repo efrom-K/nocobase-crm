@@ -224,6 +224,11 @@
   async function load() {
     try {
       if (!P.me) { const r = await api.request({ url: 'auth:check' }); P.me = (r.data && r.data.data) || null; }
+      if (P.me?.roles?.length === 1 && P.me.roles[0].name === 'document_clerk') {
+        P.byId = { [P.me.id]: P.me };
+        P.at = Date.now();
+        return;
+      }
       const r = await api.request({ url: 'users:list', skipNotify: true, params: { pageSize: 500,
         fields: ['id', 'nickname', 'username', 'email', 'phone', 'status_emoji', 'status_text', 'status_until', 'about',
           'cover_style', 'position', 'location', 'telegram', 'github', 'website'], appends: ['avatar', 'cover'] } });

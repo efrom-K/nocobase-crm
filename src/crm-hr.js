@@ -470,6 +470,12 @@ async function hUpload(file) {
 
 // ---------- данные ----------
 function hHasHr() { return !!(hr.d && hr.d.priv !== null); }   // сервер отдал закрытые данные → admin или hr
+function hDirectorDashboard() {
+  const role = ctx.api.auth && ctx.api.auth.role;
+  const roles = (hr.me?.roles || []).map(function(r) { return r.name; });
+  return HR_MODE === 'hr' && (role === 'company_director' || ((!role || role === '__union__')
+    && roles.includes('company_director') && !roles.some(function(r) { return ['admin','root','hr'].includes(r); })));
+}
 function hCan() { return HR_MODE === 'hr' && hHasHr(); }       // править можно только в дашборде HR
 function hEmp(id) { return hr.d.emps.find(function(e) { return e.id === Number(id); }) || null; }
 function hActive() { return hr.d.emps.filter(function(e) { return e.status !== 'fired'; }); }
@@ -571,7 +577,7 @@ async function hLoad() {
   const r = await Promise.all([
     L('crm_employees', { sort: ['last_name', 'first_name'] }), L('crm_departments', { sort: ['sort', 'name'] }), L('crm_legal_entities', { sort: ['sort', 'name'] }),
     // охрана труда, ЛНА, программы и мероприятия сервер отдаёт только HR и администратору — остальным пусто
-    L('crm_vacations', { sort: ['start_date'] }).catch(function(e) { if (HR_MODE === 'hr') throw e; return []; }), L('crm_safety', { sort: ['done_on'] }).catch(function() { return []; }), L('crm_sout', { sort: ['workplace'] }).catch(function() { return []; }),
+    L('crm_vacations', { sort: ['start_date'] }).catch(function(e) { if (HR_MODE === 'hr' && !hDirectorDashboard()) throw e; return []; }), L('crm_safety', { sort: ['done_on'] }).catch(function() { return []; }), L('crm_sout', { sort: ['workplace'] }).catch(function() { return []; }),
     L('crm_lna', { sort: ['title'], appends: ['file'] }).catch(function() { return []; }), L('crm_hr_programs', { sort: ['title'] }).catch(function() { return []; }), L('crm_hr_events', { sort: ['-event_date'] }).catch(function() { return []; }),
     L('crm_hr_private').catch(function() { return null; }),
     L('crm_hr_files', { appends: ['file'], sort: ['-id'] }).catch(function() { return []; }),
@@ -1022,6 +1028,7 @@ async function hStart() {
   try {
     hr.me = await hMe();
     await hLoad();
+    if (hDirectorDashboard()) { hRenderDirectorOverview(); return; }
     if (HR_MODE === 'hr' && !hHasHr()) { hRoot().innerHTML = '<div class="hr-empty"><b>Дашборд HR доступен HR-службе и администратору</b>Справочник сотрудников — в разделе «Сотрудники».</div>'; return; }
     hr.tab = HR_MODE === 'hr' ? 'home' : 'staff';
     if (HR_MODE === 'hr') hr.staffView = 'table';
@@ -1643,6 +1650,32 @@ function hOnClick(e) {
 }
 
 // ---------- главный экран дашборда HR: плитки разделов + лента «Требует внимания» ----------
+function hRenderDirectorOverview() {
+  const today = hToday(), staff = hActive(), d = hr.d;
+  const line = function(title, detail) { return '<div><span>' + hEsc(title) + '</span><span class="hr-hint">' + hEsc(detail) + '</span></div>'; };
+  const group = function(title, rows) {
+    return '<section class="hr-card"><h3 class="hr-card-t">' + hEsc(title) + '</h3><div class="hr-lines">'
+      + (rows.length ? rows.join('') : '<div class="hr-hint">Записей нет</div>') + '</div></section>';
+  };
+  const vacations = d.vacs.filter(function(v) {
+    return v.status !== 'cancelled' && hD(v.end_date) >= today && hDays(today, v.start_date) <= 30 && hEmp(v.employee_id);
+  });
+  const overdue = d.safety.filter(function(r) {
+    return r.next_on && hDue(r.next_on) === 'late' && hSafetyLast(r.employee_id, r.kind)?.id === r.id;
+  });
+  hRoot().innerHTML = '<div class="hr-head"><div class="hr-title">Кадры</div><a class="hr-btn" href="' + HR_STAFF_PAGE
+    + '">Справочник сотрудников · ' + staff.length + '</a></div><div class="hr-cols"><div>'
+    + group('Отпуска на ближайший месяц', vacations.map(function(v) {
+      return line(hEmp(v.employee_id).full_name, hDate(v.start_date) + ' – ' + hDate(v.end_date));
+    }))
+    + group('Охрана труда: просрочено', overdue.map(function(r) {
+      const employee = hEmp(r.employee_id);
+      return line((employee?.full_name || r.area || r.kind), hDate(r.next_on));
+    })) + '</div><div>'
+    + group('Открытые вакансии', d.vacancies.filter(function(v) { return v.status === 'open'; }).map(function(v) { return line(v.title, hDate(v.due_on)); }))
+    + group('Ближайшие мероприятия', d.events.filter(function(r) { return hD(r.event_date) >= today; }).map(function(r) { return line(r.title, hDate(r.event_date)); }))
+    + '</div></div>';
+}
 function hRenderHome() {
   const d = hr.d, act = hActive(), t = hToday(), al = hAlerts();
   const byType = function(k) { return act.filter(function(e) { return (e.employment_type || 'staff') === k; }).length; };

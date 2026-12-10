@@ -50,7 +50,7 @@ if (!document.getElementById('crm-it-dashboard-style')) {
 }
 
 ctx.render(`<section data-it-work aria-label="Работа ИТ">
-  <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add>+ Записать работу</button></div>
+  <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add hidden>+ Записать работу</button></div>
   <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>Загрузка…</div>
 </section>`);
 
@@ -58,6 +58,7 @@ const root = ctx.element.querySelector('[data-it-work]');
 const content = root.querySelector('[data-it-content]');
 const editor = root.querySelector('[data-it-form]');
 const error = root.querySelector('[role=alert]');
+let canEdit = false;
 const add = root.querySelector('[data-it-add]');
 const options = (values, selected) => Object.entries(values).map(([key, label]) =>
   '<option value="' + key + '"' + (key === selected ? ' selected' : '') + '>' + label + '</option>').join('');
@@ -86,11 +87,11 @@ function filtered() {
 function table(items, empty) {
   if (!items.length) return '<div class="it-empty">' + empty + '</div>';
   return `<div class="it-table"><table><thead><tr>
-    <th scope="col">Дата</th><th scope="col">Работа</th><th scope="col">Тип</th><th scope="col">Статус</th><th scope="col">Кого затронуло</th><th scope="col">Действие</th>
+    <th scope="col">Дата</th><th scope="col">Работа</th><th scope="col">Тип</th><th scope="col">Статус</th><th scope="col">Кого затронуло</th>${canEdit ? '<th scope="col">Действие</th>' : ''}
   </tr></thead><tbody>${items.map((item) => `<tr>
     <td>${escape(item.work_on)}</td><td><strong>${escape(item.title)}</strong><span class="it-note">${escape(item.summary)}</span></td>
     <td>${escape(kinds[item.kind])}</td><td>${escape(states[item.status])}</td><td>${escape(item.affected)}</td>
-    <td><button type="button" data-it-edit="${escape(item.id)}" aria-label="Изменить: ${escape(item.title)}">Изменить</button></td>
+    ${canEdit ? `<td><button type="button" data-it-edit="${escape(item.id)}" aria-label="Изменить: ${escape(item.title)}">Изменить</button></td>` : ''}
   </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -168,6 +169,7 @@ function exportJournal() {
 }
 
 function edit(item = {}) {
+  if (!canEdit) return;
   error.textContent = '';
   editor.innerHTML = `<form class="it-card">
     <h3>${item.id ? 'Редактирование работы' : 'Новая работа'}</h3>
@@ -220,4 +222,13 @@ function edit(item = {}) {
 back.addEventListener('click', () => go(''));
 exportButton.addEventListener('click', exportJournal);
 add.addEventListener('click', () => edit());
-load().catch(() => { content.textContent = 'Не удалось загрузить журнал ИТ.'; });
+async function start() {
+  const role = ctx.api.auth && ctx.api.auth.role;
+  const response = await ctx.api.request({ url: 'auth:check' });
+  const user = response.data.data;
+  const roles = role && role !== '__union__' ? [role] : (user.roles || []).map((r) => r.name);
+  canEdit = user.crmReadOnly !== true && roles.some((name) => ['admin','root','it_staff'].includes(name));
+  add.hidden = !canEdit;
+  await load();
+}
+start().catch(() => { content.textContent = 'Не удалось загрузить журнал ИТ.'; });

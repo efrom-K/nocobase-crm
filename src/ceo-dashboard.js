@@ -90,7 +90,7 @@ function cWhen(n) { return n === 0 ? 'сегодня' : n === 1 ? 'завтра'
 
 async function cList(coll, extra) {
   try {
-    const res = await ctx.api.resource(coll).list(Object.assign({ paginate: false }, extra || {}));
+    const res = await ctx.api.request({ url: coll + ':list', params: Object.assign({ paginate: false }, extra || {}), skipNotify: true });
     const rows = (res && res.data && res.data.data) || (res && res.data) || [];
     return Array.isArray(rows) ? rows : [];
   } catch (e) { return []; }   // нет прав или коллекции — раздел просто пустой

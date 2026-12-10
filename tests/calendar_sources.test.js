@@ -22,8 +22,14 @@ const calendar = source('calendar.js').split('// ---------- запуск -------
 const context = {
   ctx: {
     api: {
-      request: async ({url}) => apiData(url === 'auth:check' ? {id:42} : routes.map(schemaUid => ({schemaUid}))),
-      resource: name => ({list: async () => { calls.push(name); return apiData(collections[name] || []); }}),
+      request: async ({url, skipNotify}) => {
+        if (url === 'auth:check') return apiData({id:42});
+        if (url === 'desktopRoutes:listAccessible') return apiData(routes.map(schemaUid => ({schemaUid})));
+        assert.equal(skipNotify, true);
+        const name = url.replace(/:list$/, '');
+        calls.push(name);
+        return apiData(collections[name] || []);
+      },
     },
   },
   cfg: () => 30,

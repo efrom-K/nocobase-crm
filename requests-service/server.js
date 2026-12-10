@@ -532,6 +532,44 @@ http.createServer(async (req, res) => {
     }
     const user = await whoami(token, p === '/object-person' || p === '/portal-link');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
+    if (p === '/registry/requisites' && req.method === 'POST') {
+      limit('registry-requisites:' + user.id, 60, 60000);
+      const body = await readJson(req, 1024);
+      const patterns = { bik: /^04[0-9]{7}$/, inn: /^(?:[0-9]{10}|[0-9]{12})$/ };
+      if (!Object.hasOwn(patterns, body?.kind) || typeof body.value !== 'string' || !patterns[body.kind].test(body.value)) {
+        throw new ApiError(400, 'Неверный БИК или ИНН');
+      }
+      const menu = await fetch(NB_URL + '/api/desktopRoutes:listAccessible?paginate=false', {
+        headers: { Authorization: 'Bearer ' + token, 'X-Authenticator': 'basic' }, signal: AbortSignal.timeout(6000)
+      });
+      if (!menu.ok) throw new ApiError(502, 'Не удалось проверить доступ к реестру');
+      const hasRegistry = routes => Array.isArray(routes) && routes.some(route =>
+        route.schemaUid === 'b5znz7yxpy3' || hasRegistry(route.children));
+      if (!hasRegistry((await menu.json()).data)) throw new ApiError(403, 'Реестр договоров недоступен');
+      if (!messengerDb) throw new ApiError(503, 'Справочники недоступны');
+      if (body.kind === 'bik') {
+        const { rows } = await messengerDb.query(
+          'SELECT bank_name, corr_account, city FROM public.bik_directory WHERE bik = $1 LIMIT 1', [body.value]);
+        return send(res, 200, rows[0] || null, origin);
+      }
+      const { rows } = await messengerDb.query('SELECT value FROM public.crm_registry_dadata_token LIMIT 1');
+      const key = rows[0]?.value?.trim();
+      if (!key) throw new ApiError(503, 'Поиск по ИНН недоступен');
+      const upstream = await fetch('https://suggestions.dadata.ru/suggestions/api/4_1/rs/findById/party', {
+        method: 'POST', signal: AbortSignal.timeout(6000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Token ' + key },
+        body: JSON.stringify({ query: body.value, count: 1, branch_type: 'MAIN' })
+      });
+      if (!upstream.ok) throw new ApiError(502, 'Поиск по ИНН недоступен');
+      const suggestion = (await upstream.json()).suggestions?.[0];
+      if (!suggestion?.data) return send(res, 200, null, origin);
+      const { type, kpp, ogrn, address, name, state, management } = suggestion.data;
+      return send(res, 200, { value: suggestion.value, data: {
+        type, kpp, ogrn, address: { value: address?.value, unrestricted_value: address?.unrestricted_value },
+        name: { short_with_opf: name?.short_with_opf }, state: { status: state?.status, liquidation_date: state?.liquidation_date },
+        management: { name: management?.name, post: management?.post }
+      } }, origin);
+    }
     if (p === '/contract-pdf' && req.method === 'POST') {
       limit('contract-pdf:' + user.id, 15, 60000);
       const binary = req.headers['content-type'] === 'application/octet-stream';

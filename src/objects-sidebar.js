@@ -98,15 +98,24 @@ async function load() {
   const sequence = ++objectLoadSequence;
   try {
     // число активных договоров считается вживую по rental_contracts (поле count в contract_objects больше не используется)
-    const both = await Promise.all([
-      window.__crmObjects.list(),
-      ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'object_name'] })
+    const [directory, contracts] = await Promise.all([
+      crmCanRequest('contract_objects', 'list').then(function(allowed) {
+        return allowed ? window.__crmObjects.list() : null;
+      }),
+      crmCanRequest('rental_contracts', 'list').then(function(allowed) {
+        return allowed ? ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'object_name'] }) : null;
+      })
     ]);
-    const rows = function(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : []; return Array.isArray(d) ? d : []; };
     if (!root.isConnected || sequence !== objectLoadSequence) return;
-    const counts = {};
-    rows(both[1]).forEach(function(r) { const n = (r.object_name || '').trim(); if (n) counts[n] = (counts[n] || 0) + 1; });
-    const list = both[0].map(function(o) { return { name: o.name, count: counts[o.name] || 0 }; })
+    if (!directory && !contracts) { root.innerHTML = ''; return; }
+    const rows = contracts?.data?.data || contracts?.data || [];
+    const counts = Object.create(null);
+    if (Array.isArray(rows)) rows.forEach(function(r) {
+      const n = (r.object_name || '').trim();
+      if (n) counts[n] = (counts[n] || 0) + 1;
+    });
+    const names = directory ? directory.map(function(o) { return o.name; }) : Object.keys(counts);
+    const list = names.map(function(name) { return { name: name, count: counts[name] || 0 }; })
       .sort(function(a, b) { return b.count - a.count || String(a.name).localeCompare(String(b.name), 'ru'); });
     const total = list.reduce(function(sum, o) { return sum + (Number(o.count) || 0); }, 0);
     let html = '<div class="obj-item" data-obj="">'

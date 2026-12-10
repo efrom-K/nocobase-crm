@@ -118,6 +118,7 @@ function crmMountFloor(mount) {
   const body = mount.querySelector('[data-floor-body]');
   let data, objectId, selected, requestId, lateOnly = false, showRequests = false, expanded = false;
   const list = async function(name, extra) {
+    if (!(await crmCanRequest(name, 'list'))) throw new Error('Collection unavailable');
     const response = await ctx.api.request({ url: name + ':list', params: Object.assign({ paginate:false }, extra), skipNotify:true });
     const rows = response && response.data && (response.data.data || response.data);
     return Array.isArray(rows) ? rows : [];
@@ -132,6 +133,7 @@ function crmMountFloor(mount) {
     const scopedRoles = activeRole && activeRole !== '__union__' ? [activeRole] : roles;
     const all = scopedRoles.some(function(role) { return ['admin','root','requests_control','chief_manager','object_accountant','chief_accountant','company_director','company_director_readonly'].includes(role); });
     showMoney = scopedRoles.some(function(role) { return ['admin','root','crm_readonly','requests_control','rental_dept','legal_dept','accounting_dept','chief_manager','object_accountant','chief_accountant','company_director','company_director_readonly'].includes(role); });
+    if (!(await crmCanRequest('contract_objects', 'list'))) { data = { objects:[] }; render(); return; }
     const available = (await list('contract_objects', { sort:['name'], filter:all ? {} : { $or:[{ manager_user_id:Number(me.id) },{ senior_user_id:Number(me.id) }] } })).filter(function(o) {
       return all || Number(o.manager_user_id) === Number(me.id) || Number(o.senior_user_id) === Number(me.id);
     });

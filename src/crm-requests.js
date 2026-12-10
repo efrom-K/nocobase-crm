@@ -287,6 +287,7 @@ async function rqMe() {
 async function rqLoad() {
   rq.me = rq.me || await rqMe();
   async function employeeUsers() {
+    if (!(await crmCanRequest('crm_employees', 'list'))) return [];
     const employees = rqRows(await ctx.api.resource('crm_employees').list({
       paginate: false, fields: ['user_id', 'full_name'], filter: { status: { $ne: 'fired' }, user_id: { $ne: null } }
     }));
@@ -301,7 +302,7 @@ async function rqLoad() {
       return employeeUsers();
     }),
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'] }),
-    ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }),
+    (await crmCanRequest('rental_contracts', 'list')) ? ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }) : null,
     rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; }),
     ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, skipNotify: true }).catch(function() { return null; })
   ]);
@@ -339,6 +340,10 @@ ctx.render('<div id="crm-req"><div class="rq-empty">Загрузка…</div></d
 function rqRoot() { return (ctx.element && ctx.element.querySelector('#crm-req')) || document.getElementById('crm-req'); }
 async function rqStart() {
   try {
+    if (!(await crmCanRequest('object_requests', 'list'))) {
+      rqRoot().innerHTML = '<div class="rq-empty">Заявки по объектам недоступны для выбранной роли.</div>';
+      return;
+    }
     await rqLoad();
     rqRender();
     rqLive = crmLive('requests', ['object_requests'], rqReload, rqRoot);

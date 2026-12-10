@@ -1884,9 +1884,13 @@ window.__msgrSendDm = async function (userId, text) {
   await loadMyConversations();
   if (root.isConnected) renderConvList(root, currentSearchValue(root));
 };
-if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-stories'), state.currentUser);
 
 const setup = await messengerRequest('setup', {});
+if (setup.enabled === false) {
+  root.innerHTML = '<div class="msgr-empty">Мессенджер доступен сотрудникам компании.</div>';
+  return;
+}
+if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-stories'), state.currentUser);
 state.users = setup.users;
 state.folders = setup.folders;
 renderFolders(root);

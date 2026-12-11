@@ -90,6 +90,7 @@ function cNoun(n, one, few, many) { const a = Math.abs(n) % 100, b = a % 10; ret
 function cWhen(n) { return n === 0 ? 'сегодня' : n === 1 ? 'завтра' : n < 0 ? 'просрочено ' + (-n) + ' ' + cNoun(-n, 'день', 'дня', 'дней') : 'через ' + n + ' ' + cNoun(n, 'день', 'дня', 'дней'); }
 
 async function cList(coll, extra) {
+  if (!(await crmCanRequest(coll, 'list'))) return [];
   try {
     const res = await ctx.api.request({ url: coll + ':list', params: Object.assign({ paginate: false }, extra || {}), skipNotify: true });
     const rows = (res && res.data && res.data.data) || (res && res.data) || [];

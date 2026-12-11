@@ -673,12 +673,12 @@ async function getCurrentUser() {
 }
 
 async function loadChatMessages(contractId, source) {
-  const res = await ctx.api.resource('contract_chat_messages').list({
+  const res = await ctx.api.request({ url: 'contract_chat_messages:list', skipNotify: true, params: {
     filter: { owner_contract_id: contractId, source: source || 'active' },
     appends: ['author', 'attachment'],
     sort: ['created_at'],
     pageSize: 200
-  });
+  } });
   const payload = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
   return Array.isArray(payload) ? payload : [];
 }
@@ -856,7 +856,12 @@ async function initChat(contractId, root, currentUser, isMember, contractNumber,
   source = source || 'active';
   const chatCol = root.querySelector('#cm-chat-col');
   const messagesEl = root.querySelector('#cm-chat-messages');
-  const canWrite = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser) || isMember));
+  if (!(await crmCanRequest('contract_chat_messages', 'list'))) {
+    messagesEl.textContent = 'Переписка недоступна для текущей роли';
+    return;
+  }
+  const canWrite = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser) || isMember))
+    && await crmCanRequest('contract_chat_messages', 'create');
 
   const chatHead = root.querySelector('#cm-chat-head');
   if (chatHead) {
@@ -975,6 +980,7 @@ async function initChat(contractId, root, currentUser, isMember, contractNumber,
 }
 
 async function loadAllUsers() {
+  if (!(await crmCanRequest('users', 'list'))) return [];
   // служебная учётка почтового сервиса — не сотрудник, в списках её не показываем
   const res = await ctx.api.resource('users').list({ fields: ['id', 'nickname', 'username'], pageSize: 100, filter: { username: { $ne: 'mail-service' } } });
   const payload = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
@@ -2131,6 +2137,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   const fromEl = q('-price-from'), toEl = q('-price-to'), noteEl = q('-price-note');
   const saveBtn = q('-price-save'), cancelBtn = q('-price-cancel'), statusEl = q('-price-status');
   const coll = type === 'forming' ? 'forming_contracts' : (type === 'completed' ? 'completed_contracts' : 'rental_contracts');
+  canEdit = canEdit && await crmCanRequest(coll, 'update');
   const compEl = function(key, what) { return formEl.querySelector('[data-comp-' + what + '="' + key + '"]'); };
   let items = [];
   let editId = null;
@@ -2380,7 +2387,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   // Текущие цены договора = периоды на сегодня, иначе основные значения (та же логика, что у ночного scripts/apply_price_schedule.py).
   // При смене — запись в историю и уведомление прикреплённой бухгалтерии (кроме того, кто сменил).
   async function applySchedule(previousPeriod) {
-    if (type !== 'active' || !r) return;
+    if (type !== 'active' || !r || !canEdit) return;
     const tgt = scheduleTarget(items, Object.assign({}, r, { area_sqm: recVal('area_sqm'), area_lines: recVal('area_lines') }), todayIsoLocal(), previousPeriod);
     const upd = {}, changed = [];
     // несколько площадей: площадь договора — на сегодня (по периоду аренды или основным площадям)
@@ -3034,8 +3041,11 @@ async function contractPdfRecord(collection, id) {
   if (!r || !r.id) throw new Error('Договор недоступен');
   const filter = { contract_type: type, contract_ref_id: id };
   async function rows(name, sort, relations, scope) {
+    if (!(await crmCanRequest(name, 'list'))) return [];
     try {
-      const list = histPayload(await ctx.api.resource(name).list({ filter: scope || filter, sort: sort, appends: relations, paginate: false }));
+      const list = histPayload(await ctx.api.request({ url: name + ':list', skipNotify: true, params: {
+        filter: scope || filter, sort: sort, appends: relations, paginate: false
+      } }));
       if (!Array.isArray(list)) throw new Error('Некорректный ответ CRM');
       return list;
     } catch (error) {

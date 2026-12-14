@@ -175,15 +175,22 @@ async function whoami(token) {
   return v;
 }
 // кому включена почта: список со страницы «Настройки CRM» (crm_config, ключ mail.users); нет записи — MAIL_USERS из .env.
-// Читаем токеном самого пользователя (настройки видят все роли), не чаще раза в минуту.
+// Читаем служебной учёткой, не чаще раза в минуту.
 const cfgMail = { at: 0, list: null };
 async function refreshMailUsers(token) {
   if (Date.now() - cfgMail.at < 60000) return;
   cfgMail.at = Date.now();
   try {
-    const r = await fetch(NB_URL + '/api/crm_config:list?filter=' + encodeURIComponent(JSON.stringify({ key: 'mail.users' })), { headers: { Authorization: 'Bearer ' + token, 'X-Authenticator': 'basic' } });
-    if (!r.ok) return;   // нет коллекции или прав — остаётся прежний список
-    const j = await r.json(), row = j && j.data && j.data[0];
+    const path = 'crm_config:list?filter=' + encodeURIComponent(JSON.stringify({ key: 'mail.users' }));
+    let j;
+    if (env.NB_SERVICE_USER && env.NB_SERVICE_PASSWORD) {
+      j = await nbServiceCall(path, undefined, 'GET');
+    } else {
+      const r = await fetch(NB_URL + '/api/' + path, { headers: { Authorization: 'Bearer ' + token, 'X-Authenticator': 'basic' } });
+      if (r.ok) j = await r.json();
+    }
+    if (!j || !Array.isArray(j.data)) return;   // нет коллекции, прав или сети — остаётся прежний список
+    const row = j.data[0];
     cfgMail.list = row && Array.isArray(row.value) ? row.value.map(x => String(x).trim().toLowerCase()).filter(Boolean) : null;
   } catch (e) { /* сеть — остаётся прежний список */ }
 }
@@ -665,9 +672,9 @@ async function threadMembers(client, email, folder, uid) {
     attachments: m.attachments, important: m.important, snippet: m.snippet || '', sent: m.folder !== folder }));
 }
 
-// ---------- связь с NocoBase: служебная учётка для уведомлений в колокольчик ----------
+// ---------- связь с NocoBase: служебная учётка ----------
 let nbServiceToken = null;
-async function nbServiceCall(pathName, body) {
+async function nbServiceCall(pathName, body, method = 'POST') {
   if (!env.NB_SERVICE_USER || !env.NB_SERVICE_PASSWORD) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!nbServiceToken) {
@@ -677,9 +684,12 @@ async function nbServiceCall(pathName, body) {
       nbServiceToken = j && j.data && j.data.token;
       if (!nbServiceToken) { console.error('nocobase service sign-in failed'); return null; }
     }
-    const r = await fetch(NB_URL + '/api/' + pathName, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Authenticator': 'basic', Authorization: 'Bearer ' + nbServiceToken }, body: JSON.stringify(body) });
+    const options = { method, headers: { 'X-Authenticator': 'basic', Authorization: 'Bearer ' + nbServiceToken } };
+    if (method !== 'GET') { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
+    const r = await fetch(NB_URL + '/api/' + pathName, options);
     if (r.status === 401) { nbServiceToken = null; continue; }
     const nt = r.headers.get('x-new-token'); if (nt) nbServiceToken = nt;
+    if (method === 'GET') return r.ok ? r.json().catch(() => null) : false;
     return r.ok;
   }
   return false;

@@ -64,6 +64,8 @@ if (!document.getElementById('crm-call-style')) {
 }
 
 const RTC_ICON = {
+  speaker: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>',
+
   phone: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>',
   video: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M15 8v8H5V8h10m1-2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4V7a1 1 0 0 0-1-1z"/></svg>',
   hang: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1a1 1 0 0 1-.56.9 11.3 11.3 0 0 0-2.66 1.85 1 1 0 0 1-1.4-.02L.29 13.08a1 1 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67a1 1 0 0 1 0 1.41l-2.48 2.48a1 1 0 0 1-1.4.02 11.3 11.3 0 0 0-2.67-1.85 1 1 0 0 1-.56-.9v-3.1A15 15 0 0 0 12 9z"/></svg>',
@@ -111,15 +113,20 @@ if (!window.__crmRtc) {
   const stopFlash = function() { if (titleTimer) { clearInterval(titleTimer); titleTimer = null; document.title = titleWas || document.title; } };
 
   // ---------- медиа ----------
+  const androidAudio = function(route) {
+    if (W.crmAndroidCall) W.crmAndroidCall.postMessage(route);
+  };
+  const setSpeaker = function(c, speaker) {
+    c.speaker = speaker;
+    androidAudio(speaker ? 'speaker' : 'earpiece');
+  };
   const getMedia = async function(video) {
-    // iPhone (Safari 16.4+): режим «разговор» — звук аудиозвонка в ухо (видеозвонок — на динамик, как обычно), а не на громкую связь.
-    // Chrome на Android так не умеет (сайт не выбирает динамик) — там громкая связь, пока не подключены наушники.
     try { if (W.navigator.audioSession && !video) W.navigator.audioSession.type = 'play-and-record'; } catch (e) { /* */ }
     if (!MD || !PC) throw new Error('Браузер не поддерживает звонки' + (location.protocol !== 'https:' ? ' по http — откройте CRM по адресу https://crm.ykinvest.ru' : ''));
-    try { return await MD.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
+    try { return await MD.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
     catch (e) {
       if (video) { try { const s = await MD.getUserMedia({ audio: true, video: false }); rtcToast('Камера недоступна — звонок без видео'); return s; } catch (e2) { /* ниже */ } }
-      throw new Error(e && e.name === 'NotAllowedError' ? 'Браузер не дал доступ к микрофону — разрешите его в адресной строке (значок замка)' : 'Не найден микрофон');
+      throw new Error(e && e.name === 'NotAllowedError' ? (W.crmAndroidCall ? 'Разрешите микрофон в настройках приложения КН CRM' : 'Разрешите микрофон в настройках сайта') : 'Не найден микрофон');
     }
   };
   const iceServers = async function() {
@@ -166,14 +173,25 @@ if (!window.__crmRtc) {
     ids = (ids || []).map(Number).filter(function(x) { return x && x !== R.me; });
     if (!ids.length) return;
     Object.assign(R.names, o.names || {});
+    if (R.acquiringMedia) return;
+    R.acquiringMedia = true;
+    try {
+      await startOutgoing(ids, o);
+    } finally {
+      R.acquiringMedia = false;
+    }
+  };
+  const startOutgoing = async function(ids, o) {
     let local;
     try { local = await getMedia(!!o.video); } catch (e) { rtcToast(e.message); return; }
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    R.call = { id: id, title: o.title || '', video: !!o.video, members: [R.me].concat(ids), peers: {}, local: local, ice: await iceServers(), state: 'calling', startedAt: 0, out: true, left: {} };
+    const ice = await iceServers();
+    R.call = { id: id, title: o.title || '', video: !!o.video, members: [R.me].concat(ids), peers: {}, local: local, ice: ice, state: 'calling', startedAt: 0, out: true, left: {}, conv: o.conv || null };
+    setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
     tone('back');
     const res = await sendCall(id, ids, 'ring', { members: R.call.members, title: R.call.title, video: R.call.video, names: Object.assign({}, R.names, R.me ? { [R.me]: R.myName || '' } : {}) });
-    R.call.conv = o.conv || null;
+    if (!R.call || R.call.id !== id) return;
     const online = ids.filter(function(u) { return (res.delivered || {})[u]; });
     // CRM у человека сейчас не открыта — вызов всё равно ждёт минуту (придёт, как только откроет), потом — «пропущенный»
     if (!online.length) rtcToast((ids.length === 1 ? (R.names[ids[0]] || 'Собеседник') : 'Участники') + ' сейчас не в CRM — звоним минуту; если не ответит, увидит пропущенный звонок');
@@ -182,13 +200,35 @@ if (!window.__crmRtc) {
     }, 60000);
   };
   const accept = async function(video) {
-    const m = R.incoming; if (!m) return;
-    closeIncoming();
+    const m = R.incoming; if (!m || R.acquiringMedia) return;
+    R.acquiringMedia = true;
+    stopTone();
+    try {
+      await acceptIncoming(m, video);
+    } finally {
+      R.acquiringMedia = false;
+    }
+  };
+  const acceptIncoming = async function(m, video) {
     let local;
-    try { local = await getMedia(video); } catch (e) { rtcToast(e.message); sendCall(m.call, [m.from], 'decline'); return; }
+    try { local = await getMedia(video); } catch (e) {
+      if (R.incoming === m) {
+        closeIncoming();
+        rtcToast(e.message);
+        sendCall(m.call, [m.from], 'decline');
+      }
+      return;
+    }
+    const ice = await iceServers();
+    if (R.incoming !== m) {
+      local.getTracks().forEach(function(t) { t.stop(); });
+      return;
+    }
+    closeIncoming();
     Object.assign(R.names, (m.data && m.data.names) || {}); R.names[m.from] = m.fromName;
     const members = ((m.data && m.data.members) || [m.from, R.me]).map(Number);
-    R.call = { id: m.call, title: (m.data && m.data.title) || m.fromName, video: video, members: members, peers: {}, local: local, ice: await iceServers(), state: 'active', startedAt: 0, out: false, left: {} };
+    R.call = { id: m.call, title: (m.data && m.data.title) || m.fromName, video: video, members: members, peers: {}, local: local, ice: ice, state: 'active', startedAt: 0, out: false, left: {} };
+    setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
     sendCall(m.call, members.filter(function(u) { return u !== R.me; }), 'join', { members: members, video: video });
   };
@@ -200,6 +240,7 @@ if (!window.__crmRtc) {
     if (c.screen) c.screen.getTracks().forEach(function(t) { t.stop(); });
     stopTone(); stopFlash();
     try { if (W.navigator.audioSession) W.navigator.audioSession.type = 'auto'; } catch (e) { /* */ }
+    androidAudio('end');
     R.call = null;
     const w = document.querySelector('.rtc-win'); if (w) w.remove();
     if (note) rtcToast(note);
@@ -258,7 +299,7 @@ if (!window.__crmRtc) {
       w.addEventListener('click', function(e) {
         const b = e.target.closest && e.target.closest('[data-rtc]'); if (!b) return;
         const a = b.getAttribute('data-rtc');
-        if (a === 'hang') hangup(); else if (a === 'mic') toggleMic(); else if (a === 'cam') toggleCam(); else if (a === 'screen') toggleScreen(); else if (a === 'big') { w.classList.toggle('big'); }
+        if (a === 'hang') hangup(); else if (a === 'mic') toggleMic(); else if (a === 'speaker' && R.call) { setSpeaker(R.call, !R.call.speaker); render(); } else if (a === 'cam') toggleCam(); else if (a === 'screen') toggleScreen(); else if (a === 'big') { w.classList.toggle('big'); }
       });
       document.body.appendChild(w);
       c.tick = setInterval(function() { const t = w.querySelector('[data-rtc-time]'); if (t && R.call) t.textContent = R.call.startedAt ? dur(R.call.startedAt) : (R.call.out ? 'вызов…' : 'соединение…'); }, 1000);
@@ -276,6 +317,7 @@ if (!window.__crmRtc) {
       + '<div class="rtc-grid">' + (tiles || '<div class="rtc-msg">Все вышли</div>') + '</div>'
       + (showMe ? '<div class="rtc-me' + (c.screen ? ' screen' : '') + '"><video autoplay playsinline muted></video></div>' : '')
       + '<div class="rtc-bar"><button class="rtc-b tool' + (c.muted ? ' off' : '') + '" data-rtc="mic" title="' + (c.muted ? 'Включить микрофон' : 'Выключить микрофон') + '">' + RTC_ICON.mic + '</button>'
+      + (W.crmAndroidCall ? '<button class="rtc-b tool' + (c.speaker ? ' off' : '') + '" data-rtc="speaker" aria-label="Громкая связь" title="Громкая связь" aria-pressed="' + Boolean(c.speaker) + '">' + RTC_ICON.speaker + '</button>' : '')
       + (c.local.getVideoTracks().length ? '<button class="rtc-b tool' + (c.camOff ? ' off' : '') + '" data-rtc="cam" title="Камера">' + RTC_ICON.video + '</button>' : '')
       + (MD && MD.getDisplayMedia ? '<button class="rtc-b tool' + (c.screen ? ' off' : '') + '" data-rtc="screen" title="' + (c.screen ? 'Остановить показ экрана' : 'Показать экран') + '">' + RTC_ICON.screen + '</button>' : '')
       + '<button class="rtc-b no" data-rtc="hang" title="Завершить">' + RTC_ICON.hang + '</button></div>';
@@ -311,7 +353,8 @@ if (!window.__crmRtc) {
     if (m.fromName) R.names[m.from] = m.fromName;
     try {
       if (m.type === 'ring') {
-        if (c || R.incoming) { sendCall(m.call, [m.from], 'busy'); return; }
+        if (R.incoming && R.incoming.call === m.call) return;
+        if (c || R.incoming || R.acquiringMedia) { sendCall(m.call, [m.from], 'busy'); return; }
         showIncoming(m); return;
       }
       if (m.type === 'cancel') {
@@ -391,6 +434,7 @@ if (!window.__crmRtc) {
     }
   })();
   // закрыли или обновили страницу посреди звонка — сообщить собеседникам (keepalive переживает выгрузку страницы)
+  W.addEventListener('pagehide', function() { androidAudio('end'); });
   W.addEventListener('beforeunload', function() {
     const c = R.call; if (!c) return;
     try { fetch(BASE + '/rtc/send', { method: 'POST', keepalive: true, headers: { Authorization: 'Bearer ' + tok(), 'Content-Type': 'application/json' }, body: JSON.stringify({ to: c.members.filter(function(u) { return u !== R.me; }), type: 'hangup', call: c.id }) }); } catch (e) { /* */ }

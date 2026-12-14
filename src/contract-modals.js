@@ -530,7 +530,9 @@ function bindFileDeleteLinks(root, contractId, collectionName, onDone, relation)
         });
         if (!detached.ok) throw new Error('attachment detach failed');
         try {
-          if (relation !== 'closing_files') await fetch('/api/attachments:destroy?filterByTk=' + fileId, { method: 'POST', headers: { Authorization: 'Bearer ' + authToken() } });
+          if (relation !== 'closing_files' && await crmCanRequest('attachments', 'destroy')) {
+            await fetch('/api/attachments:destroy?filterByTk=' + fileId, { method: 'POST', headers: { Authorization: 'Bearer ' + authToken() } });
+          }
         } catch (e2) { /* best-effort, ownership scope may block this — detach still succeeded */ }
         logHistory(HIST_TYPE_BY_COLL[collectionName] || 'active', contractId, [{ action: 'file', text: 'Удалён файл: ' + fileName }]);
         try {

@@ -361,21 +361,25 @@ async function aMe() {
 }
 async function aLoad() {
   const L = function(c, p) { return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows); };
+  const optional = async function(c, params) {
+    if (!(await crmCanRequest(c, 'list'))) return [];
+    return L(c, params).catch(function() { return []; });
+  };
   const r = await Promise.all([
     L('crm_aho_routines', { sort: ['next_on'] }), L('crm_aho_articles', { sort: ['sort', 'name'] }), L('crm_aho_subs', { sort: ['next_pay_on'] }),
     L('crm_aho_expenses', { sort: ['-id'] }), L('crm_aho_poa', { sort: ['valid_until'] }), L('crm_aho_fire', { sort: ['-issued_on'] }),
     L('crm_aho_mail', { sort: ['-reg_on', '-id'] }), L('crm_aho_cars', { sort: ['name'] }), L('crm_aho_fines', { sort: ['-issued_on'] }),
-    L('crm_aho_files', { appends: ['file'], sort: ['-id'] }).catch(function() { return []; }),
+    optional('crm_aho_files', { appends: ['file'], sort: ['-id'] }),
     L('crm_legal_entities', { sort: ['sort', 'name'] }).catch(function() { return []; }),
     L('contract_objects', { sort: ['name'], fields: ['id', 'name'] }).catch(function() { return []; }),
-    L('app_settings', { filter: { name: 'aho_approver_user_id' } }).catch(function() { return []; }),
+    optional('app_settings', { filter: { name: 'aho_approver_user_id' } }),
     L('crm_skud_cards', { sort: ['skud_name'] }).catch(function() { return []; }),
     L('crm_employees', { filter: { status: { $ne: 'fired' } }, sort: ['last_name', 'first_name'], fields: ['id', 'full_name', 'last_name', 'first_name', 'position', 'department', 'work_schedule'] }).catch(function() { return []; }),
     L('crm_vacations', { filter: { end_date: { $gte: (new Date().getFullYear() - 1) + '-01-01' } }, fields: ['employee_id', 'kind', 'start_date', 'end_date'] }).catch(function() { return []; }),
-    L('app_settings', { filter: { name: { $in: ['skud_work_start', 'skud_grace_min', 'skud_synced_at', 'skud_last_event', 'skud_hidden_emps'] } } }).catch(function() { return []; }),
+    optional('app_settings', { filter: { name: { $in: ['skud_work_start', 'skud_grace_min', 'skud_synced_at', 'skud_last_event', 'skud_hidden_emps'] } } }),
     L('crm_skud_events', { filter: { day: hToday(), kind: 'card' }, fields: ['day', 'time', 'card'] }).catch(function() { return []; }),
     L('crm_skud_marks', { filter: { day: hToday() } }).catch(function() { return []; }),
-    L('crm_sick_leaves', { fields: ['employee_id', 'start_date', 'end_date'] }).catch(function() { return []; })
+    optional('crm_sick_leaves', { fields: ['employee_id', 'start_date', 'end_date'] })
   ]);
   ah.d = { routines: r[0], arts: r[1], subs: r[2], exps: r[3], poa: r[4], fire: r[5], mail: r[6], cars: r[7], fines: r[8], files: r[9], les: r[10], objects: r[11] };
   ah.approver = r[12][0] && r[12][0].value ? Number(r[12][0].value) : null;

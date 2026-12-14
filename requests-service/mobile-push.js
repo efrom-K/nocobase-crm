@@ -50,12 +50,13 @@ function openDevices(filename) {
   const register = db.prepare(`INSERT INTO devices VALUES (?, ?, ?, ?)
     ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, expires=excluded.expires,
     cursor=CASE WHEN devices.user_id=excluded.user_id THEN devices.cursor ELSE excluded.cursor END`);
+  const forUser = db.prepare('SELECT token FROM devices WHERE user_id=? AND expires>?');
   const remove = db.prepare('DELETE FROM devices WHERE token=?');
   const advance = db.prepare('UPDATE devices SET cursor=? WHERE token=? AND user_id=? AND cursor=?');
   const due = db.prepare('SELECT * FROM devices WHERE expires > ? ORDER BY cursor LIMIT 100');
   const prune = db.prepare('DELETE FROM devices WHERE expires <= ?');
   const current = db.prepare('SELECT user_id FROM devices WHERE token=?');
-  return {register, remove, advance, due, prune, current};
+  return {register, forUser, remove, advance, due, prune, current};
 }
 
 function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
@@ -68,7 +69,7 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
   const pg = new Pool({connectionString: env.MOBILE_PUSH_PG_URL, max: 1, statement_timeout: 5000,
     connectionTimeoutMillis: 5000});
   pg.on('error', () => console.error('mobile push: database connection lost'));
-  const {register, remove, advance, due, prune, current} = openDevices(filename);
+  const {register, forUser, remove, advance, due, prune, current} = openDevices(filename);
   let accessToken, refreshAt = 0, running = false;
 
   async function bearer() {
@@ -87,6 +88,27 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
     accessToken = data.access_token;
     refreshAt = Date.now() + (data.expires_in - 60) * 1000;
     return accessToken;
+  }
+
+  async function deliver(token, userId, payload, expires = Infinity) {
+    const authorization = await bearer();
+    if (current.get(token)?.user_id !== userId) return 'removed';
+    if (Date.now() >= expires) return;
+    const response = await fetch('https://fcm.googleapis.com/v1/projects/' + key.project_id + '/messages:send', {
+      method:'POST', signal:AbortSignal.timeout(10000),
+      headers:{Authorization:'Bearer '+authorization, 'Content-Type':'application/json'},
+      body:JSON.stringify({message:{token, ...payload}}),
+    });
+    if (response.ok) return;
+    const data = await response.json();
+    if (data.error?.details?.some(item => item.errorCode === 'UNREGISTERED')) {
+      if (current.get(token)?.user_id === userId) remove.run(token);
+      return 'removed';
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('FCM send failed: ' + response.status);
+    }
+    console.error('mobile push: FCM send failed:', response.status);
   }
 
   async function tick() {
@@ -109,25 +131,8 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
       deliverDevice: for (const device of devices) {
         for (const notice of byUser.get(device.user_id) || []) {
           if (Number(notice.latest) <= device.cursor) continue;
-          const authorization = await bearer();
-          if (current.get(device.token)?.user_id !== device.user_id) continue deliverDevice;
-          const response = await fetch('https://fcm.googleapis.com/v1/projects/' + key.project_id + '/messages:send', {
-            method:'POST', signal:AbortSignal.timeout(10000),
-            headers:{Authorization:'Bearer '+authorization, 'Content-Type':'application/json'},
-            body:JSON.stringify({message:{token:device.token, ...pushMessage(notice)}}),
-          });
-          const data = await response.json();
-          if (!response.ok) {
-            if (data.error?.details?.some(item => item.errorCode === 'UNREGISTERED')) {
-              if (current.get(device.token)?.user_id === device.user_id) remove.run(device.token);
-              continue deliverDevice;
-            }
-            if (response.status === 401 || response.status === 403) {
-              throw new Error('FCM send failed: ' + response.status);
-            }
-            console.error('mobile push: FCM send failed:', response.status);
-            continue deliverDevice;
-          }
+          const status = await deliver(device.token, device.user_id, pushMessage(notice));
+          if (status === 'removed') continue deliverDevice;
         }
         advance.run(upper, device.token, device.user_id, device.cursor);
       }
@@ -140,6 +145,20 @@ function createMobilePush(env, filename = '/app/knowledge/mobile-push.sqlite') {
 
   setInterval(tick, 4000).unref();
   return {
+    async call(users, notice) {
+      const now = Date.now();
+      const payload = {
+        data: {
+          rtc_kind: notice.kind, rtc_id: notice.id, rtc_expires: String(notice.expires),
+          rtc_video: notice.video ? '1' : '0',
+        },
+        android: {priority:'HIGH', ttl: Math.ceil(Math.max(0, notice.expires-now)/1000) + 's'},
+      };
+      for (const userId of new Set(users)) {
+        const devices = forUser.all(userId, now);
+        await Promise.all(devices.map(({token}) => deliver(token, userId, payload, notice.expires)));
+      }
+    },
     register(token, userId) { const now = Date.now(); register.run(token, userId, now, now+lease); },
     remove(token) { remove.run(token); },
   };

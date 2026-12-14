@@ -798,9 +798,21 @@ function rtcStream(req, res, user, origin) {
 // вызов ждёт человека до минуты: кто откроет CRM за это время — получит звонок; кто так и не ответил — «пропущенный» в колокольчик
 const rtcPending = new Map();   // callId → { from, fromName, to: Map(uid → 'ringing'|'done'), msg, timer }
 const RTC_RING_MS = 60000;
+function mobileCallPush(pr, users, kind) {
+  if (!env.CRM_CALL_PUSH_URL || (env.CRM_CALL_PUSH_SECRET || '').length < 32 || !users.length) return;
+  const notice = {kind, users, id: pr.msg.call, video: Boolean(pr.msg.data?.video), expires: pr.expires};
+  fetch(env.CRM_CALL_PUSH_URL, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+    headers: {Authorization: 'Bearer ' + env.CRM_CALL_PUSH_SECRET, 'Content-Type': 'application/json'},
+    body: JSON.stringify(notice),
+  }).then(response => {
+    if (!response.ok) console.error('mobile call push HTTP', response.status);
+  }).catch(() => console.error('mobile call push unavailable'));
+}
 function rtcFinish(callId) {
   const pr = rtcPending.get(callId); if (!pr) return;
   clearTimeout(pr.timer); rtcPending.delete(callId);
+  mobileCallPush(pr, [...pr.to].filter(([, state]) => state === 'ringing').map(([uid]) => uid), 'stop');
   for (const [uid, st] of pr.to) if (st === 'ringing') {
     rtcPush(uid, { type: 'cancel', call: callId, from: pr.from, fromName: pr.fromName });
     notifyUser(uid, 'Пропущенный звонок', pr.fromName + (pr.msg.data && pr.msg.data.video ? ' — видеозвонок' : ' — звонок'), '/admin/msgspage01');
@@ -809,15 +821,32 @@ function rtcFinish(callId) {
 function rtcSend(user, b) {
   const type = String(b.type || '');
   if (RTC_TYPES.indexOf(type) === -1) throw new ApiError(400, 'BAD_TYPE');
-  const to = uidList(b.to).filter(function(x) { return x !== Number(user.userId); }).slice(0, 20);
-  const call = String(b.call || '').slice(0, 64);
-  if (!call) throw new ApiError(400, 'NO_CALL');
-  const msg = { type: type, call: call, from: Number(user.userId), fromName: user.name, data: b.data == null ? null : b.data };
+  const me = Number(user.userId);
+  const to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me).slice(0, 20);
+  const call = String(b.call || '');
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(call)) throw new ApiError(400, 'BAD_CALL');
+  const pr = rtcPending.get(call);
+  if (type === 'ring') {
+    if (pr) return {delivered: {}};
+    if ([...rtcPending.values()].some(pending => pending.from === me)) throw new ApiError(429, 'CALL_PENDING');
+  }
+  const msg = { type: type, call: call, from: me, fromName: user.name, data: b.data == null ? null : b.data };
   const delivered = {};
   to.forEach(function(u) { delivered[u] = rtcPush(u, msg); });
-  const me = Number(user.userId), pr = rtcPending.get(call);
-  if (type === 'ring') rtcPending.set(call, { from: me, fromName: user.name, to: new Map(to.map(function(u) { return [u, 'ringing']; })), msg: msg, timer: setTimeout(function() { rtcFinish(call); }, RTC_RING_MS) });
-  else if (pr && (type === 'join' || type === 'decline' || type === 'busy') && pr.to.has(me)) { pr.to.set(me, 'done'); if ([...pr.to.values()].every(function(x) { return x === 'done'; })) { clearTimeout(pr.timer); rtcPending.delete(call); } }
+  if (type === 'ring') {
+    const expires = Date.now() + RTC_RING_MS;
+    const pending = {from: me, fromName: user.name, to: new Map(to.map(u => [u, 'ringing'])),
+      msg, expires, timer: setTimeout(() => rtcFinish(call), RTC_RING_MS)};
+    rtcPending.set(call, pending);
+    mobileCallPush(pending, to, 'ring');
+  } else if (pr && ['join', 'decline', 'busy'].includes(type) && pr.to.get(me) === 'ringing') {
+    pr.to.set(me, 'done');
+    mobileCallPush(pr, [me], 'stop');
+    if ([...pr.to.values()].every(state => state === 'done')) {
+      clearTimeout(pr.timer);
+      rtcPending.delete(call);
+    }
+  }
   else if (pr && pr.from === me && (type === 'cancel' || type === 'hangup')) rtcFinish(call);
   return { delivered: delivered };
 }

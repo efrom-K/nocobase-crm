@@ -517,6 +517,23 @@ http.createServer(async (req, res) => {
     if (p.startsWith('/portal/api/')) return await portal(req, res, p, origin);
     const cookie = p === '/write-access-check' && String(req.headers.cookie || '').match(/(?:^|;\s*)nb_auth_token_main=([^;]+)/);
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || (cookie ? decodeURIComponent(cookie[1]) : '');
+    if (p === '/mobile-push/call' && req.method === 'POST') {
+      const secret = env.CRM_CALL_PUSH_SECRET || '';
+      const digest = value => crypto.createHash('sha256').update(value).digest();
+      if (secret.length < 32 || !crypto.timingSafeEqual(digest(token), digest(secret))) {
+        throw new ApiError(403, 'Доступ запрещён');
+      }
+      if (!mobilePush) throw new ApiError(503, 'Системные уведомления пока недоступны');
+      const body = await readJson(req, 4096);
+      if (!['ring', 'stop'].includes(body?.kind) || typeof body.id !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,64}$/.test(body.id) || !Array.isArray(body.users) ||
+          body.users.length > 20 || !body.users.every(id => Number.isSafeInteger(id) && id > 0) ||
+          !Number.isSafeInteger(body.expires) || body.expires > Date.now() + 65000) {
+        throw new ApiError(400, 'Неверное событие вызова');
+      }
+      if (body.expires > Date.now()) await mobilePush.call(body.users, body);
+      return send(res, 200, {ok:true}, origin);
+    }
     if (p === '/mobile-push/device' && ['PUT', 'DELETE'].includes(req.method)) {
       if (!mobilePush) throw new ApiError(503, 'Системные уведомления пока недоступны');
       const user = req.method === 'PUT' ? await whoami(token) : null;

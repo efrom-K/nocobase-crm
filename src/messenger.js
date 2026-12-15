@@ -366,7 +366,8 @@ function injectStyle() {
     .msgr-ticks.read .t2 { display:inline-flex; color:#7fd3ff; }
     .msgr-msg-row.own .msgr-bubble .msgr-time { opacity:.85; }
     .msgr-composer { border-top:1px solid #dfe3ec; padding:10px 14px; display:flex; gap:9px; align-items:flex-end; background:#fff; }
-    .msgr-composer textarea { flex:1; resize:none; border:1px solid #dfe3ec; border-radius:14px; padding:9px 14px; font-size:13.5px; font-family:inherit; outline:none; height:38px; max-height:110px; background:#f3f5f9; transition:border-color .15s; }
+    .msgr-composer textarea { box-sizing:border-box; min-width:0; flex:1; resize:none; border:1px solid #dfe3ec; border-radius:14px; padding:9px 14px; font-size:13.5px; font-family:inherit; outline:none; height:38px; max-height:110px; background:#f3f5f9; transition:border-color .15s; }
+    .msgr-tools { display:contents; }
     .msgr-composer textarea:focus { border-color:#1c2d58; background:#fff; }
     .msgr-send-btn { width:38px; height:38px; border-radius:50%; background:#1c2d58; border:none; color:#fff; cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; box-shadow:0 3px 10px rgba(28,45,88,.35); transition:transform .12s; }
     .msgr-send-btn:not(:disabled):hover { background:#2f4a8a; }
@@ -393,12 +394,16 @@ function injectStyle() {
       .msgr-chat-close { width:40px; height:40px; font-size:24px; }
       .msgr-thread { padding:10px 10px 6px; }
       .msgr-bubble { max-width:84%; font-size:15px; }
-      .msgr-composer { padding:8px 8px calc(8px + env(safe-area-inset-bottom)); }
-      .msgr-composer textarea { min-height:42px; padding:10px 14px; }
-      .msgr-attach-btn, .msgr-send-btn { width:42px; height:42px; }
+      .msgr-composer { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:5px 8px; padding:7px 10px calc(7px + env(safe-area-inset-bottom)); }
+      .msgr-composer textarea { grid-area:1 / 1 / 2 / -1; width:100%; min-height:48px; max-height:clamp(48px, calc(var(--crm-vvh, 100dvh) * .28), 110px); padding:11px 16px; border-radius:24px; font-size:16px; line-height:24px; }
+      .msgr-composer textarea::placeholder { color:#657083; opacity:1; }
+      .msgr-composer .msgr-attach-btn { grid-area:2 / 1; }
+      .msgr-composer .msgr-tools { grid-area:2 / 2; display:flex; justify-content:flex-end; align-items:center; gap:4px; }
+      .msgr-composer .msgr-tools button, .msgr-composer .msgr-attach-btn { width:44px; height:44px; }
+      .msgr-composer .msgr-send-btn { box-shadow:none; }
       .msgr-modal-box { width:100%; max-width:none; top:auto; bottom:0; left:0; transform:none; border-radius:14px 14px 0 0; max-height:85vh; }
       .msgr-modal-box.open { transform:none; }
-      .msgr-stk-panel { left:6px; right:6px; width:auto; }
+      .msgr-composer .msgr-stk-panel { left:6px; right:6px; width:auto; height:min(380px, 42dvh); }
     }
     /* шапка панели «Информация» как в Telegram: фото, название (у группы — правка и смена фото), статус собеседника */
     .msgr-hero { padding:20px 16px 14px; text-align:center; border-bottom:1px solid #dfe3ec; background:#fff; }
@@ -466,7 +471,7 @@ function injectStyle() {
     .msgr-stk-btn { width:38px; height:38px; border-radius:50%; background:none; border:none; color:#5b6478; cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
     .msgr-stk-btn:hover, .msgr-stk-btn.on { color:#2f4a8a; background:#eef2f9; }
     .msgr-chat-main { position:relative; }
-    .msgr-stk-panel { position:absolute; right:12px; bottom:64px; width:380px; height:380px; background:#fff; border-radius:16px; box-shadow:0 12px 40px rgba(0,0,0,.22); z-index:5;
+    .msgr-stk-panel { position:absolute; right:12px; bottom:calc(100% + 6px); width:380px; height:380px; background:#fff; border-radius:16px; box-shadow:0 12px 40px rgba(0,0,0,.22); z-index:5;
       display:flex; flex-direction:column; overflow:hidden; animation:msgrStk .16s ease-out; }
     @keyframes msgrStk { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
     .msgr-stk-tabs { display:flex; gap:4px; padding:8px; border-bottom:1px solid #dfe3ec; overflow-x:auto; flex:none; }
@@ -765,10 +770,12 @@ async function openChatWindow(rootPage, convId) {
       '<div class="msgr-composer">' +
         '<input type="file" id="msgr-file-input" style="display:none">' +
         '<button class="msgr-attach-btn" id="msgr-attach-btn" title="Прикрепить файл"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>' +
-        '<textarea id="msgr-input" placeholder="Написать сообщение…" rows="1"></textarea>' +
+        '<textarea id="msgr-input" aria-label="Сообщение" placeholder="Написать сообщение…" rows="1"></textarea>' +
+        '<div class="msgr-tools">' +
         '<button class="msgr-stk-btn" id="msgr-stk-btn" title="Стикеры"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z" fill="none"/><path d="M15 21v-4a2 2 0 0 1 2-2h4"/><path d="M8 13s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg></button>' +
         '<button class="msgr-rec-btn" id="msgr-rec-btn"></button>' +
         '<button class="msgr-send-btn" id="msgr-send-btn" title="Отправить"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M2.5 21.5L23 12 2.5 2.5 2.5 10 17 12 2.5 14z"/></svg></button>' +
+        '</div>' +
       '</div>' +
     '</div>' +
     '<div class="msgr-info-panel" id="msgr-info-panel"></div>';
@@ -794,7 +801,7 @@ async function openChatWindow(rootPage, convId) {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   textarea.addEventListener('keydown', function (e) {
     // на телефоне Enter — новая строка (как в мессенджерах), отправка — кнопкой
-    if (e.key === 'Enter' && !e.shiftKey && !touch) { e.preventDefault(); sendMessage(rootPage, win, convId); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); sendMessage(rootPage, win, convId); }
   });
   // нажатие «Отправить» не забирает фокус у поля — клавиатура телефона не прячется после каждого сообщения
   sendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); });
@@ -804,8 +811,8 @@ async function openChatWindow(rootPage, convId) {
     window.visualViewport.addEventListener('resize', keep);
   }
   textarea.addEventListener('input', function () {
-    textarea.style.height = '38px';
-    textarea.style.height = Math.min(textarea.scrollHeight, 110) + 'px';
+    textarea.style.height = '';
+    textarea.style.height = (textarea.scrollHeight + 2) + 'px';
   });
   // на телефоне не открываем клавиатуру сама по себе — она закрывала бы переписку
   if (!touch) textarea.focus();
@@ -1173,7 +1180,7 @@ async function toggleStickers(rootPage, win, convId) {
     });
   };
   draw();
-  win.querySelector('.msgr-chat-main').appendChild(panel);
+  win.querySelector('.msgr-composer').appendChild(panel);
   panel.addEventListener('click', function (e) { e.stopPropagation(); });
   const away = function (e) { if (!panel.isConnected) { document.removeEventListener('mousedown', away, true); return; } if (!panel.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { panel.remove(); btn.classList.remove('on'); document.removeEventListener('mousedown', away, true); } };
   document.addEventListener('mousedown', away, true);
@@ -1492,7 +1499,7 @@ async function sendFile(rootPage, win, convId, file) {
     const textarea = win.querySelector('#msgr-input');
     const caption = textarea.value.trim();
     await createChatMessage(win, convId, caption, att.id);
-    textarea.value = ''; textarea.style.height = '38px';
+    textarea.value = ''; textarea.style.height = '';
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
@@ -1513,7 +1520,7 @@ async function sendMessage(rootPage, win, convId) {
   try {
     await createChatMessage(win, convId, text);
     textarea.value = '';
-    textarea.style.height = '38px';
+    textarea.style.height = '';
     await loadAndRenderMessages(win, convId);
     await loadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));

@@ -520,14 +520,31 @@ async function loadMyConversations() {
   const meId = state.currentUser.id;
   const { conversations, members: allMembers, messages: msgs } = await messengerRequest('read', {});
 
+  const lastReadByConv = new Map(conversations.map(function (c) {
+    const mem = c.membership;
+    return [mem.conversation_id, mem.last_read_at ? Date.parse(mem.last_read_at) : 0];
+  }));
   const lastMsgByConv = {};
-  msgs.forEach(function (m) {
-    if (!lastMsgByConv[m.conversation_id]) lastMsgByConv[m.conversation_id] = m;
-  });
+  const unreadByConv = new Map();
+  for (const msg of msgs) {
+    const cid = msg.conversation_id;
+    if (!lastMsgByConv[cid]) lastMsgByConv[cid] = msg;
+    if (msg.author_id !== meId && Date.parse(msg.created_at) > lastReadByConv.get(cid)) {
+      unreadByConv.set(cid, (unreadByConv.get(cid) || 0) + 1);
+    }
+  }
+
+  const membersByConv = new Map();
+  for (const member of allMembers) {
+    const cid = member.conversation_id;
+    if (!membersByConv.has(cid)) membersByConv.set(cid, []);
+    membersByConv.get(cid).push(member);
+  }
 
   state.conversations = conversations.map(function (conv) {
     const mem = conv.membership;
-    const members = allMembers.filter(function (x) { return x.conversation_id === mem.conversation_id; });
+    const cid = mem.conversation_id;
+    const members = membersByConv.get(cid) || [];
     const others = members.filter(function (x) { return x.user_id !== meId; });
     let title;
     if (conv.is_group) {
@@ -535,21 +552,16 @@ async function loadMyConversations() {
     } else {
       title = others.length ? userLabel(others[0].user) : 'Личный чат';
     }
-    const last = lastMsgByConv[mem.conversation_id];
-    const lastReadAt = mem.last_read_at ? new Date(mem.last_read_at) : new Date(0);
-    const unread = msgs.filter(function (m) {
-      return m.conversation_id === mem.conversation_id && m.author_id !== meId && new Date(m.created_at) > lastReadAt;
-    }).length;
     return {
-      id: mem.conversation_id,
+      id: cid,
       title: title,
       is_group: conv.is_group,
       photo: conv.avatar ? conv.avatar.url : null,
       members: members,
       others: others,
-      lastMessage: last,
+      lastMessage: lastMsgByConv[cid],
       lastReadAt: mem.last_read_at,
-      unread: unread
+      unread: unreadByConv.get(cid) || 0
     };
   }).sort(function (a, b) {
     const ta = a.lastMessage ? new Date(a.lastMessage.created_at).getTime() : 0;

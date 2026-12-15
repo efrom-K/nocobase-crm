@@ -65,6 +65,18 @@ async function nb(method, pathName, body, includeMeta = false) {   // запро
 const q = (o) => encodeURIComponent(JSON.stringify(o));
 const list = (coll, params) => nb('GET', coll + ':list?paginate=false' + (params || ''));
 const taskAction = require('./tasks').createTaskActions({nb, list, q, ApiError});
+let meetings;
+function meetingStore() {
+  if (!meetings) meetings = require('./meetings').createMeetings({
+    file: env.MEETINGS_DB || '/app/knowledge/meetings.sqlite', nb, list, q, ApiError
+  });
+  return meetings;
+}
+setInterval(async () => {
+  try { await meetingStore().deliver(); }
+  catch (error) { console.error('meeting notices unavailable', error.code || error.name); }
+}, 15000).unref();
+
 const messengerDb = env.MOBILE_PUSH_PG_URL && new (require('pg').Pool)({
   connectionString: env.MOBILE_PUSH_PG_URL, max: 2, statement_timeout: 5000, connectionTimeoutMillis: 5000
 });
@@ -547,7 +559,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p === '/object-person' || p === '/portal-link');
+    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p === '/registry/requisites' && req.method === 'POST') {
       limit('registry-requisites:' + user.id, 60, 60000);
@@ -751,6 +763,22 @@ http.createServer(async (req, res) => {
         return j.data;
       });
       return send(res, 200, route, origin);
+    }
+    if (p === '/meetings' && req.method === 'GET') {
+      limit('meetings-read:' + user.id, 120, 60000);
+      return send(res, 200, await meetingStore().read(user, new URL(req.url, 'http://x').searchParams), origin);
+    }
+    if (p === '/meetings' && req.method === 'POST') {
+      limit('meetings-write:' + user.id, 30, 60000);
+      const values = await readJson(req, 50000);
+      return send(res, 200, await meetingStore().action(user, values, async task => {
+        const response = await fetch(NB_URL + '/api/crm_tasks:create', {
+          method: 'POST', headers: {'Content-Type': 'application/json', 'X-Authenticator': 'basic', Authorization: 'Bearer ' + token},
+          body: JSON.stringify(task), signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) throw new ApiError(response.status === 403 ? 403 : 502, 'CRM не разрешила создать задачу');
+        return (await response.json()).data;
+      }), origin);
     }
     if (p === '/task-action' && req.method === 'POST') return send(res, 200, await taskAction(user, await readJson(req)), origin);
     if (p === '/acts' && req.method === 'GET') return send(res, 200, await acts(user), origin);

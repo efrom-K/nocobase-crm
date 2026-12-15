@@ -87,6 +87,8 @@ jobs:
           PGUSER: postgres
           PGDATABASE: postgres
           PGPASSWORD: postgres
+      - name: Meeting calendar permissions and lifecycle
+        run: node --test tests/crm_meetings.test.js
       - name: Contract document closing
         run: |
           python3 tests/contract_closing_test.py

@@ -1,0 +1,243 @@
+'use strict';
+
+const {DatabaseSync} = require('node:sqlite');
+
+const PAGE = '/admin/meetpage01';
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const DAY_MS = 86400000;
+
+function dateValue(value) {
+  const ms = DAY.test(value || '') ? Date.parse(value + 'T00:00:00Z') : NaN;
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value ? ms : NaN;
+}
+
+function monthlyDate(start, offset) {
+  const [year, month, day] = start.split('-').map(Number);
+  const end = new Date(Date.UTC(year, month + offset, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month - 1 + offset, Math.min(day, end))).toISOString().slice(0, 10);
+}
+
+function createMeetings({file, nb, list, q, ApiError}) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS meeting (
+      id INTEGER PRIMARY KEY, series INTEGER, organizer INTEGER NOT NULL, organizer_name TEXT NOT NULL,
+      day TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, title TEXT NOT NULL, place TEXT NOT NULL,
+      agenda TEXT NOT NULL, progress TEXT NOT NULL DEFAULT '', decisions TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'planned'
+    );
+    CREATE INDEX IF NOT EXISTS meeting_day_idx ON meeting(day);
+    CREATE TABLE IF NOT EXISTS meeting_person (
+      meeting_id INTEGER REFERENCES meeting(id), user_id INTEGER, name TEXT NOT NULL,
+      response TEXT NOT NULL DEFAULT 'pending', present INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (meeting_id,user_id)
+    );
+    CREATE INDEX IF NOT EXISTS meeting_person_user_idx ON meeting_person(user_id, meeting_id);
+    CREATE TABLE IF NOT EXISTS meeting_entry (
+      id INTEGER PRIMARY KEY, meeting_id INTEGER REFERENCES meeting(id), author TEXT NOT NULL,
+      body TEXT NOT NULL, created TEXT NOT NULL, task_id INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS meeting_entry_meeting_idx ON meeting_entry(meeting_id,id);
+    CREATE TABLE IF NOT EXISTS meeting_notice (
+      id INTEGER PRIMARY KEY, meeting_id INTEGER REFERENCES meeting(id), user_id INTEGER NOT NULL,
+      title TEXT NOT NULL, body TEXT NOT NULL, due INTEGER NOT NULL, reminder INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS meeting_notice_due_idx ON meeting_notice(due);
+  `);
+  const query = sql => db.prepare(sql);
+  const fail = (status, message) => { throw new ApiError(status, message); };
+  const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+  const canCreate = user => user.isDirector && !user.readOnly && !user.crmReadOnly;
+  const canWrite = user => !user.readOnly && !user.crmReadOnly;
+  const canManage = (user, meeting) => canCreate(user) && Number(user.id) === meeting.organizer;
+  function text(value, max, required = false) {
+    if (typeof value !== 'string' || value.length > max || (required && !value.trim())) fail(400, 'Проверьте заполнение полей');
+    return value.trim();
+  }
+  function transaction(work) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const people = meetingId => query('SELECT user_id,name,response,present FROM meeting_person WHERE meeting_id=? ORDER BY name').all(meetingId);
+  function visible(user, meetingId) {
+    const meeting = query(`SELECT m.* FROM meeting m WHERE m.id=? AND (m.organizer=? OR EXISTS
+      (SELECT 1 FROM meeting_person p WHERE p.meeting_id=m.id AND p.user_id=?))`).get(id(meetingId), Number(user.id), Number(user.id));
+    if (!meeting) fail(404, 'Совещание не найдено');
+    return meeting;
+  }
+  function enqueue(meeting, ids, title, body, due = Date.now(), reminder = 0) {
+    const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder) VALUES (?,?,?,?,?,?)');
+    for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder);
+  }
+  function detail(user, meetingId) {
+    const meeting = visible(user, meetingId);
+    return {
+      meeting, people: people(meeting.id), canManage: canManage(user, meeting), canWrite: canWrite(user),
+      entries: query(`SELECT * FROM (SELECT id,author,body,created,task_id FROM meeting_entry
+        WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id`).all(meeting.id)
+    };
+  }
+  async function create(user, input) {
+    if (!canCreate(user)) fail(403, 'Назначать совещания может директор');
+    const title = text(input.title, 180, true), place = text(input.place || '', 500), agenda = text(input.agenda || '', 8000);
+    const {day, start, end} = input;
+    const count = input.months == null ? 1 : Number(input.months);
+    if (!Number.isFinite(dateValue(day)) || !TIME.test(start || '') || !TIME.test(end || '') || start >= end ||
+        !Number.isInteger(count) || count < 1 || count > 24) fail(400, 'Проверьте дату, время и число повторений');
+    if (Date.parse(day + 'T' + start + ':00+03:00') <= Date.now()) fail(400, 'Выберите время в будущем');
+    if (!Array.isArray(input.people) || !input.people.length || input.people.length > 50 || input.people.some(value => !id(value))) {
+      fail(400, 'Выберите от одного до 50 участников');
+    }
+    const ids = [...new Set(input.people.map(id))].filter(value => value !== Number(user.id));
+    if (!ids.length) fail(400, 'Выберите хотя бы одного приглашённого');
+    const users = await list('users', '&fields=id,nickname,username&filter=' + q({id: {$in: ids}}));
+    if (!Array.isArray(users) || users.length !== ids.length) fail(400, 'Один из участников недоступен');
+    return transaction(() => {
+      let first;
+      for (let offset = 0; offset < count; offset++) {
+        const occurrence = monthlyDate(day, offset);
+        const result = query(`INSERT INTO meeting(series,organizer,organizer_name,day,start,end,title,place,agenda)
+          VALUES (?,?,?,?,?,?,?,?,?)`).run(count > 1 ? first || null : null, Number(user.id), user.name, occurrence, start, end, title, place, agenda);
+        const meeting = {id: Number(result.lastInsertRowid)};
+        if (!first) {
+          first = meeting.id;
+          if (count > 1) query('UPDATE meeting SET series=? WHERE id=?').run(first, first);
+          enqueue(meeting, ids, count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title + ' · ' + occurrence + ' ' + start + ' МСК');
+        }
+        const add = query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)');
+        for (const person of users) add.run(meeting.id, id(person.id), person.nickname || person.username || '#' + person.id);
+        const remindAt = Date.parse(occurrence + 'T' + start + ':00+03:00') - 30 * 60000;
+        if (remindAt > Date.now()) enqueue(meeting, [...ids, Number(user.id)], 'Совещание через 30 минут', title + ' · ' + start + ' МСК', remindAt, 1);
+      }
+      return {id: first};
+    });
+  }
+  async function action(user, input, createTask) {
+    if (!input || typeof input !== 'object') fail(400, 'Некорректный запрос');
+    if (!canWrite(user)) fail(403, 'Доступ только для чтения');
+    if (input.action === 'create') return create(user, input);
+    const meeting = visible(user, input.id);
+    const actor = Number(user.id);
+    const roster = people(meeting.id);
+    const addEntry = (body, taskId = null) => query('INSERT INTO meeting_entry(meeting_id,author,body,created,task_id) VALUES (?,?,?,?,?)')
+      .run(meeting.id, user.name, body, new Date().toISOString(), taskId);
+    if (input.action === 'comment') {
+      const body = text(input.body, 8000, true);
+      transaction(() => {
+        addEntry(body);
+        enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor),
+          'Обсуждение совещания', meeting.title + ' · ' + user.name + ': ' + body.slice(0, 200));
+      });
+    } else if (input.action === 'response') {
+      if (!['yes', 'no', 'maybe'].includes(input.response) || meeting.status !== 'planned') fail(400, 'Ответ недоступен');
+      if (!query('UPDATE meeting_person SET response=? WHERE meeting_id=? AND user_id=?').run(input.response, meeting.id, actor).changes) {
+        fail(403, 'Ответить могут приглашённые');
+      }
+    } else {
+      if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор');
+      if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
+      if (input.action === 'protocol') {
+        const progress = text(input.progress || '', 8000), decisions = text(input.decisions || '', 8000);
+        if (!Array.isArray(input.present) || input.present.length > 50 || input.present.some(value => !roster.some(person => person.user_id === id(value)))) {
+          fail(400, 'Проверьте список присутствовавших');
+        }
+        transaction(() => {
+          query("UPDATE meeting SET progress=?,decisions=?,status='done' WHERE id=?").run(progress, decisions, meeting.id);
+          const update = query('UPDATE meeting_person SET present=? WHERE meeting_id=? AND user_id=?');
+          for (const person of roster) update.run(Number(input.present.some(value => id(value) === person.user_id)), meeting.id, person.user_id);
+          query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(meeting.id);
+          if (meeting.status !== 'done' || progress !== meeting.progress || decisions !== meeting.decisions) {
+            enqueue(meeting, roster.map(person => person.user_id), 'Итоги совещания', meeting.title);
+          }
+        });
+      } else if (input.action === 'cancel') {
+        if (meeting.status !== 'planned') fail(409, 'Совещание уже проведено');
+        transaction(() => {
+          const occurrences = input.series === true && meeting.series ? query(`SELECT id FROM meeting WHERE series=? AND organizer=?
+            AND day>=? AND status='planned'`).all(meeting.series, actor, meeting.day) : [meeting];
+          for (const occurrence of occurrences) {
+            query("UPDATE meeting SET status='cancelled' WHERE id=?").run(occurrence.id);
+            query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(occurrence.id);
+          }
+          enqueue(meeting, roster.map(person => person.user_id), 'Совещание отменено',
+            meeting.title + (input.series === true && meeting.series ? ' · вся серия с ' : ' · ') + meeting.day);
+        });
+      } else if (input.action === 'task') {
+        const person = roster.find(row => row.user_id === id(input.person) && row.present);
+        if (!person || meeting.status !== 'done') fail(400, 'Сначала отметьте присутствовавших в протоколе');
+        const title = text(input.title, 180, true), due = input.due || null;
+        if (due && !Number.isFinite(dateValue(due))) fail(400, 'Проверьте срок задачи');
+        const task = await createTask({
+          title, description: 'По итогам совещания «' + meeting.title + '» · ' + meeting.day + '\n' + PAGE + '?meeting=' + meeting.id,
+          kind: 'Общая', urgency: 'normal', due_date: due, status: 'new', due_moved: 0, source: 'crm',
+          author_id: actor, author_name: user.name, controller_id: actor, controller_name: user.name,
+          executor_id: person.user_id, executor_name: person.name
+        });
+        if (!id(task?.id)) fail(502, 'CRM не вернула номер задачи');
+        await nb('POST', 'crm_task_events:create', {
+          task_id: task.id, author_id: actor, author_name: user.name, kind: 'create',
+          text: 'Поставил задачу по итогам совещания «' + meeting.title + '»'
+        }).catch(() => console.error('meeting task history unavailable'));
+        transaction(() => {
+          addEntry('Задача для ' + person.name + ': ' + title, task.id);
+          enqueue(meeting, [person.user_id], 'Задача по совещанию', title);
+        });
+      } else {
+        fail(400, 'Неизвестное действие');
+      }
+    }
+    return detail(user, meeting.id);
+  }
+  async function read(user, params) {
+    if (params.get('id')) return detail(user, params.get('id'));
+    if (params.has('people')) {
+      if (!canCreate(user)) fail(403, 'Список участников доступен директору');
+      const users = await list('users', '&fields=id,nickname,username');
+      return {people: users.filter(person => Number(person.id) !== Number(user.id)).map(person => ({
+        id: person.id, name: person.nickname || person.username || '#' + person.id
+      })).sort((a, b) => a.name.localeCompare(b.name, 'ru'))};
+    }
+    const from = params.get('from'), to = params.get('to');
+    const span = dateValue(to) - dateValue(from);
+    if (!Number.isFinite(span) || span < 0 || span > 760 * DAY_MS) fail(400, 'Некорректный период');
+    const rows = query(`SELECT m.id,m.series,m.day,m.start,m.end,m.title,m.place,m.status,p.response,m.organizer=?
+      AS organized FROM meeting m LEFT JOIN meeting_person p ON p.meeting_id=m.id AND p.user_id=?
+      WHERE m.day BETWEEN ? AND ? AND (m.organizer=? OR p.user_id IS NOT NULL) ORDER BY m.day,m.start,m.id`)
+      .all(Number(user.id), Number(user.id), from, to, Number(user.id));
+    return {meetings: rows, canCreate: canCreate(user)};
+  }
+  let sending = false;
+  async function deliver() {
+    if (sending) return;
+    sending = true;
+    try {
+      const notices = query(`SELECT n.* FROM meeting_notice n JOIN meeting m ON m.id=n.meeting_id
+        WHERE n.due<=? ORDER BY n.due,n.id LIMIT 50`).all(Date.now());
+      for (const notice of notices) {
+        if (!query('SELECT id FROM meeting_notice WHERE id=?').get(notice.id)) continue;
+        try {
+          await nb('POST', 'task_notifications:create', {
+            user_id: notice.user_id, title: notice.title, text: notice.body,
+            url: PAGE + '?meeting=' + notice.meeting_id
+          });
+          query('DELETE FROM meeting_notice WHERE id=?').run(notice.id);
+        } catch (error) {
+          query('UPDATE meeting_notice SET due=? WHERE id=?').run(Date.now() + 60000, notice.id);
+        }
+      }
+    } finally { sending = false; }
+  }
+  return {read, action, deliver};
+}
+module.exports = {createMeetings, monthlyDate};

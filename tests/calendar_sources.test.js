@@ -44,7 +44,7 @@ const context = {
     {id:9, status:4, due:'2099-01-01'},
   ]}}),
 };
-const app = vm.runInNewContext(source('_crm-permissions.js') + source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible, cRender})', context);
+const app = vm.runInNewContext(source('_crm-calendar-view.js') + source('_crm-permissions.js') + source('_crm-object-request-visibility.js') + calendar + '\n({cLoad, cal, cVisible, cRender})', context);
 (async () => {
   await app.cLoad();
   assert.equal(app.cal.mine, true);
@@ -80,3 +80,34 @@ const app = vm.runInNewContext(source('_crm-permissions.js') + source('_crm-obje
   assert.ok(!calls.includes('rental_contracts'));
   assert.ok(!app.cal.avail.contracts);
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+const meetingContent = {};
+const meetingButtons = ['agenda', 'month'].map(view => ({
+  dataset: {view}, classList: {toggle() {}}, setAttribute() {},
+}));
+const meetingRoot = {
+  querySelector(selector) { return selector === '[data-meeting-content]' ? meetingContent : {}; },
+  querySelectorAll() { return meetingButtons; },
+};
+let meetingShell;
+const meetingSource = source('crm-meetings.js').split("mt.addEventListener('click'")[0];
+const meetingApp = vm.runInNewContext(source('_crm-calendar-view.js') + meetingSource
+  + '\n({mtState, mtRender})', {
+  ctx: {element: {querySelector: () => meetingRoot}, render: html => { meetingShell = html; }},
+  document: {getElementById: () => true},
+});
+Object.assign(meetingApp.mtState, {month: '2099-01', day: '2099-01-01', meetings: [
+  {id: 77, day: '2099-01-01', title: 'План <январь>', start: '11:00', end: '12:00', status: 'planned'},
+]});
+meetingApp.mtRender();
+assert.match(meetingShell, /class="cal-head"/);
+assert.match(meetingShell, /Ближайшие/);
+assert.match(meetingContent.innerHTML, /class="cal-grid"/);
+assert.match(meetingContent.innerHTML, /class="cal-cell sel"/);
+assert.match(meetingContent.innerHTML, /class="cal-dot"[^>]*>План &lt;январь&gt;/);
+assert.match(meetingContent.innerHTML, /class="cal-day cal-month-day"/);
+assert.match(meetingContent.innerHTML, /data-meeting="77"/);
+meetingApp.mtState.view = 'agenda';
+meetingApp.mtRender();
+assert.match(meetingContent.innerHTML, /class="cal-days"/);
+assert.doesNotMatch(meetingContent.innerHTML, /class="cal-grid"/);

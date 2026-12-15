@@ -11,7 +11,7 @@ const resource = {
 const context = {
   ctx: { render() {}, model: { flowEngine: {} } }, window: {}, localStorage: { getItem() {} },
   location: { pathname: '/admin' }, setInterval() {}, clearInterval() {},
-  colTable: () => ({ resource }),
+  colTable: () => ({ resource }), paintNotifRows() {},
   document: {
     querySelectorAll: () => [],
     querySelector: selector => ({ closest: () => ({ style: cards[selector] = {} }) }),

@@ -40,10 +40,14 @@ if (!window.__crmVV) {
   if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); } else window.addEventListener('resize', fit);
 }
 // подписи для таблиц-карточек: название столбца → data-l у ячейки (строки пересоздаются при листании и сортировке — поэтому опрос)
+// на телефоне таблицы-карточки переключаются вкладками реестра через style.display —
+// перекрашиваем только видимую таблицу, скрытые (display:none) на экране не отрисуются и не читаются.
 if (!window.__crmMTables) {
   window.__crmMTables = setInterval(function() {
     if (window.innerWidth > 700) return;
     document.querySelectorAll('.ant-layout-content .ant-table').forEach(function(t) {
+      const card = t.closest('.ant-card');
+      if (card && card.style.display === 'none') return;   // таблица скрыта вкладкой
       const heads = Array.prototype.map.call(t.querySelectorAll('thead th'), function(th) { return (th.textContent || '').trim().replace(/, квадратных метров$/, ', м²').replace(/^(Статус|Сумма) договора$/, '$1').replace(/^Дата заключения договора$/, 'Заключён').replace(/^Дата расторжения договора$/, 'Расторжение'); });
       t.querySelectorAll('tbody > tr.ant-table-row').forEach(function(tr) {
         let first = true;

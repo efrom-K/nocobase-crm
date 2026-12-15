@@ -13,6 +13,14 @@ function nbSessionAlive() {
 }
 window.__cmEngine = ctx.model.flowEngine;
 
+// вкладки реестра спрятаны через style.display (applyVisibility) — сразу видно, какая таблица сейчас на экране.
+// Периодическая перекраска строк (уведомления и «Доп. расчёты сверху») работает только по этой таблице:
+// строки невидимых таблиц невидимому пользователю незачем, а опрос шёл на все три сразу.
+function cmVisibleUid() {
+  const uid = window.__cmRegistryTableUid(window.__activeRegistryTable || TABLES[0]);
+  return TABLES.indexOf(uid) !== -1 ? uid : null;
+}
+
 ctx.render('<div class="cm-reg-navigation"><div id="registry-local-tabs" role="group" aria-label="Разделы реестра"><div class="registry-local-tab ant-tabs-tab ant-tabs-tab-active" data-table="ozazmpm4o4v" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Активные</div></div><div class="registry-local-tab ant-tabs-tab" data-table="formtbl000001" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Формирующиеся</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-closing-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Завершение документов · …</div></div><div class="registry-local-tab ant-tabs-tab" data-table="ipb7gfluldk" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Архив</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-drafts-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Черновики</div></div></div><div class="cm-reg-tools" role="group" aria-label="Настройки таблицы"><button id="cm-extra-btn" type="button" title="Поднять наверх договоры с нестандартной ценой (есть дополнительные расчёты аренды)">Доп. расчёты сверху</button><button id="cm-cols-btn" type="button">Столбцы</button></div></div>');
 
 const TABLES = ["ozazmpm4o4v", "formtbl000001", "ipb7gfluldk"];
@@ -61,6 +69,7 @@ function switchRegistryTable(uid) {
   window.__activeRegistryTable = uid;
   applyVisibility(uid);
   paintActive(uid);
+  paintNotifRows();
   const search = document.getElementById('global-search-input');
   if (search) search.value = '';
   const colsPanel = document.getElementById('cm-cols-panel');
@@ -580,7 +589,8 @@ function reorderNotifRows(uid) {
 }
 function paintNotifRows() {
   const map = window.__cmNotifRows || {};
-  TABLES.forEach(function(uid) {
+  const uid = cmVisibleUid();
+  if (uid) {
     const ids = map[uid] || {};
     document.querySelectorAll('[data-uid="' + uid + '"] .ant-table-tbody > tr[data-row-key]').forEach(function(tr) {
       const msgs = ids[tr.getAttribute('data-row-key')];
@@ -594,6 +604,11 @@ function paintNotifRows() {
       }
     });
     reorderNotifRows(uid);
+  }
+  // счётчики на вкладках — не строки таблицы: рисуем для всех вкладок, иначе на скрытых вкладках
+  // счётчик не появится, пока человек на них не переключится
+  TABLES.forEach(function(uid) {
+    const ids = map[uid] || {};
     const tab = document.querySelector('.registry-local-tab[data-table="' + uid + '"] .ant-tabs-tab-btn');
     if (tab) {
       let badge = tab.querySelector('.cm-tab-badge');

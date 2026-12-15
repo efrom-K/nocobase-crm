@@ -14,6 +14,7 @@
   "crmblock007": "src/crm-hr.js",
   "crmblock008": "src/crm-aho.js",
   "calpageblk1": "src/calendar.js",
+  "meetpageblk1": "src/crm-meetings.js",
   "crmblock006": "src/crm-settings.js",
   "vaultblock01": "src/vault.js",
   "objplanblk01": "src/objects-plans.js",

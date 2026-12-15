@@ -9,7 +9,7 @@
 // @include src/_crm-object-request-visibility.js
 const CAL_GROUPS = {
   contracts: { l: 'Договоры', c: '#1c2d58' }, requests: { l: 'Объекты', c: '#8a5a00' }, payments: { l: 'Оплата', c: '#aa5428' }, tasks: { l: 'Задачи', c: '#13a8a8' },
-  aho: { l: 'АХО', c: '#722ed1' }, hr: { l: 'Кадры', c: '#2f7d4f' }
+  meetings: { l: 'Совещания', c: '#4755a3' }, aho: { l: 'АХО', c: '#722ed1' }, hr: { l: 'Кадры', c: '#2f7d4f' }
 };
 const CAL_AHEAD = cfg('calendar.ahead');           // «Ближайшие»: на сколько дней вперёд (дальше — «Месяц»)
 const CAL_DAY_MAX = cfg('calendar.dayMax');          // строк в дне, остальное — по клику «ещё N»
@@ -30,7 +30,7 @@ function cSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* не з
 const cal = { me: null, items: null, avail: {}, view: cGet('crm-cal-view') || 'agenda', mine: cGet('crm-cal-mine-v3') !== '0',
   refreshing: false, failed: false, groups: null, month: null, day: null, lateOpen: false, openDays: {} };
 function cDefaultGroups() {
-  const saved = cGet('crm-cal-groups-v2');
+  const saved = cGet('crm-cal-groups-v3');
   return saved === null ? Object.keys(CAL_GROUPS) : saved.split(',').filter(g => CAL_GROUPS[g]);
 }
 
@@ -69,6 +69,8 @@ async function cLoad() {
   const roles = (cal.me.roles || []).map(role => role.name);
   const admin = roles.includes('admin') || roles.includes('root');
   const list = (group, collection, params) => allowed[group] ? cList(collection, params) : null;
+  const meetingsUntil = new Date(t + 'T00:00:00');
+  meetingsUntil.setMonth(meetingsUntil.getMonth() + 24);
   const r = await Promise.all([
     list('contracts', 'rental_contracts', { fields: ['id', 'contract_number', 'tenant_name', 'object_name', 'termination_date', 'end_date', 'author_id'] }),
     list('contracts', 'contract_price_periods', { fields: ['id', 'contract_ref_id', 'date_from'], filter: { contract_type: 'active' } }),
@@ -92,8 +94,9 @@ async function cLoad() {
     (allowed.requests || allowed.contracts) ? cList('contract_objects', {fields: ['name', 'manager_user_id', 'senior_user_id']}) : null,
     allowed.requests ? cService('acts') : null,
     allowed.payments ? cService('payments') : null,
+    cService('meetings?from=' + t + '&to=' + cIso(meetingsUntil)),
   ]);
-  const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies, objects, requestAccess, payments] = r;
+  const [contracts, prices, reqs, tasks, routines, subs, exps, poa, fire, mail, fines, emps, vacs, events, safety, sout, lna, cands, vacancies, objects, requestAccess, payments, meetings] = r;
   const me = Number(cal.me.id), items = [], avail = {};
   const add = function(group, date, title, url, o) { if (/^\d{4}-\d{2}-\d{2}$/.test(cD(date))) items.push(Object.assign({ group: group, date: cD(date), title: title, url: url, canLate: true,
     mine: !['aho', 'hr'].includes(group) || roles.includes(group) }, o || {})); };
@@ -181,6 +184,13 @@ async function cLoad() {
   });
   (vacancies || []).forEach(function(x) { if (x.status === 'open') add('hr', x.due_on, 'Закрыть вакансию: ' + x.title, P_HRD + '?sec=hire'); });
 
+  if (Array.isArray(meetings?.meetings)) {
+    avail.meetings = 1;
+    for (const meeting of meetings.meetings) {
+      if (meeting.status !== 'cancelled') add('meetings', meeting.day, meeting.title, '/admin/meetpage01?meeting=' + Number(meeting.id),
+        {sub: meeting.start + '–' + meeting.end + ' МСК', canLate: false});
+    }
+  }
   items.forEach(function(x) { x.late = x.canLate && x.date < t; });
   cal.items = items.filter(function(x) { return x.late || x.date >= t; });
   cal.avail = avail;
@@ -277,7 +287,7 @@ function cWire(slot) {
     if (g) {
       const k = g.getAttribute('data-group'), i = cal.groups.indexOf(k);
       if (i === -1) cal.groups.push(k); else cal.groups.splice(i, 1);
-      cSet('crm-cal-groups-v2', cal.groups.join(','));
+      cSet('crm-cal-groups-v3', cal.groups.join(','));
       return cRenderAll();
     }
     const v = c('[data-v]');

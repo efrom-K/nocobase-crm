@@ -59,6 +59,7 @@
       "payments.js",
       "tasks.js",
       "messenger.js",
+      "meetings.js",
       "portal.html",
       "knowledge.js",
       "contract-pdf.js",

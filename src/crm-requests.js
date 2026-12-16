@@ -750,8 +750,12 @@ async function rqRenderCard(m, r) {
   });
   const history = box.querySelector('[data-rq-history]');
   let evs = [];
-  // файл — связь file (belongsTo attachments): отдельный attachments:list в этой версии NocoBase недоступен (404)
-  try { evs = rqRows(await ctx.api.resource('request_events').list({ filter: { request_id: r.id }, sort: ['createdAt'], appends: ['file'], paginate: false })); } catch (e) {
+  // The sole object-manager profile grants history text, not attachment metadata.
+  const roles = (rq.me?.roles || []).map(role => role.name);
+  const allowAttachments = roles.length !== 1 || roles[0] !== 'object_manager';
+  const eventParams = {filter: {request_id: r.id}, sort: ['createdAt'], paginate: false};
+  if (allowAttachments) eventParams.appends = ['file'];
+  try { evs = rqRows(await ctx.api.resource('request_events').list(eventParams)); } catch (e) {
     history.removeAttribute('aria-busy');
     history.textContent = 'Не удалось загрузить переписку и историю';
     return;

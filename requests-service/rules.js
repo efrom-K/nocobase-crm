@@ -251,4 +251,30 @@ function tenantApply(t, r, a, inp, now) {
 
 function allowHttp(user, method, path) { return !user.readOnly || method === 'GET' || method === 'HEAD' || (method === 'POST' && path === '/object-route'); }
 
-module.exports = { allowHttp, OPEN, SOURCES, TENANT_WAIT, DEF, addWorkDays, actions, create, apply, role, tenantSees, tenantActions, tenantCreate, tenantApply };
+function isSoleObjectManager(user) {
+  return Array.isArray(user?.knowledgeAudiences) && user.knowledgeAudiences.length === 1
+    && user.knowledgeAudiences[0] === 'object_manager';
+}
+function assignedObjectFilter(userId) {
+  const id = Number(userId);
+  if (!Number.isSafeInteger(id) || id < 1) return {id: {$in: []}};
+  return {$or: [{manager_user_id: id}, {senior_user_id: id}]};
+}
+function manageObject(userId, object) {
+  const id = Number(userId);
+  return Boolean(object) && Number.isSafeInteger(id) && id > 0
+    && (Number(object.manager_user_id) === id || Number(object.senior_user_id) === id);
+}
+function requestParticipant(userId, row) {
+  const id = Number(userId);
+  return Number.isSafeInteger(id) && id > 0 &&
+    ['author_id','responsible_id','accept_user_id','dept_user_id'].some(key => Number(row?.[key]) === id);
+}
+function assignedRequestFilter(objects, userId) {
+  const names = new Set((objects || [])
+    .filter(object => manageObject(userId, object) && typeof object.name === 'string' && object.name.trim())
+    .map(object => object.name));
+  return {object_name: {$in: [...names]}};
+}
+
+module.exports = { isSoleObjectManager, assignedObjectFilter, manageObject, requestParticipant, assignedRequestFilter, allowHttp, OPEN, SOURCES, TENANT_WAIT, DEF, addWorkDays, actions, create, apply, role, tenantSees, tenantActions, tenantCreate, tenantApply };

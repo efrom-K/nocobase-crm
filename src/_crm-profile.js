@@ -1249,10 +1249,11 @@
       } catch (error) {
         if (settings) settings.hidden = true;
         if (submit) submit.hidden = true;
-        panel.textContent = error.message;
+        panel.innerHTML = '<div class="tk-empty" role="alert"></div>';
+        panel.firstElementChild.textContent = error.message || 'Не удалось загрузить заявки на оплату.';
       }
     }
-    panel.textContent = 'Загрузка заявок…';
+    panel.innerHTML = '<div class="tk-empty" role="status">Загрузка заявок…</div>';
     return refresh();
   }
   function fitPaymentBoards() {

@@ -280,7 +280,13 @@ function cWire(slot) {
       return cRenderAll();
     }
     const v = c('[data-v]');
-    if (v) { cal.view = v.getAttribute('data-v'); cSet('crm-cal-view', cal.view); return cRenderAll(); }
+    if (v) {
+      cal.view = v.getAttribute('data-v');
+      cSet('crm-cal-view', cal.view);
+      cRenderAll();
+      slot.querySelector('[data-v="' + cal.view + '"]')?.focus();
+      return;
+    }
     const day = c('[data-day]');
     if (day) {
       const date = day.getAttribute('data-day');

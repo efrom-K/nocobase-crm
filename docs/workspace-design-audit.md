@@ -43,3 +43,23 @@ The included tests and local browser smoke tests use synthetic or fixture data.
 - Chrome 320px and 1100px, synthetic communications: mail filter/search and
   selection toolbar, messenger folder selection and focus restoration, empty
   folder, and separate conversation/menu activation. No network actions.
+- Chrome 320px and 1100px, synthetic payments: list, board, dashboard,
+  loading/error alert and no page-level horizontal scroll; fixed card
+  box sizing after reproducing overflow at both widths. Calendar agenda,
+  month/day, focus restoration and degraded source state; task list button
+  activation with Enter and focus on switching to the report. The tasks
+  report body and the payment submission/detail flows were not browser-smoked.
+- Browser checks assert DOM state, visibility/focus and component overflow;
+  no pixel snapshots, visual diff, or authenticated production browser run.
+
+## Files intentionally left as reference
+
+The top-level source files not edited are `dashboard.js` (Company),
+`ceo-dashboard.js` (Executive Summary), `registry-tabs.js`,
+`contract-modals.js`, `global-search.js`, and `objects-sidebar.js` (the
+reference register and its controls), plus `crm-meetings.js` (already redesigned
+in #132). `manager-dashboard.js` is an unchanged mounting stub; it receives
+the updated rendering and styles from its include `_crm-dashboard-floor.js`.
+Shared settings and payment dialogs can appear over a reference screen; only
+their own components receive the updated styling/markup. Vaultwarden's
+interior, the Android app, and the tenant portal are outside the web CRM scope.

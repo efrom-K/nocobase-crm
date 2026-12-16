@@ -356,6 +356,7 @@ async function rqStart() {
 let rqLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
 async function rqReload() { await rqLoad(); rqRender(); rqLive(); }
 rqRoot().addEventListener('click', rqOnClick);
+rqRoot().addEventListener('keydown', crmWorkspaceRowKey);
 rqRoot().addEventListener('change', rqOnChange);
 rqRoot().addEventListener('input', function(e) { if (e.target.getAttribute('data-f') === 'q') { rq.q = e.target.value; rqRenderList(); } });
 rqStart();
@@ -444,7 +445,7 @@ function rqOnChange(e) {
 function rqOnClick(e) {
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   const tab = c('[data-tab]');
-  if (tab) { rq.tab = tab.getAttribute('data-tab'); rqRender(); return; }
+  if (tab) { rq.tab = tab.getAttribute('data-tab'); rqRender(); rqRoot().querySelector('[data-tab="' + rq.tab + '"]')?.focus(); return; }
   if (c('[data-act="new"]')) { rqOpenNew(); return; }
   const qk = c('[data-quick]');
   if (qk) { rq.quick = qk.getAttribute('data-quick'); rqRenderList(); return; }
@@ -493,7 +494,7 @@ function rqRenderBoard() {
   document.getElementById('rq-chips').innerHTML = '';
   const rows = rqFiltered(true), d = new Date(); d.setDate(d.getDate() - RQ_CLOSED_DAYS);
   const since = rqIso(d), pd = rq.drop;
-  document.getElementById('rq-list').innerHTML = '<div class="kb" data-kb style="--n:' + RQ_COLS.length + ';">' + RQ_COLS.map(function(col) {
+  document.getElementById('rq-list').innerHTML = '<div class="kb" data-kb tabindex="0" role="region" aria-label="Доска заявок" style="--n:' + RQ_COLS.length + ';">' + RQ_COLS.map(function(col) {
     let items = rows.filter(function(r) { return pd && r.id === pd.id ? col[0] === pd.col : col[1].indexOf(r.status) !== -1; });
     const all = items.length;
     if (col[0] === 'closed') items = items.filter(function(r) { return String(r.closed_at || r.updatedAt || '').slice(0, 10) >= since; }).sort(function(a, b) { return String(b.closed_at || '').localeCompare(String(a.closed_at || '')); });
@@ -511,7 +512,7 @@ function rqRenderBoard() {
 }
 function rqCardHtml(r) {
   const late = rqLate(r), open = RQ_OPEN.indexOf(r.status) !== -1, u = RQ_URG[r.urgency] || RQ_URG.normal, pd = rq.drop && rq.drop.id === r.id ? rq.drop : null;
-  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" data-open="' + r.id + '"') + ' data-id="' + r.id + '" style="--c:' + (r.urgency === 'emergency' && open ? '#c23b3b' : (RQ_ST[r.status] || {}).c || '#c3cad8') + ';">'
+  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" role="button" tabindex="0" data-open="' + r.id + '"') + ' data-id="' + r.id + '" style="--c:' + (r.urgency === 'emergency' && open ? '#c23b3b' : (RQ_ST[r.status] || {}).c || '#c3cad8') + ';">'
     + '<div class="kb-t">' + (r.urgency !== 'normal' && open && RQ_URG[r.urgency] ? '<span style="color:' + u.c + ';">' + (r.urgency === 'emergency' ? '⚠ ' : '') + rqEsc(u.l) + ' · </span>' : '') + rqEsc(r.title || 'Без названия') + '</div>'
     + '<div class="kb-s">' + rqFromTag(r, true) + '№' + r.id + ' · ' + rqEsc(r.object_name || '') + '</div>'
     + '<div class="kb-s">' + rqEsc(rqUser(r.responsible_id))

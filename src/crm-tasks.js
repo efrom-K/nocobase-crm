@@ -250,6 +250,7 @@ async function tkStart() {
 let tkLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
 async function tkReload() { await tkLoad(); tkRender(); tkLive(); }
 tkRoot().addEventListener('click', tkOnClick);
+tkRoot().addEventListener('keydown', crmWorkspaceRowKey);
 tkRoot().addEventListener('change', tkOnChange);
 tkRoot().addEventListener('input', function(e) {
   const f = e.target.getAttribute('data-f');
@@ -313,7 +314,7 @@ function tkRenderList() {
 }
 function tkRowHtml(t) {
   const open = tkIsOpen(t), u = TK_URG[t.urgency], chk = tkChecker(t);
-  return '<div class="tk-row" data-open="' + t.id + '" style="--c:' + (t.urgency === 'asap' && open ? '#c23b3b' : (TK_ST[t.status] || {}).c || '#c3cad8') + ';">'
+  return '<div class="tk-row" role="button" tabindex="0" data-open="' + t.id + '" style="--c:' + (t.urgency === 'asap' && open ? '#c23b3b' : (TK_ST[t.status] || {}).c || '#c3cad8') + ';">'
     + '<div style="min-width:0;"><div class="tk-row-title">' + (u && t.urgency !== 'normal' && open ? '<span class="tk-urg" style="color:' + u.c + ';">' + tkEsc(u.l) + ' · </span>' : '') + tkEsc(t.title || 'Без названия') + '</div>'
     + '<div class="tk-row-meta"><span>👤 ' + tkEsc(tkWho(t.executor_id, t.executor_name)) + '</span><span>📅 ' + tkDue(t) + '</span>'
     + (t.status === 'done' && chk ? '<span>проверяет ' + tkEsc(tkWho(chk)) + '</span>' : '')
@@ -329,7 +330,7 @@ function tkOnClick(e) {
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   if (c('a[href^="tel:"], a[href^="mailto:"]')) return;
   const tab = c('[data-tab]');
-  if (tab) { tk.tab = tab.getAttribute('data-tab'); tkRender(); return; }
+  if (tab) { tk.tab = tab.getAttribute('data-tab'); tkRender(); tkRoot().querySelector('[data-tab="' + tk.tab + '"]')?.focus(); return; }
   if (c('[data-act="new"]')) { tkOpenNew({}); return; }
   if (c('[data-act="more"]')) { tk.limit += 100; tkRenderList(); return; }
   if (c('[data-act="reset"]')) { tk.q = ''; tk.exec = ''; tk.kind = ''; tk.obj = ''; tkRenderListShell(); return; }
@@ -377,7 +378,7 @@ function tkRenderBoard(base) {
   tkRoot().querySelector('[data-tk-views]').innerHTML = '';
   const d = new Date(); d.setDate(d.getDate() - TK_CLOSED_DAYS);
   const since = tkIso(d), pd = tk.drop;
-  tkRoot().querySelector('[data-tk-list]').innerHTML = '<div class="kb" data-kb>' + TK_COLS.map(function(col) {
+  tkRoot().querySelector('[data-tk-list]').innerHTML = '<div class="kb" data-kb tabindex="0" role="region" aria-label="Доска задач">' + TK_COLS.map(function(col) {
     let items = base.filter(function(t) { return pd && t.id === pd.id ? col[0] === pd.col : col[1].indexOf(t.status) !== -1; });
     const all = items.length;
     if (col[0] === 'closed') items = items.filter(function(t) { return String(t.closed_at || '').slice(0, 10) >= since; }).sort(function(a, b) { return String(b.closed_at || '').localeCompare(String(a.closed_at || '')); });
@@ -395,7 +396,7 @@ function tkRenderBoard(base) {
 }
 function tkCardHtml(t) {
   const open = tkIsOpen(t), u = TK_URG[t.urgency], pd = tk.drop && tk.drop.id === t.id ? tk.drop : null;
-  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" data-open="' + t.id + '"') + ' data-id="' + t.id + '" style="--c:' + (t.urgency === 'asap' && open ? '#c23b3b' : (TK_ST[t.status] || {}).c || '#c3cad8') + ';">'
+  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" role="button" tabindex="0" data-open="' + t.id + '"') + ' data-id="' + t.id + '" style="--c:' + (t.urgency === 'asap' && open ? '#c23b3b' : (TK_ST[t.status] || {}).c || '#c3cad8') + ';">'
     + '<div class="kb-t">' + (u && t.urgency !== 'normal' && open ? '<span style="color:' + u.c + ';">' + tkEsc(u.l) + ' · </span>' : '') + tkEsc(t.title || 'Без названия') + '</div>'
     + '<div class="kb-s">№' + t.id + ' · ' + tkEsc(tkWho(t.executor_id, t.executor_name)) + (t.object_name ? ' · ' + tkEsc(t.object_name) : '') + '</div>'
     + '<div class="kb-s">' + (open ? tkDue(t) : t.status === 'cancelled' ? 'отменена' : 'закрыта ' + tkDate(t.closed_at))

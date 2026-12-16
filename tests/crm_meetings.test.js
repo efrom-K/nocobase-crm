@@ -2,12 +2,20 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {createMeetings, monthlyDate} = require('../requests-service/meetings');
+const {createMeetings, monthlyDate, occurrenceDate} = require('../requests-service/meetings');
 
 test('monthly meetings preserve the original day after a shorter month', () => {
   assert.equal(monthlyDate('2030-01-31', 1), '2030-02-28');
   assert.equal(monthlyDate('2030-01-31', 2), '2030-03-31');
   assert.equal(monthlyDate('2032-01-31', 1), '2032-02-29');
+});
+
+test('recurrences cross month boundaries and retain the original date for quarters', () => {
+  assert.equal(occurrenceDate('2032-02-28', 2, 'daily'), '2032-03-01');
+  assert.equal(occurrenceDate('2030-01-31', 1, 'weekly'), '2030-02-07');
+  assert.equal(occurrenceDate('2030-01-31', 1, 'biweekly'), '2030-02-14');
+  assert.equal(occurrenceDate('2030-01-31', 1, 'quarterly'), '2030-04-30');
+  assert.equal(occurrenceDate('2030-01-31', 2, 'quarterly'), '2030-07-31');
 });
 
 test('meeting visibility, invitations, protocol and tasks follow CRM roles', async () => {

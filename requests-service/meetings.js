@@ -99,7 +99,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     const title = text(input.title, 180, true), place = text(input.place || '', 500), agenda = text(input.agenda || '', 8000);
     const {day, start, end} = input;
     const count = input.months == null ? 1 : Number(input.months);
-    const repeat = input.repeat || (count > 1 ? 'monthly' : 'no');
+    const repeat = input.repeat ?? (count > 1 ? 'monthly' : 'no');
     const repeats = ['no', 'daily', 'weekly', 'biweekly', 'monthly', 'quarterly'];
     if (!Number.isFinite(dateValue(day)) || !TIME.test(start || '') || !TIME.test(end || '') || start >= end ||
         !Number.isInteger(count) || count < 1 || count > 24 || !repeats.includes(repeat) || (repeat === 'no' && count !== 1)) fail(400, 'Проверьте дату, время и число повторений');

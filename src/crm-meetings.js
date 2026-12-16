@@ -7,7 +7,7 @@
 // @include src/_crm-profile.js
 // @include src/_crm-mobile.js
 const mtToday = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
-const mtState = {month: mtToday.slice(0, 7), day: mtToday, meetings: [], request: 0, view: 'month'};
+const mtState = {month: mtToday.slice(0, 7), day: mtToday, meetings: [], request: 0, view: 'month', tab: 'calendar', statsDays: 30};
 const mtMeetingColor = '#4755a3';
 const mtDateFormat = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'});
 const mtStatuses = {planned: 'Запланировано', done: 'Проведено', cancelled: 'Отменено'};
@@ -52,8 +52,12 @@ ctx.render(`<style>
 .mt-msg{border:1px solid #e7ebf3;border-radius:6px;background:#f8f9fc;padding:8px 12px}.mt-thread{max-height:270px;overflow:auto;display:grid;gap:6px}
 .mt-modal a{color:#2f4a8a}
 @media(max-width:700px){.mt-modal{padding:12px}.mt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.mt-modal input,.mt-modal select,.mt-modal textarea{font-size:16px}}
+.mt-stats{display:grid;gap:12px;min-width:0}.mt-stat-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.mt-stat-period .cal-chip.on{background:#e8ebf8;border-color:#4755a3;color:#26376e}
+.mt-stat-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;min-width:0}.mt-stat-tile,.mt-stat-card{box-sizing:border-box;min-width:0;border:1px solid #dfe3ec;border-radius:8px;background:#fff;padding:12px}.mt-stat-label{color:#505d74;font-size:13px}.mt-stat-value{font-size:23px;font-weight:650;color:#1c2d58;margin:4px 0}.mt-stat-note{color:#68748a;font-size:12px}.mt-stat-card h3{margin:0 0 8px;color:#1c2d58;font-size:14px}.mt-stat-table-wrap{min-width:0;max-width:100%;overflow:auto}.mt-stat-table{border-collapse:collapse;min-width:650px;width:100%;font-size:13px}.mt-stat-table th,.mt-stat-table td{border-bottom:1px solid #e7ebf3;padding:7px 9px;text-align:right;white-space:nowrap}.mt-stat-table th:first-child,.mt-stat-table td:first-child{text-align:left}
+@media(max-width:600px){.mt-stat-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.mt-stat-tile{padding:9px}.mt-stat-value{font-size:20px}}
 </style><section class="cal" id="crm-meetings"><div class="cal-head"><h2 class="cal-title">Совещания</h2>
-<div class="cal-seg" aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div></div>
+<div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button></div></div>
+<div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
 <div class="cal-tools"><button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
 <button type="button" class="cal-chip mt-primary" data-create hidden>Назначить</button></div>
 <div data-meeting-content aria-live="polite"></div><dialog aria-label="Карточка совещания"><div class="mt-modal"></div></dialog></section>`);
@@ -73,8 +77,35 @@ function mtDay(day, entries, month) {
     + mtEsc(mtLabel(day)) + '</time></h3><div class="cal-day-events">'
     + (entries.map(mtEvent).join('') || '<div class="cal-empty">На этот день совещаний нет</div>') + '</div></section>';
 }
+function mtStatsRender(stats) {
+  if (!stats) return '<div class="cal-empty">Статистика пока не загружена</div>';
+  const period = mtState.statsDays ? 'за ' + (mtState.statsDays === 30 ? '30 дней' : mtState.statsDays === 90 ? '3 месяца' : 'год') : 'за всё время';
+  const periods = [[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Всё время']];
+  const tile = (label, value, note) => '<div class="mt-stat-tile"><div class="mt-stat-label">' + label + '</div><div class="mt-stat-value">' + Number(value || 0)
+    + '</div><div class="mt-stat-note">' + note + '</div></div>';
+  const weeks = stats.weeks || [];
+  const table = weeks.length ? '<div class="mt-stat-note">8 последних недель · встречи по дате проведения; выбранный период — ' + period + '</div><div class="mt-stat-table-wrap"><table class="mt-stat-table"><thead><tr><th>Неделя с</th><th>Всего</th><th>Проведено</th><th>Запланировано</th><th>Отменено</th></tr></thead><tbody>'
+    + weeks.map(week => '<tr><td>' + mtEsc(week.from.slice(5)) + '–' + mtEsc(week.to.slice(5)) + '</td><td>' + Number(week.total || 0)
+      + '</td><td>' + Number(week.done || 0) + '</td><td>' + Number(week.total - week.done - week.cancelled) + '</td><td>' + Number(week.cancelled || 0) + '</td></tr>').join('')
+    + '</tbody></table></div>' : '<div class="cal-empty">Данных за период нет</div>';
+  const responses = stats.responses || {};
+  return '<div class="mt-stats"><div class="mt-stat-period" aria-label="Период">' + periods.map(p => '<button type="button" class="cal-chip' + (mtState.statsDays === p[0] ? ' on' : '')
+    + '" data-period="' + p[0] + '" aria-pressed="' + (mtState.statsDays === p[0]) + '">' + p[1] + '</button>').join('') + '</div>'
+    + '<div class="mt-stat-tiles">' + tile('Всего совещаний', stats.total, period) + tile('Назначено', stats.planned, 'даты в выбранном периоде')
+    + tile('Предстоит', stats.upcoming, 'по всем будущим датам') + tile('Проведено', stats.done, period) + tile('Отменено', stats.cancelled, period) + '</div>'
+    + '<div class="mt-stat-card"><h3>Ответы участников · ' + period + '</h3><div class="mt-stat-label">Приду: <b>' + Number(responses.yes || 0)
+    + '</b> · Под вопросом: <b>' + Number(responses.maybe || 0) + '</b> · Не приду: <b>' + Number(responses.no || 0)
+    + '</b> · Ожидается: <b>' + Number(responses.pending || 0) + '</b></div></div>'
+    + '<div class="mt-stat-card"><h3>Динамика · 8 недель</h3>' + table + '</div></div>';
+}
 function mtRender() {
-  mt.querySelector('[data-create]').hidden = !mtState.canCreate;
+  for (const button of mt.querySelectorAll('[data-tab]')) {
+    const current = button.dataset.tab === mtState.tab;
+    button.classList.toggle('on', current);
+    button.setAttribute('aria-pressed', String(current));
+  }
+  mt.querySelector('[data-calendar-views]').hidden = mtState.tab !== 'calendar';
+  mt.querySelector('[data-create]').hidden = !mtState.canCreate || mtState.tab !== 'calendar';
   mt.querySelector('[data-refresh]').disabled = mtState.loading;
   for (const button of mt.querySelectorAll('[data-view]')) {
     const current = button.dataset.view === mtState.view;
@@ -82,6 +113,11 @@ function mtRender() {
     button.setAttribute('aria-pressed', String(current));
   }
   const content = mt.querySelector('[data-meeting-content]');
+  if (mtState.tab === 'stats') {
+    if (mtState.loading || mtState.error) { content.innerHTML = '<div class="cal-empty">' + mtEsc(mtState.error || 'Загрузка статистики…') + '</div>'; return; }
+    content.innerHTML = mtStatsRender(mtState.stats);
+    return;
+  }
   if (mtState.loading || mtState.error) {
     content.innerHTML = '<div class="cal-empty">' + mtEsc(mtState.error || 'Загрузка совещаний…') + '</div>';
     return;
@@ -104,6 +140,14 @@ async function mtLoad() {
   const request = ++mtState.request;
   mtState.loading = true; mtState.error = ''; mtState.meetings = []; mtRender();
   try {
+    if (mtState.tab === 'stats') {
+      const start = new Date(mtToday + 'T00:00:00Z');
+      if (mtState.statsDays) start.setUTCDate(start.getUTCDate() - (mtState.statsDays - 1));
+      const from = mtState.statsDays ? '&from=' + mtISO(start) : '';
+      const result = await mtApi('stats=1&to=' + mtToday + from);
+      if (request !== mtState.request) return;
+      mtState.stats = result.stats; mtState.loading = false; mtRender(); return;
+    }
     const from = mtState.view === 'agenda' ? mtToday : mtISO(mtDate(mtState.month, 0, -5));
     const to = mtState.view === 'agenda' ? mtISO(mtDate(mtToday.slice(0, 7), 0, Number(mtToday.slice(8)) + 30))
       : mtISO(mtDate(mtState.month, 1, 6));
@@ -211,6 +255,8 @@ mt.addEventListener('click', event => {
   if (button.hasAttribute('data-create')) mtCreate();
   if (button.hasAttribute('data-close')) mtDialog.close();
   if (button.hasAttribute('data-refresh')) mtLoad();
+  if (button.dataset.tab && button.dataset.tab !== mtState.tab) { mtState.tab = button.dataset.tab; mtLoad(); }
+  if (button.dataset.period !== undefined) { mtState.statsDays = Number(button.dataset.period); mtLoad(); }
   if (button.dataset.view && button.dataset.view !== mtState.view) { mtState.view = button.dataset.view; mtLoad(); }
   if (button.dataset.day) {
     const day = button.dataset.day;

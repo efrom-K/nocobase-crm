@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // @include src/_crm-object-request-visibility.js
 // @include src/_crm-request-row.js
@@ -245,6 +246,7 @@ async function rqSvc(path, body) {
   if (!res.ok) { const e = new Error((j && j.error) || 'Сервис заявок недоступен'); e.field = j && j.field; e.status = res.status; throw e; }
   return j;
 }
+const rqReportIdentity = crmPdfScope();
 const rq = { data: null, me: null, tab: 'list', quick: 'open', obj: '', kind: '', resp: '', from: '', q: '', view: 'list', drop: null, statsDays: 30, statsBy: 'mgr', kpiDemo: true };
 try { if (localStorage.getItem('crm-req-view') === 'board') rq.view = 'board'; } catch (e) { /* хранилище недоступно — список */ }
 // демо-заявки (проверка системы) по умолчанию считаются; «Без демо» запоминается у человека
@@ -455,6 +457,22 @@ function rqOnClick(e) {
   if (kd) { rq.kpiDemo = kd.getAttribute('data-kpidemo') === '1'; try { localStorage.setItem('crm-req-demo', rq.kpiDemo ? '1' : '0'); } catch (err) { /* не запомним — не страшно */ } if (rq.tab === 'kpi') rqRenderKpi(); else rqRenderStats(); return; }
   const pr = c('[data-period]');
   if (pr) { rq.statsDays = Number(pr.getAttribute('data-period')); if (rq.tab === 'kpi') rqRenderKpi(); else rqRenderStats(); return; }
+  const pdf = c('[data-act="pdf-report"]');
+  if (pdf) {
+    const report = rq.tab, days = rq.statsDays, group = rq.statsBy, demo = rq.kpiDemo;
+    const valid = () => crmPdfScopeMatches(rqReportIdentity, crmPdfScope()) && rq.tab === report
+      && rq.statsDays === days && rq.statsBy === group && rq.kpiDemo === demo
+      && (report === 'stats' || (report === 'kpi' && rqIsBoss()));
+    if (valid()) {
+      const period = RQ_PERIODS.find(row => row[0] === days)?.[1];
+      const by = RQ_BY.find(row => row[0] === group)?.[1];
+      crmDashboardPdf(pdf, 'requests', report === 'kpi' ? 'Заявки по объектам · KPI управляющих' : 'Заявки по объектам · Статистика',
+        rqRoot().querySelector('#rq-body'), { sectionSelectors: '.st-tiles,.st-card',
+          meta: ['Период: ' + period, 'Демо-заявки: ' + (demo ? 'считаются' : 'не считаются'), ...(report === 'stats' && by ? ['Группировка: ' + by] : [])],
+          isCurrent: valid });
+    }
+    return;
+  }
   if (c('[data-act="xlsx"]')) { try { if (rq.tab === 'kpi') rqExportKpi(); else rqExportStats(); } catch (err) { rqToast('Не удалось выгрузить'); } return; }
   const vw = c('[data-view]');
   if (vw) { rq.view = vw.getAttribute('data-view'); try { localStorage.setItem('crm-req-view', rq.view); } catch (err) { /* не запомним — не страшно */ } rqRenderListShell(); return; }
@@ -1008,7 +1026,7 @@ async function rqRenderStats() {
   body.innerHTML = '<div class="st">'
     + '<div class="st-bar"><span class="st-lbl">Период</span><div class="rq-view">' + RQ_PERIODS.map(function(p) { return '<button data-period="' + p[0] + '"' + (rq.statsDays === p[0] ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>'
     + rqDemoBtns()
-    + '<button class="rq-btn" data-act="xlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button></div>'
+    + '<button class="rq-btn" data-act="xlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button type="button" class="rq-btn" data-act="pdf-report">Скачать PDF</button></div>'
     + '<div class="st-tiles">' + tiles.map(function(t) {
         return '<div class="st-tile" data-go="' + rqEsc(JSON.stringify(t[3])) + '"><div class="st-tl">' + t[0] + '</div><div class="st-tv">' + t[1] + '</div><div class="st-tn">' + t[2] + '</div></div>';
       }).join('') + '</div>'
@@ -1126,7 +1144,7 @@ async function rqRenderKpi() {
   body.innerHTML = '<div class="st">'
     + '<div class="st-bar"><span class="st-lbl">Период</span><div class="rq-view">' + RQ_PERIODS.map(function(p) { return '<button data-period="' + p[0] + '"' + (rq.statsDays === p[0] ? ' class="on"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div>'
     + rqDemoBtns()
-    + '<button class="rq-btn" data-act="xlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button></div>'
+    + '<button class="rq-btn" data-act="xlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button type="button" class="rq-btn" data-act="pdf-report">Скачать PDF</button></div>'
     + '<div class="st-card"><div class="st-ch"><div class="st-ct">KPI управляющих объектов</div><span class="st-hint">открыто и просрочено — на ' + rqDate(rqToday()) + '; остальное — за ' + per + '. Наведите на заголовок — что считается. Клик по строке — его заявки</span></div>'
     + (rows.length ? '<div class="st-scroll"><table class="st-t"><thead><tr><th class="st-name">Ответственный</th>'
       + RQ_KPI_COLS.map(function(c, n) { return '<th class="n' + (n === 2 || n === 8 ? ' st-sep' : '') + '" title="' + rqEsc(c[2]) + '">' + c[1] + '</th>'; }).join('') + '</tr></thead><tbody>'

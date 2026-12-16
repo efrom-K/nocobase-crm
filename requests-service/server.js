@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const R = require('./rules');
 const {createMobilePush, tokenPattern} = require('./mobile-push');
+const { dashboardPdf, validDashboardPdf, MAX_DASHBOARD_PDF_BYTES } = require('./dashboard-pdf');
 const { validContractPdf, contractPdf, parseContractPdf, MAX_CONTRACT_PDF_BYTES, MAX_CONTRACT_PDF_METADATA_BYTES } = require('./contract-pdf');
 const {objectRoute, RouteError} = require('./routes');
 const {createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE: MAX_PAYMENT_FILE, STATUS: PAYMENT_STATUS, FILE_LABELS: PAYMENT_FILES} = require('./payments');
@@ -623,6 +624,20 @@ http.createServer(async (req, res) => {
         name: { short_with_opf: name?.short_with_opf }, state: { status: state?.status, liquidation_date: state?.liquidation_date },
         management: { name: management?.name, post: management?.post }
       } }, origin);
+    }
+    if (p === '/dashboard-pdf' && req.method === 'POST') {
+      limit('dashboard-pdf:' + user.id, 10, 60000);
+      const input = await readJson(req, MAX_DASHBOARD_PDF_BYTES);
+      if (!validDashboardPdf(input)) throw new ApiError(400, 'Неверные данные отчёта');
+      let pdf;
+      try { pdf = await dashboardPdf(input); }
+      catch (error) {
+        if (error.code === 'DASHBOARD_PDF_LIMIT') throw new ApiError(413, 'Слишком большой отчёт. Сузьте период или фильтры.');
+        throw error;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment',
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(pdf);
     }
     if (p === '/contract-pdf' && req.method === 'POST') {
       limit('contract-pdf:' + user.id, 15, 60000);

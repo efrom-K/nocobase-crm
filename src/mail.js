@@ -354,7 +354,7 @@ if (!window.__mlBadgeTimer) {
   window.__mlBadgeTimer = true;
   (function() {
     const MAIL_API = (location.port ? location.protocol + '//' + location.hostname + ':8096' : location.origin + '/mailsvc') + '/api';
-    let off = false;
+    let off = false, badgeToken, badgePending = false;
     function menuItem() {
       const els = document.querySelectorAll('.ant-menu-item, .ant-menu-submenu-title');
       for (let i = 0; i < els.length; i++) { const t = (els[i].innerText || '').replace(/\d+\s*$/, '').trim(); if (t === 'Почта') return els[i]; }
@@ -377,18 +377,24 @@ if (!window.__mlBadgeTimer) {
       const txt = n > 99 ? '99+' : String(n);
       if (b.textContent !== txt) b.textContent = txt;
     }
-    async function poll() {
-      if (off || /\/signin|\/signup/.test(location.pathname)) return;
+    async function poll(force) {
+      if (/\/signin|\/signup/.test(location.pathname)) return;
       let token = null;
       try { token = localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { token = null; }
-      if (!token) return;
+      if (token !== badgeToken) { badgeToken = token; off = false; paint(0); }
+      // The visible Mail module supplies its own primary count. Do not put
+      // an unread STATUS round trip ahead of first inbox navigation.
+      if (!token || off || badgePending || (!force && document.getElementById('ml-root') && /\/mailpage01(?:\/|$)/.test(location.pathname))) return;
+      badgePending = true;
       try {
         const r = await fetch(MAIL_API + '/unread', { headers: { Authorization: 'Bearer ' + token } });
-        if (r.status === 403) { off = true; return; }   // почта для этой учётной записи не подключена
+        if (token !== localStorage.getItem('NOCOBASE_TOKEN')) return;
+        if (r.status === 403) { off = true; return; }
         if (!r.ok) return;
         const j = await r.json();
-        paint(j.unseen || 0);
+        if (token === localStorage.getItem('NOCOBASE_TOKEN')) paint(j.unseen || 0);
       } catch (e) { /* сервис недоступен — попробуем позже */ }
+      finally { badgePending = false; }
     }
     window.__mlBadgePoll = poll;
     window.__mlBadgePaint = paint;
@@ -522,9 +528,32 @@ function menuUnder(el, items) { const r = el.getBoundingClientRect(); popupMenu(
 function closeMenus() { const m = document.getElementById('ml-menu'); if (m) m.remove(); }
 
 // ---------- состояние ----------
-const root = document.getElementById('ml-root');
+const root = ctx.element.querySelector('#ml-root');
 const SCHED = '__scheduled__';   // псевдопапка «Запланированные» (отложенные письма хранит почтовый сервис)
 const S = { box: (function() { try { return localStorage.getItem('ml-box') || ''; } catch (e) { return ''; } })(), boxes: [], me: null, settings: { name: '', signature: '', sigOnReply: true, threads: true }, sched: [], folders: [], folder: 'INBOX', filter: '', items: [], total: 0, page: 0, q: '', sel: new Set(), open: null, loading: false, contacts: null };
+
+const defaultSettings = () => ({ name: '', signature: '', sigOnReply: true, threads: true });
+let mlGeneration = 0, mlListRequest = 0, mlContactRequest = null;
+let mlSession = authToken(), mlRole = ctx.api.auth?.role;
+function mlScope() { return { generation: mlGeneration, token: mlSession, role: mlRole, box: S.box }; }
+function mlOwn(read) {
+  return root.isConnected && ctx.element.contains(root) && read.generation === mlGeneration
+    && read.token === authToken() && read.role === ctx.api.auth?.role;
+}
+function mlCurrent(read) { return mlOwn(read) && read.box === S.box; }
+function mlResetScope() {
+  if (!root.isConnected || (mlSession === authToken() && mlRole === ctx.api.auth?.role)) return false;
+  mlGeneration++; mlSession = authToken(); mlRole = ctx.api.auth?.role;
+  S.items = []; S.folders = []; S.sched = []; S.contacts = null; S.open = S.me = null; S.boxes = [];
+  mlContactRequest = null;
+  try { localStorage.removeItem('ml-box'); } catch (e) { /* ignore */ }
+  S.box = ''; S.sel.clear();
+  const compose = document.getElementById('ml-compose-win');
+  if (compose && compose.__mlOwner === root) { if (compose.__stopAutosave) compose.__stopAutosave(); compose.remove(); }
+  showCard('<h2>Права или сессия изменились</h2><p>Откройте почту заново, чтобы загрузить текущий ящик.</p><button class="ml-btn" data-ml-reload>Открыть почту</button>');
+  root.querySelector('[data-ml-reload]').addEventListener('click', start);
+  return true;
+}
 
 function fitHeight() {
   const app = root.querySelector('.ml-app');
@@ -649,7 +678,14 @@ function uidsOf(list) {
 }
 function rowsWith(uids) { return S.items.filter(function(it) { return (it.uids || [it.uid]).some(function(u) { return uids.indexOf(u) !== -1; }); }); }
 function useThreads() { const sp = currentFolder().special; return S.settings.threads !== false && sp !== '\\Drafts' && sp !== 'scheduled'; }
-async function loadScheduled() { try { S.sched = (await api('/scheduled')).items || []; } catch (e) { /* ignore */ } }
+async function loadScheduled() {
+  const read = mlScope();
+  if (!mlCurrent(read)) return;
+  try {
+    const data = await api('/scheduled');
+    if (mlCurrent(read)) S.sched = data.items || [];
+  } catch (e) { /* next refresh */ }
+}
 function folderBySpecial(sp) { return S.folders.find(function(f) { return f.special === sp; }); }
 function toggleMailFolders(open) {
   const button = root.querySelector('#ml-mobile-folders');
@@ -705,9 +741,12 @@ function folderMenu(path, x, y) {
   popupMenu(x, y, items);
 }
 async function loadFolders() {
+  const read = mlScope();
+  if (!mlCurrent(read)) return;
   const d = await api('/folders');
+  if (!mlCurrent(read) || !root.querySelector('.ml-app')) return;
   S.folders = d.folders || [];
-  if (!S.folders.some(function(f) { return f.path === S.folder; })) { const ib = folderBySpecial('\\Inbox'); S.folder = ib ? ib.path : (S.folders[0] ? S.folders[0].path : 'INBOX'); }
+  if (!S.open && S.folder !== SCHED && !S.folders.some(function(f) { return f.path === S.folder; })) { const ib = folderBySpecial('\\Inbox'); S.folder = ib ? ib.path : (S.folders[0] ? S.folders[0].path : 'INBOX'); }
   renderFolders();
 }
 async function createFolder() {
@@ -807,6 +846,22 @@ function rowMenu(uid, x, y) {
     { text: 'Удалить', icon: IC.trash, danger: true, run: function() { removeUids(uids, 'delete'); } }
   ]);
 }
+function paintFolderToolbar() {
+  const toolbar = root.querySelector('#ml-main > .ml-toolbar');
+  const label = toolbar && toolbar.querySelector('#ml-filter');
+  if (!label || S.open || S.sel.size) return;
+  const folder = currentFolder();
+  if (!S.q && label.firstChild) label.firstChild.textContent = folder.name;
+  let mark = toolbar.querySelector('[data-act="markall"]');
+  if (!folder.unseen || S.q) { if (mark) mark.remove(); return; }
+  if (!mark) {
+    mark = document.createElement('button');
+    mark.type = 'button'; mark.className = 'ml-tbtn'; mark.setAttribute('data-act', 'markall');
+    mark.innerHTML = IC.read + 'Прочитать все';
+    mark.addEventListener('click', function() { bulk('markall', mark); });
+    label.after(mark);
+  }
+}
 function wireList() {
   const main = root.querySelector('#ml-main');
   const q = main.querySelector('#ml-q');
@@ -842,18 +897,35 @@ function wireList() {
     row.addEventListener('dragend', function() { row.classList.remove('dragging'); setTimeout(function() { window.__mlDragUids = null; }, 100); });
   });
 }
-async function loadList(reset) {
-  if (S.folder === SCHED) { S.open = null; S.sel.clear(); await loadScheduled(); renderFolders(); renderScheduled(); return; }
+async function loadList(reset, first) {
+  const read = mlScope(), request = ++mlListRequest;
+  if (!mlCurrent(read)) return;
+  if (S.folder === SCHED) {
+    S.open = null; S.sel.clear();
+    await loadScheduled();
+    if (mlCurrent(read) && request === mlListRequest && S.folder === SCHED) { renderFolders(); renderScheduled(); }
+    return;
+  }
   if (reset) { S.page = 0; S.items = []; S.sel.clear(); S.loading = true; S.open = null; renderList(); }
   const folder = S.folder, q = S.q, page = S.page, filter = S.filter;
+  const current = () => mlCurrent(read) && request === mlListRequest && folder === S.folder
+    && q === S.q && filter === S.filter && page === S.page;
   try {
     const d = await api((useThreads() ? '/threads?' : '/messages?') + qs({ folder: folder, page: page, q: q, filter: filter }));
-    if (folder !== S.folder || q !== S.q || filter !== S.filter) return;
+    if (!current()) return;
     S.total = d.total;
     S.items = page === 0 ? d.items : S.items.concat(d.items.filter(function(m) { return !S.items.some(function(x) { return x.uid === m.uid; }); }));
-  } catch (e) { if (handleFatal(e)) return; toast(e.message); }
-  S.loading = false;
-  if (!S.open) renderList();
+  } catch (e) {
+    if (!current()) return;
+    if (handleFatal(e)) return;
+    if (first) throw e;
+    toast(e.message);
+  } finally {
+    if (current()) {
+      S.loading = false;
+      if (!S.open && root.querySelector('.ml-app')) renderList();
+    }
+  }
 }
 async function setSeen(uids, seen) {
   rowsWith(uids).forEach(function(m) { m.seen = seen; });
@@ -905,13 +977,17 @@ function bulk(act, btn) {
   else if (act === 'move') { const r = btn.getBoundingClientRect(); moveMenu(r.left, r.bottom + 4, uids); }
 }
 async function refreshCounts() {
+  const read = mlScope();
+  if (!mlCurrent(read)) return;
   try {
     const before = folderBySpecial('\\Inbox');
     const prevUnseen = before ? before.unseen : 0, prevTotal = before ? before.total : 0;
     await loadFolders();
+    if (!mlCurrent(read)) return;
     const after = folderBySpecial('\\Inbox');
     const schedBefore = S.sched.length;
     await loadScheduled();
+    if (!mlCurrent(read)) return;
     if (S.sched.length !== schedBefore) { renderFolders(); if (S.folder === SCHED && !S.open) renderScheduled(); }
     if (S.folder === SCHED) return;
     if (after && (after.total !== prevTotal || after.unseen > prevUnseen) && S.folder === after.path && !S.q && !S.open && S.page === 0 && !S.sel.size) loadList(false);
@@ -963,42 +1039,59 @@ function frameDoc(html, allowImages) {
 function hasRemoteImages(html) { return /<img[^>]+src=["']?https?:/i.test(html) || /url\(\s*['"]?https?:/i.test(html) || /\sbackground=["']?https?:/i.test(html); }
 function memberBox(k) { const els = root.querySelectorAll('[data-member]'); for (let i = 0; i < els.length; i++) if (els[i].getAttribute('data-member') === k) return els[i]; return null; }
 async function fetchMessage(uid, folder) {
-  try { const m = await api('/message?' + qs({ folder: folder || S.folder, uid: uid })); m.folder = folder || S.folder; return m; }
-  catch (e) { if (!handleFatal(e)) toast(e.message); return null; }
+  const read = mlScope(), path = folder || S.folder;
+  if (!mlCurrent(read)) return null;
+  try {
+    const m = await api('/message?' + qs({ folder: path, uid: uid }));
+    if (!mlCurrent(read)) return null;
+    m.folder = path;
+    return m;
+  } catch (e) { if (mlCurrent(read) && !handleFatal(e)) toast(e.message); return null; }
 }
 function markItemSeen(uid) {
   const it = S.items.find(function(x) { return x.uid === uid || (x.uids && x.uids.indexOf(uid) !== -1); });
   if (it && !it.seen) { it.seen = true; refreshCounts(); }
 }
 async function openMessage(uid) {
-  S.open = { uid: uid, loading: true };
+  const read = mlScope(), pending = { uid: uid, loading: true };
   const main = root.querySelector('#ml-main');
+  if (!mlCurrent(read) || !main) return;
+  S.open = pending;
   main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем письмо…</div></div>';
   wireReadToolbar();
   const m = await fetchMessage(uid);
+  if (!mlCurrent(read) || S.open !== pending) return;
   if (!m) { S.open = null; renderList(); return; }
-  if (!S.open || S.open.uid !== uid) return;
   S.open = m;
   markItemSeen(uid);
   renderMessage(false);
 }
 // цепочка: все письма переписки (включая ваши ответы из «Отправленных»); последнее и непрочитанные раскрыты
 async function openThread(item) {
-  S.open = { uid: item.uid, loading: true, thread: true, item: item };
+  const read = mlScope(), pending = { uid: item.uid, loading: true, thread: true, item: item };
   const main = root.querySelector('#ml-main');
+  if (!mlCurrent(read) || !main) return;
+  S.open = pending;
   main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем переписку…</div></div>';
   wireReadToolbar();
   let members;
   try { members = (await api('/thread?' + qs({ folder: S.folder, uid: item.uid }))).members || []; }
-  catch (e) { if (!handleFatal(e)) toast(e.message); S.open = null; renderList(); return; }
-  if (!S.open || S.open.uid !== item.uid) return;
+  catch (e) {
+    if (mlCurrent(read) && S.open === pending) { if (!handleFatal(e)) toast(e.message); S.open = null; renderList(); }
+    return;
+  }
+  if (!mlCurrent(read) || S.open !== pending) return;
   const T = { uid: item.uid, thread: true, item: item, members: members, full: {}, expanded: {}, images: {} };
   members.forEach(function(x, i) { if (i === members.length - 1 || !x.seen) T.expanded[x.folder + '#' + x.uid] = true; });
   S.open = T;
   renderThread();
   // письма, которые раскрыты сразу, подгружаем (заодно они отмечаются прочитанными)
-  for (const x of members) { const k = x.folder + '#' + x.uid; if (T.expanded[k]) await loadMember(x, k); }
-  markItemSeen(item.uid);
+  for (const x of members) {
+    if (!mlCurrent(read) || S.open !== T) return;
+    const k = x.folder + '#' + x.uid;
+    if (T.expanded[k]) await loadMember(x, k);
+  }
+  if (mlCurrent(read) && S.open === T) markItemSeen(item.uid);
 }
 async function loadMember(x, k) {
   const T = S.open;
@@ -1271,20 +1364,33 @@ async function openDraft(uid) {
   if (m) openCompose({ to: (m.to || []).map(function(a) { return a.address; }), cc: (m.cc || []).map(function(a) { return a.address; }), subject: m.subject, html: esc(m.text || ''), draftUid: uid });
 }
 async function loadContacts() {
+  const read = mlScope();
+  if (!mlCurrent(read)) return [];
   if (S.contacts) return S.contacts;
+  if (mlContactRequest) return mlContactRequest;
+  const task = queryContacts(read).finally(function() { if (mlContactRequest === task) mlContactRequest = null; });
+  mlContactRequest = task;
+  return task;
+}
+async function queryContacts(read) {
   const map = new Map();
   const add = function(address, name, hint) { address = String(address || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || map.has(address)) return; map.set(address, { address: address, name: name || '', hint: hint || '' }); };
   try {
     const useEmployees = !(await crmCanRequest('users', 'list'));
+    if (!mlCurrent(read)) return [];
     const r = await ctx.api.request(useEmployees
       ? { url: 'crm_employees:list', params: { paginate: false, fields: ['email', 'full_name'], filter: { status: { $ne: 'fired' } } }, skipNotify: true }
       : { url: 'users:list', params: { pageSize: 500, fields: ['email', 'nickname'] }, skipNotify: true });
     ((r && r.data && r.data.data) || []).forEach(function(u) { if (!/test\.local$|nocobase\.com$/.test(u.email || '')) add(u.email, u.nickname || u.full_name, 'сотрудник'); });
   } catch (e) { /* ignore */ }
+  if (!mlCurrent(read)) return [];
   try {
-    const r = (await crmCanRequest('contract_contacts', 'list')) && await ctx.api.request({ url: 'contract_contacts:list', params: { pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } }, skipNotify: true });
-    ((r && r.data && r.data.data) || []).forEach(function(c) { add(c.email, c.name, c.position || 'контакт по договору'); });
+    if ((await crmCanRequest('contract_contacts', 'list')) && mlCurrent(read)) {
+      const r = await ctx.api.request({ url: 'contract_contacts:list', params: { pageSize: 2000, fields: ['email', 'name', 'position'], filter: { email: { $notEmpty: true } } }, skipNotify: true });
+      ((r && r.data && r.data.data) || []).forEach(function(c) { add(c.email, c.name, c.position || 'контакт по договору'); });
+    }
   } catch (e) { /* ignore */ }
+  if (!mlCurrent(read)) return [];
   S.items.forEach(function(m) { (m.from || []).concat(m.to || []).forEach(function(a) { add(a.address, a.name, ''); }); });
   S.contacts = Array.from(map.values());
   return S.contacts;
@@ -1295,7 +1401,7 @@ function openCompose(d) {
   if (old) { if (!confirmClose(old)) return; if (old.__stopAutosave) old.__stopAutosave(); old.remove(); }
   const isNew = !d.html && !d.draftUid;
   const w = document.createElement('div');
-  w.className = 'ml-compose'; w.id = 'ml-compose-win';
+  w.className = 'ml-compose'; w.id = 'ml-compose-win'; w.__mlOwner = root;
   w.innerHTML = '<div class="ml-compose-head"><span id="ml-c-title">' + esc(d.subject || 'Новое письмо') + '</span><button data-c="min" title="Свернуть">—</button><button data-c="full" title="Развернуть на весь экран">' + IC.expand + '</button><button data-c="close" title="Закрыть">✕</button></div>'
     + '<div class="ml-cf" data-rcpt="to"><label>Кому</label><div class="ml-chips"><input type="text" autocomplete="off"></div><span class="ml-cf-toggle" data-show="cc">Копия</span><span class="ml-cf-toggle" data-show="bcc">Скрытая</span></div>'
     + '<div class="ml-cf" data-rcpt="cc" style="display:none;"><label>Копия</label><div class="ml-chips"><input type="text" autocomplete="off"></div></div>'
@@ -1551,7 +1657,9 @@ function rcptField(el, initial, st) {
   async function showSug() {
     const q = input.value.trim().toLowerCase();
     if (q.length < 2) { hideSug(); return; }
+    const read = mlScope();
     const all = await loadContacts();
+    if (!mlCurrent(read) || !input.isConnected || input.value.trim().toLowerCase() !== q) return;
     sugItems = all.filter(function(c) { return (c.address.indexOf(q) !== -1 || (c.name || '').toLowerCase().indexOf(q) !== -1) && !list.some(function(a) { return a.address === c.address; }); }).slice(0, 8);
     if (!sugItems.length) { hideSug(); return; }
     if (!sug) { sug = document.createElement('div'); sug.className = 'ml-suggest'; el.appendChild(sug); }
@@ -1581,6 +1689,8 @@ function rcptField(el, initial, st) {
 // ссылка «Письмо» из структуры сотрудников: ?to=адрес[,адрес] — открыть новое письмо этим людям
 function composeTo() { const m = location.search.match(/[?&]to=([^&]+)/); if (!m) return null; try { return decodeURIComponent(m[1]).split(',').filter(Boolean); } catch (e) { return null; } }
 async function openFromUrl() {
+  const read = mlScope();
+  if (!mlCurrent(read)) return false;
   const to = composeTo();
   if (to && S.me && S.me.configured && root.querySelector('.ml-app') && window.__mlOpenedKey !== 'to:' + to.join(',')) {
     window.__mlOpenedKey = 'to:' + to.join(',');
@@ -1603,38 +1713,78 @@ async function openFromUrl() {
   S.folder = folder; S.q = ''; S.filter = ''; S.open = null;
   renderFolders();
   await loadList(true);
+  if (!mlCurrent(read) || S.folder !== folder || !root.querySelector('.ml-app')) return true;
   const row = S.items.find(function(x) { return x.uid === uid || (x.uids && x.uids.indexOf(uid) !== -1); });
   if (row && row.count > 1) openThread(row); else openMessage(uid);
   return true;
 }
 if (window.__mlOpenTimer) clearInterval(window.__mlOpenTimer);
-window.__mlOpenTimer = setInterval(function() { if (!root.isConnected) { clearInterval(window.__mlOpenTimer); return; } if (nbSessionAlive()) openFromUrl(); }, 700);
+window.__mlOpenTimer = setInterval(function() { if (!root.isConnected) { clearInterval(window.__mlOpenTimer); return; } if (!mlResetScope() && nbSessionAlive()) openFromUrl(); }, 700);
 
 // ---------- запуск ----------
+async function mlBootstrap(read) {
+  try { return await api('/bootstrap'); }
+  catch (error) {
+    if ((error.status !== 404 && error.code !== 'NO_BOX') || !mlCurrent(read)) throw error;
+  }
+  // Old server during a rolling release: preserve its existing endpoint contract.
+  const availability = await api('/availability');
+  if (!mlCurrent(read) || !availability.enabled) return availability;
+  const boxes = (await api('/boxes').catch(function() { return {}; })).boxes || [];
+  if (!mlCurrent(read)) return null;
+  const box = boxes.some(function(b) { return !b.primary && b.email === S.box; }) ? S.box : '';
+  S.box = box;
+  read = mlScope();
+  const me = await api('/me');
+  if (!mlCurrent(read) || !me.configured) return { enabled: true, box: box, boxes: boxes, me: me };
+  const meta = await Promise.all([api('/settings').catch(function() { return {}; }), api('/scheduled').catch(function() { return {}; })]);
+  return { enabled: true, box: box, boxes: boxes, me: me, settings: meta[0].settings, scheduled: meta[1].items };
+}
 async function start() {
+  mlGeneration++; mlSession = authToken(); mlRole = ctx.api.auth?.role;
+  let read = mlScope();
+  S.me = null; S.contacts = null; mlContactRequest = null; S.settings = defaultSettings();
   root.innerHTML = '<div class="ml-loading" role="status">Открываем почту…</div>';
   try {
-    const availability = await api('/availability');
-    if (!availability.enabled) {
-      if (!handleFatal(availability)) showCard('<h2>Почта недоступна для этой учётной записи</h2>');
+    const data = await mlBootstrap(read);
+    if (!mlOwn(read) || !data) return;
+    if (!data.enabled) {
+      if (!handleFatal(data)) showCard('<h2>Почта недоступна для этой учётной записи</h2>');
       return;
     }
-    try { S.boxes = (await api('/boxes')).boxes || []; } catch (e) { S.boxes = []; }
-    if (S.box && !S.boxes.some(function(b) { return b.email === S.box && !b.primary; })) { S.box = ''; try { localStorage.removeItem('ml-box'); } catch (e) { /* ignore */ } }
-    S.me = await api('/me');
+    S.boxes = data.boxes || []; S.box = data.box || ''; read = mlScope();
+    try { if (S.box) localStorage.setItem('ml-box', S.box); else localStorage.removeItem('ml-box'); } catch (e) { /* ignore */ }
+    S.me = data.me;
     if (!S.me.configured) { showSetup(S.me.email, false); return; }
-    try { const r = await api('/settings'); S.settings = r.settings || S.settings; } catch (e) { /* без подписи */ }
+    S.settings = Object.assign(defaultSettings(), data.settings || {}); S.sched = data.scheduled || [];
     renderShell();
-    await loadScheduled();
-    await loadFolders();
-    if (!(await openFromUrl())) await loadList(true);
-    loadContacts();
-  } catch (e) { if (!handleFatal(e)) showCard('<h2>Не получилось открыть почту</h2><p>' + esc(e.message) + '</p>'); }
+    // IMAP serializes calls per mailbox. Give the first inbox read priority
+    // over folder enumeration, then hydrate the sidebar independently.
+    const opened = await openFromUrl();
+    if (!mlCurrent(read) || !root.querySelector('.ml-app')) return;
+    if (!opened) await loadList(true, true);
+    if (!mlCurrent(read) || !root.querySelector('.ml-app')) return;
+    const firstFolder = S.folder;
+    // Do not block the first usable paint on folder status.
+    try {
+      await loadFolders();
+      if (mlCurrent(read) && !S.open) {
+        if (firstFolder !== S.folder) await loadList(true);
+        else paintFolderToolbar();
+      }
+      if (mlCurrent(read) && S.box) window.__mlBadgePoll?.(true);
+    } catch (error) {
+      if (mlCurrent(read) && !handleFatal(error)) toast('Не удалось загрузить список папок');
+    }
+  } catch (e) { if (mlOwn(read) && !handleFatal(e)) showCard('<h2>Не получилось открыть почту</h2><p>' + esc(e.message) + '</p>'); }
 }
 if (window.__mlPoll) clearInterval(window.__mlPoll);
 window.__mlPoll = setInterval(function() {
   if (!document.getElementById('ml-root') || !root.isConnected) { clearInterval(window.__mlPoll); window.__mlPoll = null; return; }
-  if (nbSessionAlive() && S.me && S.me.configured && root.querySelector('.ml-app')) refreshCounts();
+  if (nbSessionAlive() && S.me && S.me.configured && root.querySelector('.ml-app')) {
+    refreshCounts();
+    if (S.box) window.__mlBadgePoll?.(true);
+  }
 }, 60000);
 start();
 

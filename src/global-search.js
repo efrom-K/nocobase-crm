@@ -22,10 +22,17 @@ if (ctx.element && ctx.element.addEventListener) {
   let timeout;
   const FIELDS = ['contract_number','object_name','object_kind','tenant_name','email','phone','tenant_fio'];
   ctx.element.addEventListener('input', (e) => {
+    const input = e.target;
+    if (input?.id !== 'global-search-input') return;
     clearTimeout(timeout);
-    const val = (e.target.value || '').trim();
+    const val = (input.value || '').trim();
+    const uid = window.__activeRegistryTable || 'ozazmpm4o4v';
+    const role = ctx.api.auth?.role;
+    const token = localStorage.getItem('NOCOBASE_TOKEN');
     timeout = setTimeout(async () => {
-      const uid = window.__activeRegistryTable || 'ozazmpm4o4v';
+      if (!input.isConnected || (input.value || '').trim() !== val ||
+          uid !== (window.__activeRegistryTable || 'ozazmpm4o4v') ||
+          role !== ctx.api.auth?.role || token !== localStorage.getItem('NOCOBASE_TOKEN')) return;
       const target = ctx.model.flowEngine.getModel(window.__cmRegistryTableUid ? window.__cmRegistryTableUid(uid) : uid);
       if (!target || !target.resource) return;
       if (!val) {
@@ -34,7 +41,7 @@ if (ctx.element && ctx.element.addEventListener) {
         target.resource.addFilterGroup('search', {'$or': FIELDS.map(f => ({[f]: {'$includes': val}}))});
       }
       target.resource.setPage(1);
-      await target.resource.refresh();
+      try { await target.resource.refresh(); } catch (e) { /* native resource reports errors */ }
     }, 300);
   });
 }

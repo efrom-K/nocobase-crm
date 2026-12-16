@@ -5,17 +5,19 @@
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // @include src/_crm-mobile.js
-// фоновые опросы не ходят в API, когда пользователь не вошёл (страница входа, сессия истекла):
-// иначе NocoBase на каждый такой запрос показывает «Пожалуйста, войдите, чтобы продолжить»
-function nbSessionAlive() {
-  if (/\/signin|\/signup/.test(location.pathname)) return false;
-  try { return !!localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return false; }
+// @include src/_crm-screen-runtime.js
+// The NocoBase embedded block lives longer than a React tab unless cleaned up.
+function registryIdentity() {
+  if (/\/signin|\/signup/.test(location.pathname)) return '';
+  try {
+    const token = localStorage.getItem('NOCOBASE_TOKEN');
+    return token ? JSON.stringify([token, ctx.api.auth?.role || '']) : '';
+  } catch (e) { return ''; }
 }
 window.__cmEngine = ctx.model.flowEngine;
 
 // вкладки реестра спрятаны через style.display (applyVisibility) — сразу видно, какая таблица сейчас на экране.
-// Периодическая перекраска строк (уведомления и «Доп. расчёты сверху») работает только по этой таблице:
-// строки невидимых таблиц невидимому пользователю незачем, а опрос шёл на все три сразу.
+// Enrichment and remote refresh belong only to the active native table.
 function cmVisibleUid() {
   const uid = window.__cmRegistryTableUid(window.__activeRegistryTable || TABLES[0]);
   return TABLES.indexOf(uid) !== -1 ? uid : null;
@@ -27,17 +29,19 @@ const TABLES = ["ozazmpm4o4v", "formtbl000001", "ipb7gfluldk"];
 const CLOSING_TAB = 'cm-closing-tab';
 window.__cmRegistryTableUid = function(uid) { return uid === CLOSING_TAB ? 'ipb7gfluldk' : uid; };
 let closureFilterState = null;
-function applyClosureFilter(uid) {
+function applyClosureFilter(uid, reconcilePageSize) {
   const model = colTable('ipb7gfluldk');
   if (!model || !model.resource) return false;
   const state = uid === CLOSING_TAB ? 'pending' : 'archived';
-  if (closureFilterState !== state) {
+  const changed = closureFilterState !== state;
+  if (changed) {
     model.resource.addFilterGroup('closure', { closure_state: state });
     model.resource.removeFilterGroup('search');
     model.resource.setPage(1);
     closureFilterState = state;
-    model.resource.refresh();
   }
+  const resized = reconcilePageSize && psPrepare('ipb7gfluldk', changed);
+  if (changed || resized) model.resource.refresh();
   return true;
 }
 const DRAFTS_TAB = "cm-drafts-tab"; // не нативная NocoBase-таблица — личный список черновиков, рисуется contract-modals.js
@@ -50,8 +54,11 @@ function paintActive(uid) {
   });
 }
 
-function applyVisibility(uid) {
-  let allFound = applyClosureFilter(uid);
+function applyVisibility(uid, reconcilePageSize) {
+  const target = window.__cmRegistryTableUid(uid);
+  const completed = target === TABLES[2];
+  let allFound = !completed || applyClosureFilter(uid, reconcilePageSize);
+  if (reconcilePageSize && !completed && TABLES.includes(target) && psPrepare(target)) psRefresh(target);
   TABLES.forEach(function(t) {
     const el = document.querySelector('[data-uid="' + t + '"]');
     const card = el ? el.closest('.ant-card') : null;
@@ -67,9 +74,10 @@ function applyVisibility(uid) {
 
 function switchRegistryTable(uid) {
   window.__activeRegistryTable = uid;
-  applyVisibility(uid);
+  const ready = applyVisibility(uid, true);
   paintActive(uid);
-  paintNotifRows();
+  connectRegistryModels(50, ready);
+  refreshRegistryDecorations();
   const search = document.getElementById('global-search-input');
   if (search) search.value = '';
   const colsPanel = document.getElementById('cm-cols-panel');
@@ -93,15 +101,8 @@ if (location.hash === '#drafts') {
   window.__activeRegistryTable = "ozazmpm4o4v";
 }
 paintActive(window.__activeRegistryTable); // при первой загрузке страницы подсветку иначе никто не проставляет — она только по клику
-if (!window.__registryVisibilityRetry) {
-  window.__registryVisibilityRetry = setInterval(function() {
-    const done = applyVisibility(window.__activeRegistryTable);
-    if (done) {
-      clearInterval(window.__registryVisibilityRetry);
-      window.__registryVisibilityRetry = null;
-    }
-  }, 200);
-}
+// If a native model arrives late, the native resource activation below reconciles it.
+applyVisibility(window.__activeRegistryTable);
 
 // ---------- личная настройка столбцов таблиц ----------
 // У каждого пользователя свой набор и порядок столбцов; хранится в user_table_settings (и дублируется в localStorage).
@@ -116,7 +117,10 @@ let colSaveTimers = {};
 function colAuthHeaders() {
   let t = null;
   try { t = localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { /* ignore */ }
-  return { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
+  const headers = { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
+  const role = ctx.api.auth?.role;
+  if (role) headers['X-Role'] = role;
+  return headers;
 }
 function colTable(uid) {
   const e = window.__cmEngine;
@@ -186,8 +190,9 @@ async function tableSettings(action, params, values) {
 }
 function saveColCfgRemote(uid) {
   clearTimeout(colSaveTimers[uid]);
+  const identity = registryIdentity(), owner = colUserId;
   colSaveTimers[uid] = setTimeout(async function() {
-    if (colUserId === null || !colRemote) return;
+    if (colUserId === null || colUserId !== owner || !colRemote || registryIdentity() !== identity || !registryRoot?.isConnected) return;
     try {
       const values = { user_id: colUserId, table_uid: uid, config: colCfg[uid] };
       if (colRowIds[uid]) {
@@ -213,83 +218,103 @@ const PS_UID = 'registry:pageSize';
 let psRowId = null, psCur = 0;
 function psLsKey() { return 'cm-pagesize-' + colUserId; }
 function psRes(uid) { const m = colTable(uid); return m && m.resource && m.resource.setPageSize ? m.resource : null; }
-// применить ко всем таблицам; ждём, пока таблица загрузит первую страницу — иначе её собственная инициализация вернёт 20
+// A preference records one desired size; only the active initialized model
+// receives a follow-up refresh. Hidden models apply it on activation.
+let psApplied = new WeakMap();
+const psBindings = new Map();
+function psPrepare(uid, force) {
+  const resource = psRes(uid);
+  if (!resource || !psCur || psApplied.get(resource) === psCur) return false;
+  if (!force && (resource.loading || (resource.getMeta && resource.getMeta('count') === undefined))) return false;
+  psApplied.set(resource, psCur);
+  if (Number(resource.getPageSize()) === psCur) return false;
+  resource.__psSilent = true;
+  try { resource.setPageSize(psCur); } finally { resource.__psSilent = false; }
+  resource.setPage(1);
+  return true;
+}
+function psRefresh(uid) {
+  const resource = psRes(uid);
+  try {
+    const refresh = resource?.refresh();
+    refresh?.catch?.(function() { psApplied.delete(resource); });
+  } catch (e) { if (resource) psApplied.delete(resource); }
+}
 function psApply(n, except) {
   n = Number(n);
-  if (!n) return;
+  if (!Number.isSafeInteger(n) || n < 1) return;
   psCur = n;
-  TABLES.forEach(function(u) {
-    if (u === except) return;
-    let tries = 0;
-    const t = setInterval(function() {
-      const r = psRes(u);
-      tries++;
-      if (!r || (r.getMeta && r.getMeta('count') === undefined)) { if (tries > 100) clearInterval(t); return; }
-      clearInterval(t);
-      if (Number(r.getPageSize()) === n) return;
-      r.__psSilent = true; r.setPageSize(n); r.__psSilent = false;
-      r.setPage(1);
-      r.refresh();
-    }, 100);
-  });
+  const uid = cmVisibleUid();
+  if (uid && uid !== except && registryRuntime.current() && psPrepare(uid)) psRefresh(uid);
 }
 async function psSave(n) {
+  const identity = registryIdentity(), user = colUserId;
+  if (user === null) return;
+  const live = function() { return registryIdentity() === identity && colUserId === user && registryRoot?.isConnected; };
   try { localStorage.setItem(psLsKey(), String(n)); } catch (e) { /* ignore */ }
   if (colUserId === null || !colRemote) return;
   const values = { user_id: colUserId, table_uid: PS_UID, config: { pageSize: n } };
   const one = function(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : null; return Array.isArray(d) ? d[0] : d; };
   try {
-    if (!psRowId) { const ex = one(await tableSettings('list', { filter: { user_id: colUserId, table_uid: PS_UID }, pageSize: 1 })); if (ex && ex.id) psRowId = ex.id; }   // запись уже есть — обновляем, иначе сервер ругается «уже существует»
+    if (!psRowId) { const ex = one(await tableSettings('list', { filter: { user_id: colUserId, table_uid: PS_UID }, pageSize: 1 })); if (live() && ex && ex.id) psRowId = ex.id; }   // запись уже есть — обновляем, иначе сервер ругается «уже существует»
+    if (!live()) return;
     if (psRowId) await tableSettings('update', { filterByTk: psRowId }, values);
-    else { const rec = one(await tableSettings('create', {}, values)); if (rec && rec.id) psRowId = rec.id; }
+    else { const rec = one(await tableSettings('create', {}, values)); if (live() && rec && rec.id) psRowId = rec.id; }
   } catch (e) { /* нет прав или сеть: остаётся в этом браузере */ }
 }
-// перехват смены размера страницы. Таблица сама зовёт setPageSize при загрузке (20) — это не выбор человека,
-// поэтому сохраняем только сразу после клика по пункту «N / стр.» в выпадающем списке пагинации.
-let psPickAt = 0;
-if (!window.__psPickListener) {
-  window.__psPickListener = true;
-  document.addEventListener('click', function(e) {
-    const o = e.target.closest ? e.target.closest('.ant-select-item-option') : null;
-    if (o && /\/\s*стр/.test(o.textContent || '')) window.__psPickAt = Date.now();
-  }, true);
+// Observe the actual native page-size choice, not arbitrary asynchronous
+// setPageSize calls caused by the model receiving metadata.
+let psIntent = null;
+function psObservePick(e) {
+  const option = e.target.closest?.('.ant-select-item-option');
+  const match = option && (option.textContent || '').match(/(\d+)\s*\/\s*стр/);
+  if (match) psIntent = { size: Number(match[1]), at: Date.now() };
 }
 function psWrap() {
-  TABLES.forEach(function(u) {
-    const r = psRes(u);
-    if (!r || r.__psWrapped) return;
-    r.__psWrapped = true;
-    const orig = r.setPageSize.bind(r);
-    r.setPageSize = function(n) {
-      const user = !r.__psSilent && Date.now() - (window.__psPickAt || psPickAt) < 3000;
-      if (!user && psCur && Number(n) !== psCur) return orig(psCur);   // таблица сама сбрасывает (загрузка, перерисовка) — держим выбор человека
-      const out = orig(n);
-      if (user && Number(n) && Number(n) !== psCur) { psCur = Number(n); psSave(psCur); psApply(psCur, u); }
+  TABLES.forEach(function(uid) {
+    const resource = psRes(uid);
+    if (!resource || psBindings.has(resource)) return;
+    const original = resource.setPageSize;
+    const wrapped = function(n) {
+      const out = original.apply(resource, arguments);
+      const size = Number(n);
+      const picked = !resource.__psSilent && registryRuntime.current() && cmVisibleUid() === uid
+        && psIntent && size === psIntent.size && Date.now() - psIntent.at < 3000;
+      if (picked) {
+        psIntent = null;
+        psApplied.set(resource, size);
+        if (psCur !== size) { psSave(size); psApply(size, uid); }
+      }
       return out;
     };
+    psBindings.set(resource, { original: original, wrapped: wrapped });
+    resource.setPageSize = wrapped;
   });
 }
-
 async function initColumnSettings() {
+  const scope = registryIdentity();
+  const live = function() { return registryRoot?.isConnected && location.pathname === registryEntryPath && registryIdentity() === scope; };
   // ждём, пока модели таблиц и столбцы появятся
   let tries = 0;
   await new Promise(function(resolve) {
     const timer = setInterval(function() {
       tries++;
       const ready = TABLES.every(function(u) { return colModels(u).length > 0; });
-      if (ready || tries > 300) { clearInterval(timer); resolve(); }
+      if (!live() || ready || tries > 300) { clearInterval(timer); resolve(); }
     }, 50);
   });
+  if (!live()) return;
   TABLES.forEach(function(u) { captureColDefaults(u); });
   // настройка администратора: запасные столбцы скрыты сразу, до загрузки личных настроек
   TABLES.forEach(function(u) { applyColCfg(u, colDefaults[u]); });
   try {
     const r = await fetch('/api/auth:check', { headers: colAuthHeaders() });
     const j = await r.json();
+    if (!live()) return;
     colUserId = j && j.data ? j.data.id : null;
     colRemote = await crmCanRequest('user_table_settings', 'list');
   } catch (e) { colUserId = null; }
-  if (colUserId === null) return;
+  if (!live() || colUserId === null) return;
   try { colSync = localStorage.getItem('cm-cols-sync-' + colUserId) !== '0'; } catch (e) { /* ignore */ }
   // быстрый путь: копия из localStorage
   TABLES.forEach(function(u) {
@@ -304,6 +329,7 @@ async function initColumnSettings() {
   // основной источник: личные настройки из БД
   try {
     const res = await tableSettings('list', { filter: { user_id: colUserId }, pageSize: 20 });
+    if (!live()) return;
     const rows = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
     (Array.isArray(rows) ? rows : []).forEach(function(row) {
       if (row.table_uid === PS_UID && row.config && row.config.pageSize) { psRowId = row.id; psApply(row.config.pageSize); return; }
@@ -451,7 +477,6 @@ if (!window.__cmColsDocBound) {
   });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeColsPanel(); });
 }
-initColumnSettings();
 
 // ---------- подсветка договоров, по которым есть непрочитанные уведомления ----------
 // Ссылка в сообщении вида ...?open=<active|forming|completed>:<id> показывает, к какому договору оно относится;
@@ -518,24 +543,50 @@ function extraFirstIdsFor(uid) {
   return Object.keys((window.__cmExtraRows || {})[uid] || {}).map(Number).filter(function(n) { return n > 0; });
 }
 function pinKey(uid) { return pinnedIdsFor(uid).join(',') + '|' + extraFirstIdsFor(uid).join(','); }
+// The native page already contains authorized rows with the exact requested
+// projection. Reuse those rows instead of putting a second read on the
+// critical path. For a partially present custom-price set, let the server
+// sort the whole set (NULL order/collation can't be reconstructed in JS).
+async function cmResolvePinnedRows(rows, ids, extra, sort, fetchIds) {
+  const byId = new Map(rows.map(function(row) { return [Number(row.id), row]; }));
+  const missing = ids.filter(function(id) { return !byId.has(id); });
+  const extrasHere = extra.every(function(id) { return byId.has(id); });
+  const extraSet = new Set(extra);
+  const [unread, special] = await Promise.all([
+    missing.length ? fetchIds(missing, false) : [],
+    !extrasHere ? fetchIds(extra, true) : sort
+      ? rows.filter(function(row) { return extraSet.has(Number(row.id)); })
+      : [...extra].sort(function(a, b) { return b - a; }).map(function(id) { return byId.get(id); })
+  ]);
+  const unreadById = new Map(unread.map(function(row) { return [Number(row.id), row]; }));
+  return ids.map(function(id) { return byId.get(id) || unreadById.get(id); }).filter(Boolean).concat(special);
+}
 function installPinInterceptor() {
   const api = window.__cmEngine && window.__cmEngine.context && window.__cmEngine.context.api;
   if (!api || !api.axios) return false;
-  if (window.__cmPinInterceptor !== undefined && window.__cmPinApi === api) api.axios.interceptors.response.eject(window.__cmPinInterceptor);
-  window.__cmPinApi = api;
-  window.__cmPinSeen = window.__cmPinSeen || {};
-  window.__cmPinInterceptor = api.axios.interceptors.response.use(async function(resp) {
+  if (pinInterceptor) return true;
+  pinInterceptor = { api: api, id: api.axios.interceptors.response.use(async function(resp) {
     try {
       const cfg = resp && resp.config;
       if (!cfg || cfg.__cmPinned || String(cfg.method || '').toLowerCase() !== 'get') return resp;
       const m = String(cfg.url || '').match(/^\/?(?:api\/)?(rental_contracts|forming_contracts|completed_contracts):list$/);
       if (!m || !resp.data || !Array.isArray(resp.data.data)) return resp;
-      const uid = PIN_TABLE_BY_COLLECTION[m[1]];
+      const uid = PIN_TABLE_BY_COLLECTION[m[1]], params0 = cfg.params || {};
+      // Live native tables are paginated; never alter dashboards, exports or JSON lookups.
+      if (!registryRuntime.current() || cmVisibleUid() !== uid || params0.paginate === false ||
+          params0.filterByTk != null || !Number.isInteger(Number(params0.pageSize)) || Number(params0.pageSize) < 1) return resp;
+      const requestScope = registryIdentity(), requestTab = window.__activeRegistryTable;
+      const currentToken = localStorage.getItem('NOCOBASE_TOKEN');
+      const reqHeaders = cfg.headers || {};
+      const authorization = typeof reqHeaders.get === 'function' ? reqHeaders.get('Authorization') :
+        reqHeaders.Authorization || reqHeaders.authorization;
+      const requestRole = typeof reqHeaders.get === 'function' ? reqHeaders.get('X-Role') :
+        reqHeaders['X-Role'] || reqHeaders['x-role'];
+      if (authorization !== 'Bearer ' + currentToken || (requestRole || '') !== (ctx.api.auth?.role || '')) return resp;
       const ids = pinnedIdsFor(uid);
       const extra = extraFirstIdsFor(uid).filter(function(i) { return ids.indexOf(i) === -1; });
       window.__cmPinSeen[uid] = pinKey(uid);
       if (!ids.length && !extra.length) return resp;
-      const params0 = cfg.params || {};
       let userFilter = params0.filter;
       if (typeof userFilter === 'string') { try { userFilter = JSON.parse(userFilter); } catch (e) { userFilter = null; } }
       // уведомления — в обход фильтров; доп. расчёты — только те, что подходят под текущий поиск/фильтр, в текущей сортировке
@@ -552,28 +603,29 @@ function installPinInterceptor() {
       ids.concat(extra).forEach(function(i) { pinned[i] = true; });
       const rest = resp.data.data.filter(function(r) { return !pinned[r.id]; });
       if (Number(params0.page || 1) !== 1) { resp.data.data = rest; return resp; }
-      const top = await fetchIds(ids, false);
-      const topExtra = await fetchIds(extra, true);
-      resp.data.data = top.concat(topExtra, rest);
+      const top = await cmResolvePinnedRows(resp.data.data, ids, extra, params0.sort, fetchIds);
+      if (registryRuntime.current() && registryIdentity() === requestScope && window.__activeRegistryTable === requestTab)
+        resp.data.data = top.concat(rest);
     } catch (e) { /* при любой ошибке — обычный ответ без закрепления */ }
     return resp;
-  });
+  }) };
   return true;
 }
-// набор закреплённых договоров поменялся (пришло новое уведомление / прочитали) — перезапросить таблицу
+// Refresh only the visible model. Hidden tabs reconcile when activated.
 function refreshPinnedTables() {
-  Object.keys(PIN_TABLE_BY_COLLECTION).forEach(function(coll) {
-    const uid = PIN_TABLE_BY_COLLECTION[coll];
-    const now = pinKey(uid);
-    if (window.__cmPinSeen && (window.__cmPinSeen[uid] || '') !== now) {
-      window.__cmPinSeen[uid] = now;
-      const model = colTable(uid);
-      if (model && model.resource && model.resource.refresh) { try { model.resource.refresh(); } catch (e) { /* ignore */ } }
-    }
-  });
-}
-if (!installPinInterceptor()) {
-  const pinRetry = setInterval(function() { if (installPinInterceptor()) clearInterval(pinRetry); }, 500);
+  const uid = cmVisibleUid();
+  if (!registryRuntime.current() || !uid || !pinInterceptor) return;
+  const now = pinKey(uid), seen = window.__cmPinSeen || {};
+  const old = seen[uid] || '|';
+  if (old === now) return;
+  const model = colTable(uid);
+  if (!model || !model.resource || !model.resource.refresh || model.resource.loading) return;
+  seen[uid] = now;
+  function failed() { if (window.__cmPinSeen === seen && seen[uid] === now) delete seen[uid]; }
+  try {
+    const refresh = model.resource.refresh();
+    refresh?.catch?.(failed);
+  } catch (e) { failed(); }
 }
 function reorderNotifRows(uid) {
   const tbody = document.querySelector('[data-uid="' + uid + '"] .ant-table-tbody');
@@ -621,53 +673,52 @@ function paintNotifRows() {
     }
   });
 }
-async function refreshClosingCount() {
+async function refreshClosingCount(signal, current) {
   try {
-    if (!(await crmCanRequest('completed_contracts', 'list'))) return;
-    const r = await fetch('/api/completed_contracts:list?pageSize=1&fields=id&filter=' + encodeURIComponent(JSON.stringify({ closure_state: 'pending' })), { headers: colAuthHeaders() });
+    if (!(await crmCanRequest('completed_contracts', 'list')) || !current()) return;
+    const r = await fetch('/api/completed_contracts:list?pageSize=1&fields=id&filter=' + encodeURIComponent(JSON.stringify({ closure_state: 'pending' })), { headers: colAuthHeaders(), signal: signal });
     if (!r.ok) return;
     const j = await r.json();
     const count = j.meta && j.meta.count;
-    if (!Number.isInteger(count) || count < 0) return;
+    if (!current() || !Number.isInteger(count) || count < 0) return;
     const tab = document.querySelector('.registry-local-tab[data-table="cm-closing-tab"] .ant-tabs-tab-btn');
     if (tab) tab.textContent = 'Завершение документов · ' + count;
   } catch (e) { /* сохраняем последнее полученное количество */ }
 }
-async function refreshNotifRows() {
-  refreshClosingCount();
-  try {
-    const r = await fetch('/api/myInAppMessages:list?filter[status]=unread&pageSize=200', { headers: colAuthHeaders() });
-    const j = await r.json();
-    const list = (j && j.data && j.data.messages) ? j.data.messages : [];
-    const map = {};
-    list.forEach(function(m) {
-      const url = m.options && m.options.url ? String(m.options.url) : '';
-      const mm = url.match(/[?&]open=(forming|active|completed):(\d+)/);
-      if (!mm) return;
-      const uid = NOTIF_TABLE_BY_SOURCE[mm[1]];
-      map[uid] = map[uid] || {};
-      map[uid][mm[2]] = (map[uid][mm[2]] || []).concat([(m.title ? m.title + ': ' : '') + (m.content || '')]);
-    });
-    const completedIds = Object.keys(map.ipb7gfluldk || {});
-    const states = {};
-    if (completedIds.length && await crmCanRequest('completed_contracts', 'list')) {
-      const rr = await fetch('/api/completed_contracts:list?paginate=false&fields=id,closure_state&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: completedIds } })), { headers: colAuthHeaders() });
-      const jj = await rr.json();
-      (jj.data || []).forEach(function(c) { states[c.id] = c.closure_state; });
-    }
-    window.__cmCompletedNotifStates = states;
-    window.__cmNotifRows = map;
-    refreshPinnedTables();
-  } catch (e) { /* остаёмся на прошлом состоянии */ }
-  paintNotifRows();
-}
-window.__cmRefreshNotifRows = refreshNotifRows; // вызывается из карточки договора сразу после прочтения, чтобы не ждать интервал
-if (!window.__cmNotifTimers) {
-  window.__cmNotifTimers = true;
-  refreshNotifRows();
-  setInterval(function() { if (nbSessionAlive()) refreshNotifRows(); }, 8000);      // подтягиваем новые/прочитанные сообщения
-  setInterval(paintNotifRows, 600);         // строки таблицы пересоздаются при сортировке и листании — перекрашиваем
-  window.addEventListener('focus', function() { if (nbSessionAlive()) refreshNotifRows(); });
+function refreshNotifRows() {
+  return registryRuntime.read('notifications', async function(signal, current) {
+    const closing = refreshClosingCount(signal, current);
+    try {
+      const r = await fetch('/api/myInAppMessages:list?filter[status]=unread&pageSize=200', { headers: colAuthHeaders(), signal: signal });
+      if (!r.ok) return;
+      const j = await r.json();
+      const list = (j && j.data && j.data.messages) ? j.data.messages : [];
+      const map = {};
+      list.forEach(function(m) {
+        const url = m.options && m.options.url ? String(m.options.url) : '';
+        const mm = url.match(/[?&]open=(forming|active|completed):(\d+)/);
+        if (!mm) return;
+        const uid = NOTIF_TABLE_BY_SOURCE[mm[1]];
+        map[uid] = map[uid] || {};
+        map[uid][mm[2]] = (map[uid][mm[2]] || []).concat([(m.title ? m.title + ': ' : '') + (m.content || '')]);
+      });
+      const completedIds = Object.keys(map.ipb7gfluldk || {});
+      const states = {};
+      if (completedIds.length && await crmCanRequest('completed_contracts', 'list') && current()) {
+        const rr = await fetch('/api/completed_contracts:list?paginate=false&fields=id,closure_state&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: completedIds } })), { headers: colAuthHeaders(), signal: signal });
+        if (rr.ok) {
+          const jj = await rr.json();
+          (jj.data || []).forEach(function(c) { states[c.id] = c.closure_state; });
+        }
+      }
+      if (!current()) return;
+      window.__cmCompletedNotifStates = states;
+      window.__cmNotifRows = map;
+      refreshPinnedTables();
+      registryRuntime.schedule('paint', paintRegistryRows);
+    } catch (e) { /* прежние данные только пока актуальна та же роль */ }
+    finally { await closing; }
+  });
 }
 
 // ---------- договоры с нестандартной ценой («Дополнительные расчёты аренды») ----------
@@ -740,10 +791,21 @@ function extraCols(uid) {
   return n !== -1 ? [{ i: n, kind: 'total' }] : [];
 }
 function paintExtraRows() {
-  TABLES.forEach(function(uid) {
+  const uid = cmVisibleUid();
+  if (uid) {
+    const prefix = '[data-uid="' + uid + '"] .ant-table-tbody';
+    const extraRows = window.__cmExtraRows[uid];
+    if (!extraRows || !Object.keys(extraRows).length) {
+      document.querySelectorAll(prefix + ' td > .cm-xc-badge').forEach(function(tag) { tag.remove(); });
+      return;
+    }
     const cols = extraCols(uid);
-    document.querySelectorAll('[data-uid="' + uid + '"] .ant-table-tbody > tr[data-row-key]').forEach(function(tr) {
+    document.querySelectorAll(prefix + ' > tr[data-row-key]').forEach(function(tr) {
       const bs = xcBadgeFor(uid, tr.getAttribute('data-row-key'));
+      if (!bs) {
+        tr.querySelectorAll('td > .cm-xc-badge').forEach(function(tag) { tag.remove(); });
+        return;
+      }
       Array.from(tr.children).forEach(function(td, i) {
         const tag = td.querySelector(':scope > .cm-xc-badge');
         const col = cols.find(function(c) { return c.i === i; });
@@ -759,35 +821,44 @@ function paintExtraRows() {
         td.appendChild(t);
       });
     });
-  });
+  }
 }
-async function xcGet(url) {
-  const r = await fetch(url, { headers: colAuthHeaders() });
+async function xcGet(url, signal) {
+  const r = await fetch(url, { headers: colAuthHeaders(), signal: signal });
+  if (!r.ok) return null;
   const j = await r.json();
   return j && Array.isArray(j.data) ? j.data : null;
 }
-async function refreshExtraRows() {
-  try {
-    if (!(await crmCanRequest('contract_price_periods', 'list'))) return;
-    const periods = await xcGet('/api/contract_price_periods:list?paginate=false&sort=date_from&sort=id');
-    if (!periods) return;
-    const map = {}, today = xcToday();
-    periods.forEach(function(p) {
-      const uid = EXTRA_TABLE_BY_TYPE[p.contract_type];
-      if (!uid || !p.contract_ref_id || String(p.date_to || '9999').slice(0, 10) < today) return;   // закончившиеся периоды — без плашки
-      map[uid] = map[uid] || {};
-      (map[uid][p.contract_ref_id] = map[uid][p.contract_ref_id] || { periods: [] }).periods.push(p);
-    });
-    // для активных — сам договор (основные цены, площадь) нужен для расчёта ближайшего изменения
-    const act = Object.keys(map[EXTRA_TABLE_BY_TYPE.active] || {});
-    if (act.length && await crmCanRequest('rental_contracts', 'list')) {
-      const recs = await xcGet('/api/rental_contracts:list?paginate=false&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: act.map(Number) } })));
-      (recs || []).forEach(function(r) { const x = map[EXTRA_TABLE_BY_TYPE.active][r.id]; if (x) x.rec = r; });
-    }
-    window.__cmExtraRows = map;
-    refreshPinnedTables();
-  } catch (e) { /* остаёмся на прошлом состоянии */ }
-  paintExtraRows();
+const extraFreshAt = {};
+function refreshExtraRows(force) {
+  const uid = cmVisibleUid();
+  const type = Object.keys(EXTRA_TABLE_BY_TYPE).find(function(t) { return EXTRA_TABLE_BY_TYPE[t] === uid; });
+  if (!type || (!force && Date.now() - (extraFreshAt[uid] || 0) < 60000)) return;
+  return registryRuntime.read('periods:' + uid, async function(signal, current) {
+    try {
+      if (!(await crmCanRequest('contract_price_periods', 'list')) || !current()) return;
+      const filter = encodeURIComponent(JSON.stringify({ contract_type: type }));
+      const periods = await xcGet('/api/contract_price_periods:list?paginate=false&sort=date_from&sort=id&filter=' + filter, signal);
+      if (!periods || !current()) return;
+      const map = {}, today = xcToday();
+      periods.forEach(function(p) {
+        if (p.contract_type !== type || !p.contract_ref_id || String(p.date_to || '9999').slice(0, 10) < today) return;
+        const x = map[p.contract_ref_id] || (map[p.contract_ref_id] = { periods: [] });
+        x.periods.push(p);
+      });
+      // Read only the active contracts with periods. The shared price engine needs its complete inputs.
+      const act = Object.keys(map).map(Number);
+      if (type === 'active' && act.length && await crmCanRequest('rental_contracts', 'list') && current()) {
+        const recs = await xcGet('/api/rental_contracts:list?paginate=false&filter=' + encodeURIComponent(JSON.stringify({ id: { $in: act } })), signal);
+        (recs || []).forEach(function(r) { if (map[r.id]) map[r.id].rec = r; });
+      }
+      if (!current()) return;
+      extraFreshAt[uid] = Date.now();
+      window.__cmExtraRows[uid] = map;
+      refreshPinnedTables();
+      registryRuntime.schedule('paint', paintRegistryRows);
+    } catch (e) { /* reuse previous same-session snapshot */ }
+  });
 }
 (function initExtraBtn() {
   const b = document.getElementById('cm-extra-btn');
@@ -801,10 +872,129 @@ async function refreshExtraRows() {
   });
   paintExtraBtn();
 })();
-if (!window.__cmExtraTimers) {
-  window.__cmExtraTimers = true;
-  refreshExtraRows();
-  setInterval(function() { if (nbSessionAlive()) refreshExtraRows(); }, 60000);   // периоды меняются редко
-  setInterval(paintExtraRows, 600);          // строки пересоздаются при сортировке и листании
-  window.addEventListener('focus', function() { if (nbSessionAlive()) refreshExtraRows(); });
+// Lease the interceptor and network work to this actual DOM mount.
+let pinInterceptor;
+if (window.__cmRegistryCleanup) window.__cmRegistryCleanup();
+const registryEntryPath = location.pathname;
+const registryRoot = (ctx.element && ctx.element.querySelector('.cm-reg-navigation')) || document.querySelector('.cm-reg-navigation');
+const closingLabel = '.registry-local-tab[data-table="cm-closing-tab"] .ant-tabs-tab-btn';
+function clearRegistryDecorations() {
+  window.__cmNotifRows = {};
+  window.__cmCompletedNotifStates = {};
+  window.__cmExtraRows = {};
+  window.__cmPinSeen = {};
+  Object.keys(extraFreshAt).forEach(function(uid) { delete extraFreshAt[uid]; });
+  if (registryRoot?.isConnected) {
+    paintRegistryRows();
+    const label = registryRoot.querySelector(closingLabel);
+    if (label) label.textContent = 'Завершение документов · …';
+  }
 }
+function paintRegistryRows() {
+  paintNotifRows();
+  paintExtraRows();
+}
+function refreshRegistryDecorations() {
+  if (!registryRuntime.current()) return;
+  registryRuntime.schedule('paint', paintRegistryRows);
+  registryRuntime.schedule('activate', function() { refreshPinnedTables(); refreshExtraRows(false); });
+}
+function invalidateRegistryScope() {
+  psCur = 0;
+  psRowId = null;
+  psApplied = new WeakMap();
+  psIntent = null;
+  colUserId = null;
+  colRemote = false;
+  Object.values(colSaveTimers).forEach(function(timer) { clearTimeout(timer); });
+  colSaveTimers = {};
+  clearRegistryDecorations();
+}
+const registryRuntime = crmScreenRuntime(registryRoot, registryIdentity, invalidateRegistryScope);
+window.__cmRegistryCleanup = registryRuntime.stop;
+clearRegistryDecorations();
+installPinInterceptor();
+window.__cmRefreshNotifRows = refreshNotifRows;
+const boundResources = new Map();
+let modelSetupTimer, postRenderTimer;
+function postModelPaint() {
+  if (!registryRuntime.current()) return;
+  registryRuntime.schedule('paint', paintRegistryRows);
+  clearTimeout(postRenderTimer);
+  // One bounded follow-up after the native component commits; not an idle repaint loop.
+  postRenderTimer = setTimeout(function() { registryRuntime.schedule('paint', paintRegistryRows); }, 100);
+}
+function connectRegistryModels(delay, alreadyApplied) {
+  if (!registryRuntime.current()) return;
+  let missing = false;
+  TABLES.forEach(function(uid) {
+    const model = colTable(uid), resource = model && model.resource;
+    if (!resource) { missing = true; return; }
+    const previous = boundResources.get(uid);
+    if (previous?.resource === resource) return;
+    if (previous?.resource.off) previous.resource.off('refresh', previous.refresh);
+    const refresh = function() {
+      if (cmVisibleUid() !== uid) return;
+      postModelPaint();
+      registryRuntime.schedule('after-native', function() {
+        if (cmVisibleUid() !== uid) return;
+        if (psPrepare(uid)) psRefresh(uid);
+        else refreshPinnedTables();
+      });
+    };
+    if (typeof resource.on === 'function' && typeof resource.off === 'function') resource.on('refresh', refresh);
+    boundResources.set(uid, { resource: resource, refresh: refresh });
+  });
+  psWrap();
+  const ready = typeof alreadyApplied === 'boolean' ? alreadyApplied : applyVisibility(window.__activeRegistryTable, true);
+  const hooked = installPinInterceptor();
+  postModelPaint();
+  clearTimeout(modelSetupTimer);
+  if ((missing || !ready || !hooked) && delay < 3200)
+    modelSetupTimer = setTimeout(function() { connectRegistryModels(delay * 2); }, delay);
+}
+function checkRegistryNavigation() {
+  registryRuntime.current();
+}
+function registryResume() {
+  if (document.hidden) { registryRuntime.suspend(); return; }
+  if (!registryRuntime.current()) return;
+  connectRegistryModels(50);
+  refreshNotifRows();
+  refreshRegistryDecorations();
+}
+document.addEventListener('click', psObservePick, true);
+document.addEventListener('visibilitychange', registryResume);
+window.addEventListener('focus', registryResume);
+window.addEventListener('storage', registryResume);
+window.addEventListener('popstate', checkRegistryNavigation);
+const notifTimer = setInterval(refreshNotifRows, 8000);
+const periodsTimer = setInterval(function() { refreshExtraRows(true); }, 60000);
+registryRuntime.cleanup(function() {
+  clearInterval(notifTimer);
+  clearInterval(periodsTimer);
+  clearTimeout(modelSetupTimer);
+  clearTimeout(postRenderTimer);
+  boundResources.forEach(function(item) { if (item.resource.off) item.resource.off('refresh', item.refresh); });
+  boundResources.clear();
+  psBindings.forEach(function(binding, resource) {
+    if (resource.setPageSize === binding.wrapped) resource.setPageSize = binding.original;
+  });
+  psBindings.clear();
+  document.removeEventListener('click', psObservePick, true);
+  document.removeEventListener('visibilitychange', registryResume);
+  window.removeEventListener('focus', registryResume);
+  window.removeEventListener('storage', registryResume);
+  window.removeEventListener('popstate', checkRegistryNavigation);
+  if (pinInterceptor) pinInterceptor.api.axios.interceptors.response.eject(pinInterceptor.id);
+  if (window.__cmRegistryCleanup === registryRuntime.stop) {
+    delete window.__cmRegistryCleanup;
+    delete window.__cmRefreshNotifRows;
+    window.__cmNotifRows = {};
+    window.__cmCompletedNotifStates = {};
+    window.__cmExtraRows = {};
+    window.__cmPinSeen = {};
+  }
+});
+registryResume();
+initColumnSettings();

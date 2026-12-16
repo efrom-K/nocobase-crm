@@ -89,32 +89,96 @@ function cIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).sli
 function cNoun(n, one, few, many) { const a = Math.abs(n) % 100, b = a % 10; return (a > 10 && a < 20) ? many : b === 1 ? one : (b >= 2 && b <= 4) ? few : many; }
 function cWhen(n) { return n === 0 ? 'сегодня' : n === 1 ? 'завтра' : n < 0 ? 'просрочено ' + (-n) + ' ' + cNoun(-n, 'день', 'дня', 'дней') : 'через ' + n + ' ' + cNoun(n, 'день', 'дня', 'дней'); }
 
-async function cList(coll, extra) {
-  if (!(await crmCanRequest(coll, 'list'))) return [];
-  try {
-    const res = await ctx.api.request({ url: coll + ':list', params: Object.assign({ paginate: false }, extra || {}), skipNotify: true });
-    const rows = (res && res.data && res.data.data) || (res && res.data) || [];
-    return Array.isArray(rows) ? rows : [];
-  } catch (e) { return []; }   // нет прав или коллекции — раздел просто пустой
+// Two small read lanes: the landing cards always get priority over people,
+// payment periods and facilities. Records never outlive this mount or scope.
+const ceoReadDefinitions = {
+  active: ['rental_contracts'], forming: ['forming_contracts', ['id']], drafts: ['draft_contracts', ['id']],
+  completed: ['completed_contracts', ['id']],
+  requests: ['object_requests', ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'demo', 'responsible_id']],
+  tasks: ['crm_tasks', ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'executor_id', 'executor_name']],
+  users: ['users', ['id', 'nickname', 'username']],
+  emps: ['crm_employees', ['id', 'full_name', 'status', 'employment_type', 'hired_on', 'fired_on', 'contract_until', 'birthday']],
+  vacations: ['crm_vacations', ['id', 'employee_id', 'start_date', 'end_date', 'kind']],
+  safety: ['crm_safety', ['id', 'employee_id', 'next_on', 'kind', 'area']],
+  vacancies: ['crm_vacancies', ['id', 'status', 'due_on']],
+  candidates: ['crm_candidates', ['id', 'stage', 'interview_on', 'full_name']],
+  events: ['crm_hr_events', ['id', 'event_date', 'title']],
+  exp: ['crm_aho_expenses', ['id', 'amount', 'status', 'due_on', 'title', 'supplier']],
+  subs: ['crm_aho_subs', ['id', 'active', 'next_pay_on', 'title', 'amount']],
+  routines: ['crm_aho_routines', ['id', 'active', 'next_on', 'title']],
+  poa: ['crm_aho_poa', ['id', 'status', 'valid_until', 'number', 'to_whom']],
+  fire: ['crm_aho_fire', ['id', 'status', 'deadline_on', 'object_name', 'tenant']],
+  mail: ['crm_aho_mail', ['id', 'status', 'due_on']],
+  fines: ['crm_aho_fines', ['id', 'paid_on', 'amount']],
+  cards: ['crm_skud_cards', ['id', 'card', 'ignore', 'employee_id']],
+  skud: ['crm_skud_events', ['card']],
+  periods: ['contract_price_periods']
+};
+const ceoPrimary = ['active', 'forming', 'drafts', 'completed', 'requests', 'tasks', 'users'];
+const ceoSecondary = ['periods', 'emps', 'vacations', 'safety', 'vacancies', 'candidates', 'events',
+  'exp', 'subs', 'routines', 'poa', 'fire', 'mail', 'fines', 'cards', 'skud'];
+let ceoMount, ceoRun, ceoScope, ceoFrame = null;
+function ceoIdentity() {
+  try { return { token: localStorage.getItem('NOCOBASE_TOKEN'), role: ctx.api.auth?.role }; }
+  catch (e) { return {}; }
 }
-async function ceoLoad() {
-  const today = cIso(cToday());
-  const k = ['active', 'forming', 'drafts', 'completed', 'requests', 'tasks', 'users', 'emps', 'vacations', 'safety', 'vacancies', 'candidates', 'events',
-    'exp', 'subs', 'routines', 'poa', 'fire', 'mail', 'fines', 'cards', 'skud', 'periods'];
-  const v = await Promise.all([
-    cList('rental_contracts'), cList('forming_contracts', { fields: ['id'] }),
-    cList('draft_contracts', { fields: ['id'] }), cList('completed_contracts', { fields: ['id'] }),
-    cList('object_requests', { fields: ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'demo', 'responsible_id'] }),
-    cList('crm_tasks', { fields: ['id', 'title', 'object_name', 'status', 'due_date', 'urgency', 'done_at', 'closed_at', 'executor_id', 'executor_name'] }),
-    cList('users', { fields: ['id', 'nickname', 'username'] }),
-    cList('crm_employees'), cList('crm_vacations'), cList('crm_safety'), cList('crm_vacancies'), cList('crm_candidates', { fields: ['id', 'stage', 'interview_on', 'full_name'] }),
-    cList('crm_hr_events'), cList('crm_aho_expenses'), cList('crm_aho_subs'), cList('crm_aho_routines'), cList('crm_aho_poa'), cList('crm_aho_fire'),
-    cList('crm_aho_mail'), cList('crm_aho_fines'), cList('crm_skud_cards'), cList('crm_skud_events', { filter: { day: today }, fields: ['card'] }),
-    cList('contract_price_periods', { filter: { contract_type: 'active' }, sort: ['date_from', 'id'] })
-  ]);
-  const d = {};
-  k.forEach(function(x, i) { d[x] = v[i]; });
-  return d;
+function ceoSame(a, b) { return a.token === b.token && a.role === b.role; }
+function ceoLive(run) {
+  return ceoRun === run && ceoMount.isConnected && ctx.element.contains(ceoMount) && ceoSame(run, ceoIdentity());
+}
+async function cList(key, run) {
+  const [coll, fields] = ceoReadDefinitions[key];
+  const params = { paginate: false };
+  if (fields) params.fields = fields;
+  if (key === 'skud') params.filter = { day: run.today };
+  if (key === 'periods') { params.filter = { contract_type: 'active' }; params.sort = ['date_from', 'id']; }
+  try {
+    if (!ceoLive(run)) return null;
+    if (!(await crmCanRequest(coll, 'list'))) return { status: 'unavailable', rows: [] };
+    if (!ceoLive(run)) return null;
+    const res = await ctx.api.request({ url: coll + ':list', params: params, skipNotify: true });
+    const rows = res?.data?.data || res?.data;
+    if (!Array.isArray(rows)) throw Error('invalid CEO list');
+    return { status: 'ready', rows: rows };
+  } catch (e) { return { status: 'unavailable', rows: [] }; }
+}
+async function ceoLane(run, keys, max) {
+  let index = 0;
+  async function next() {
+    while (ceoLive(run) && index < keys.length) {
+      const key = keys[index++];
+      const result = await cList(key, run);
+      if (!ceoLive(run) || !result) { ceoClearStale(); return; }
+      run.status[key] = result.status;
+      run.rows[key] = result.rows;
+      ceoSchedule(run);
+    }
+  }
+  await Promise.all(Array.from({ length: max }, next));
+}
+function ceoSchedule(run) {
+  if (ceoFrame !== null) return;
+  ceoFrame = setTimeout(function() {
+    ceoFrame = null;
+    if (!ceoLive(run)) { ceoClearStale(); return; }
+    if (!run.plan && run.status.active === 'ready' && run.status.periods === 'ready') {
+      const month = planMonths()[2];
+      run.plan = { month: month, totals: planMonthTotal(run.rows.active, run.rows.periods, month) };
+    }
+    ceo.data = ceoCalc(run.rows, run.plan);
+    ceoRender(run);
+  }, 16);
+}
+function ceoStatus(run, keys) {
+  if (keys.some(function(k) { return run.status[k] === 'pending'; })) return 'pending';
+  return keys.every(function(k) { return run.status[k] === 'ready'; }) ? 'ready' : 'unavailable';
+}
+function ceoPending(status, loading, missing) {
+  return status === 'ready' ? '' : '<div class="c-empty" role="status">' + (status === 'pending' ? loading || 'Загрузка…' : missing || 'Данные недоступны') + '</div>';
+}
+function ceoValue(run, keys, fmt) {
+  const status = ceoStatus(run, keys);
+  return status === 'ready' ? fmt() : status === 'pending' ? 'Загрузка…' : 'Недоступно';
 }
 
 // ---------- расчёт ----------
@@ -141,14 +205,14 @@ function ceoWork(rows, nameOf) {   // заявки или задачи: откр
   s.overdue.sort(function(a, b) { return String(a.due_date).localeCompare(String(b.due_date)); });
   return s;
 }
-function ceoCalc(d) {
+function ceoCalc(d, planned) {
   const today = cToday(), t0 = today.getTime();
   const userName = {};
   d.users.forEach(function(u) { userName[u.id] = u.nickname || u.username; });
   const c = { d: d };
   // договоры
   c.rentKop = 0; c.utilKop = 0; c.status = {}; c.ending = []; c.noPrice = 0;
-  c.planM = planMonths()[2]; c.plan = planMonthTotal(d.active, d.periods, c.planM);   // доход на следующий месяц — как в «Планировании»
+  c.planM = planned?.month; c.plan = planned?.totals; // exact calculation only once both sources are ready
   d.active.forEach(function(r) {
     const a = cKop(r.rent_amount), u = cKop(r.utility_amount);
     if (a !== null) c.rentKop += a; if (u !== null) c.utilKop += u;
@@ -239,7 +303,7 @@ function cRows(items, max) {
   return '<div class="c-list">' + items.slice(0, max).map(function(x) { return '<div class="c-row"' + (x.go ? ' data-go="' + cEsc(x.go) + '"' : '') + '><span>' + x.l + '</span><span>' + x.r + '</span></div>'; }).join('')
     + (items.length > max ? '<div class="c-empty">и ещё ' + (items.length - max) + '</div>' : '') + '</div>';
 }
-function ceoAlerts(c) {
+function ceoAlerts(c, run) {
   const a = [];
   const p = function(n, text, go) { if (n) a.push(cChip(' ' + text, '#c23b3b', n, go)); };
   p(c.rq.hot.length, 'аварийных заявок открыто', CEO_URL.requests);
@@ -257,7 +321,9 @@ function ceoAlerts(c) {
   p(c.contractEnd.filter(function(e) { return cDays(e.contract_until) < 0; }).length, 'трудовых договоров истекло', CEO_URL.hr + '?sec=staff');
   p(c.finesOpen.length, 'штрафов без подтверждения оплаты', CEO_URL.aho + '?sec=cars');
   if (c.expApproval.length) a.push(cChip(' счетов ждут согласования — ' + cMoney(c.expSum(c.expApproval)), '#8a5a00', c.expApproval.length, CEO_URL.aho + '?sec=money'));
-  return a.length ? '<div class="c-alerts"><div class="c-alerts-t">Требует внимания</div><div class="c-al">' + a.join('') + '</div></div>'
+  const status = ceoStatus(run, ['active','requests','tasks','exp','fire','safety','emps','routines','mail','vacancies','poa','fines']);
+  const note = ceoPending(status, 'Проверяем остальные источники…', 'Часть источников недоступна');
+  return a.length || note ? '<div class="c-alerts"><div class="c-alerts-t">Требует внимания</div><div class="c-al">' + a.join('') + '</div>' + note + '</div>'
     : '<div class="c-alerts ok">Всё в порядке: просроченного и горящего нет</div>';
 }
 function ceoWorkCard(title, s, st, url, openKey) {
@@ -274,42 +340,42 @@ function ceoWorkCard(title, s, st, url, openKey) {
     + (chips ? '<div class="c-chips">' + chips + '</div>' : '')
     + cRows(s.overdue.map(function(r) { return { l: cEsc(r.title || r.object_name || '#' + r.id) + (r.object_name && r.title ? ' <span class="c-sub">· ' + cEsc(r.object_name) + '</span>' : ''), r: '<span class="c-bad">' + cWhen(cDays(r.due_date)) + '</span>', go: url + '?open=' + openKey + ':' + r.id }; }), 6));
 }
-function ceoRender() {
+function ceoRender(run) {
   const root = ceoRoot(), c = ceo.data;
   if (!root || !c) return;
   const d = c.d, now = new Date();
-  const head = '<div class="c-head"><div class="c-title">Сводка руководителя</div><div class="c-sub">' + now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
-    + ', данные на ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + '</div><button class="c-btn" data-act="refresh">↻ Обновить</button></div>';
+  const head = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
+    + ', данные на ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
   // договоры и деньги
   const stChips = [['1_problem', 'Проблема', '#c23b3b'], ['2_terminating', 'На расторжении', '#722ed1'], ['2_changes', 'Изменения', '#1c2d58'], ['2_docs', 'Не хватает документов', '#1c2d58'], ['2_attention', 'Требует внимания', '#8a5a00'], ['3_ok', 'В порядке', '#2f7d4f']]
     .map(function(x) { return c.status[x[0]] ? cChip(' ' + x[1], x[2], c.status[x[0]], CEO_URL.registry + '?status=' + x[0]) : ''; }).join('');
   const contracts = cCard('Аренда и договоры', CEO_URL.company,
-    '<div class="c-tiles">' + cTile('Доход в месяц', cMoney(c.rentKop + c.utilKop), 'аренда ' + cMoney(c.rentKop) + '<br>сбор ' + cMoney(c.utilKop), 'c-money', CEO_URL.company)
-    + cTile('План на ' + c.planM.name.replace(/ \d{4}$/, ''), cMoney(c.plan.rent + c.plan.util), 'аренда ' + cMoney(c.plan.rent) + '<br>сбор ' + cMoney(c.plan.util), 'c-money', CEO_URL.company + '?view=plan')
-    + cTile('Действуют', d.active.length, c.noPrice ? '<span class="c-bad">без цены: ' + c.noPrice + '</span>' : 'все с ценой', '', CEO_URL.registry)
-    + cTile('Оформляются', d.forming.length, 'черновиков: ' + d.drafts.length, '', CEO_URL.registry)
-    + cTile('Расторжение ≤ 90 дн.', c.ending.length, 'в архиве всего: ' + d.completed.length, c.ending.length ? 'c-warn' : 'zero', CEO_URL.registry + '?status=2_terminating') + '</div>'
+    '<div class="c-tiles">' + cTile('Доход в месяц', ceoValue(run, ['active'], () => cMoney(c.rentKop + c.utilKop)), run.status.active === 'ready' ? 'аренда ' + cMoney(c.rentKop) + '<br>сбор ' + cMoney(c.utilKop) : '', 'c-money', CEO_URL.company)
+    + cTile(c.planM ? 'План на ' + c.planM.name.replace(/ \d{4}$/, '') : 'План на следующий месяц', ceoValue(run, ['active','periods'], () => cMoney(c.plan.rent + c.plan.util)), c.plan ? 'аренда ' + cMoney(c.plan.rent) + '<br>сбор ' + cMoney(c.plan.util) : '', 'c-money', CEO_URL.company + '?view=plan')
+    + cTile('Действуют', ceoValue(run, ['active'], () => d.active.length), run.status.active === 'ready' ? (c.noPrice ? '<span class="c-bad">без цены: ' + c.noPrice + '</span>' : 'все с ценой') : '', '', CEO_URL.registry)
+    + cTile('Оформляются', ceoValue(run, ['forming'], () => d.forming.length), 'черновиков: ' + ceoValue(run, ['drafts'], () => d.drafts.length), '', CEO_URL.registry)
+    + cTile('Расторжение ≤ 90 дн.', ceoValue(run, ['active'], () => c.ending.length), 'в архиве всего: ' + ceoValue(run, ['completed'], () => d.completed.length), c.ending.length ? 'c-warn' : 'zero', CEO_URL.registry + '?status=2_terminating') + '</div>'
     + (stChips ? '<div class="c-chips">' + stChips + '</div>' : '')
     + cRows(c.ending.map(function(x) { return { l: cEsc((x.r.contract_number || '') + ' · ' + (x.r.tenant_name || '') + ' · ' + (x.r.object_name || '')), r: (x.n < 0 ? '<span class="c-bad">' : '<span>') + cDd(cDate(x.r.termination_date)) + ', ' + cWhen(x.n).replace('просрочено', 'прошло') + '</span>', go: CEO_URL.registry + '?open=active:' + x.r.id }; }), 5));
   // люди
   const types = cfg('hr.empType');
   const people = cCard('Люди', CEO_URL.hr,
-    '<div class="c-tiles">' + cTile('Работают', c.emps.length, Object.keys(c.byType).map(function(k) { return (types[k] || k).toLowerCase() + ': ' + c.byType[k]; }).join('<br>'), '', CEO_URL.staff)
-    + cTile('Пришли сегодня', c.withCard ? c.cameN + ' из ' + c.withCard : '—', 'по пропускам СКУД', '', CEO_URL.aho + '?sec=att')
-    + cTile('В отпуске', c.onVac.length, 'сейчас', c.onVac.length ? '' : 'zero', CEO_URL.hr + '?sec=vac')
-    + cTile('За 30 дней', '+' + c.hired30 + ' / −' + c.fired30, 'принято / уволено', '', CEO_URL.staff)
-    + cTile('Вакансии', c.vacOpen.length, 'кандидатов в работе: ' + c.cands.length, c.vacOpen.length ? '' : 'zero', CEO_URL.hr + '?sec=hire')
-    + cTile('Охрана труда', c.safetyOver.length, 'просрочено', c.safetyOver.length ? 'c-bad' : 'c-ok zero', CEO_URL.hr + '?sec=safety') + '</div>'
+    '<div class="c-tiles">' + cTile('Работают', ceoValue(run, ['emps'], () => c.emps.length), Object.keys(c.byType).map(function(k) { return (types[k] || k).toLowerCase() + ': ' + c.byType[k]; }).join('<br>'), '', CEO_URL.staff)
+    + cTile('Пришли сегодня', ceoValue(run, ['emps','cards','skud'], () => c.withCard ? c.cameN + ' из ' + c.withCard : '—'), 'по пропускам СКУД', '', CEO_URL.aho + '?sec=att')
+    + cTile('В отпуске', ceoValue(run, ['emps','vacations'], () => c.onVac.length), 'сейчас', c.onVac.length ? '' : 'zero', CEO_URL.hr + '?sec=vac')
+    + cTile('За 30 дней', ceoValue(run, ['emps'], () => '+' + c.hired30 + ' / −' + c.fired30), 'принято / уволено', '', CEO_URL.staff)
+    + cTile('Вакансии', ceoValue(run, ['vacancies'], () => c.vacOpen.length), 'кандидатов в работе: ' + ceoValue(run, ['candidates'], () => c.cands.length), c.vacOpen.length ? '' : 'zero', CEO_URL.hr + '?sec=hire')
+    + cTile('Охрана труда', ceoValue(run, ['emps','safety'], () => c.safetyOver.length), 'просрочено', c.safetyOver.length ? 'c-bad' : 'c-ok zero', CEO_URL.hr + '?sec=safety') + '</div>'
     + cRows(c.onVac.map(function(v) { return { l: cEsc(v.name) + ' <span class="c-sub">· ' + cEsc(v.kind || 'отпуск') + '</span>', r: v.end ? 'до ' + cDd(v.end) : '', go: CEO_URL.hr + '?sec=vac' }; })
       .concat(c.contractEnd.map(function(e) { return { l: 'Срочный трудовой договор: ' + cEsc(e.full_name), r: '<span class="c-warn">' + cWhen(cDays(e.contract_until)) + '</span>', go: CEO_URL.staff + '?open=emp:' + e.id }; })), 6));
   // АХО
   const aho = cCard('Хозяйство и расходы (АХО)', CEO_URL.aho,
-    '<div class="c-tiles">' + cTile('На согласовании', c.expApproval.length, cMoney(c.expSum(c.expApproval)), c.expApproval.length ? 'c-warn' : 'zero', CEO_URL.aho + '?sec=money')
-    + cTile('Согласовано, не оплачено', c.expToPay.length, cMoney(c.expSum(c.expToPay)), c.expToPay.length ? '' : 'zero', CEO_URL.aho + '?sec=money')
-    + cTile('Регулярные платежи ≤ 30 дн.', c.subs30.length, cMoney(c.expSum(c.subs30)), c.subs30.length ? '' : 'zero', CEO_URL.aho + '?sec=money')
-    + cTile('Пожарные требования', c.fireOpen.length, 'не устранено' + (c.fireOver.length ? ', <span class="c-bad">просрочено ' + c.fireOver.length + '</span>' : ''), c.fireOpen.length ? '' : 'zero', CEO_URL.aho + '?sec=fire')
-    + cTile('Доверенности ≤ 30 дн.', c.poaEnd.length, 'истекают', c.poaEnd.length ? 'c-warn' : 'zero', CEO_URL.aho + '?sec=poa')
-    + cTile('Штрафы', c.finesOpen.length, 'оплата не подтверждена на ' + cMoney(c.expSum(c.finesOpen)), c.finesOpen.length ? 'c-bad' : 'zero', CEO_URL.aho + '?sec=cars') + '</div>'
+    '<div class="c-tiles">' + cTile('На согласовании', ceoValue(run, ['exp'], () => c.expApproval.length), run.status.exp === 'ready' ? cMoney(c.expSum(c.expApproval)) : '', c.expApproval.length ? 'c-warn' : 'zero', CEO_URL.aho + '?sec=money')
+    + cTile('Согласовано, не оплачено', ceoValue(run, ['exp'], () => c.expToPay.length), run.status.exp === 'ready' ? cMoney(c.expSum(c.expToPay)) : '', c.expToPay.length ? '' : 'zero', CEO_URL.aho + '?sec=money')
+    + cTile('Регулярные платежи ≤ 30 дн.', ceoValue(run, ['subs'], () => c.subs30.length), run.status.subs === 'ready' ? cMoney(c.expSum(c.subs30)) : '', c.subs30.length ? '' : 'zero', CEO_URL.aho + '?sec=money')
+    + cTile('Пожарные требования', ceoValue(run, ['fire'], () => c.fireOpen.length), 'не устранено' + (c.fireOver.length ? ', <span class="c-bad">просрочено ' + c.fireOver.length + '</span>' : ''), c.fireOpen.length ? '' : 'zero', CEO_URL.aho + '?sec=fire')
+    + cTile('Доверенности ≤ 30 дн.', ceoValue(run, ['poa'], () => c.poaEnd.length), 'истекают', c.poaEnd.length ? 'c-warn' : 'zero', CEO_URL.aho + '?sec=poa')
+    + cTile('Штрафы', ceoValue(run, ['fines'], () => c.finesOpen.length), run.status.fines === 'ready' ? 'оплата не подтверждена на ' + cMoney(c.expSum(c.finesOpen)) : '', c.finesOpen.length ? 'c-bad' : 'zero', CEO_URL.aho + '?sec=cars') + '</div>'
     + cRows(c.expApproval.map(function(x) { return { l: cEsc(x.title || x.supplier || 'Счёт') + (x.supplier && x.title ? ' <span class="c-sub">· ' + cEsc(x.supplier) + '</span>' : ''), r: cKop(x.amount) !== null ? cMoney(cKop(x.amount)) : '', go: CEO_URL.aho + '?open=exp:' + x.id }; }), 5));
   // загрузка людей: задачи + заявки
   const names = {};
@@ -317,37 +383,87 @@ function ceoRender() {
   const load = Object.keys(names).map(function(n) { const t = c.tk.by[n] || {}, r = c.rq.by[n] || {}; return { n: n, to: t.open || 0, tv: t.overdue || 0, ro: r.open || 0, rv: r.overdue || 0 }; })
     .sort(function(a, b) { return (b.tv + b.rv) - (a.tv + a.rv) || (b.to + b.ro) - (a.to + a.ro); });
   const bad = function(n) { return n ? '<b class="c-bad">' + n + '</b>' : '0'; };
+  const loadStatus = ceoStatus(run, ['tasks','requests']);
+  const loadNames = ceoPending(ceoStatus(run, ['users']), 'Загружаем имена сотрудников…', 'Часть имён недоступна');
   const loadCard = cCard('Загрузка людей <span class="c-sub" style="font-weight:400;">открытые задачи и заявки</span>', '',
-    load.length ? '<div style="overflow-x:auto;"><table class="c-t"><thead><tr><th>Сотрудник</th><th class="n">Задач</th><th class="n">из них просрочено</th><th class="n">Заявок</th><th class="n">из них просрочено</th></tr></thead><tbody>'
+    loadStatus !== 'ready' ? ceoPending(loadStatus) : load.length ? loadNames + '<div style="overflow-x:auto;"><table class="c-t"><thead><tr><th>Сотрудник</th><th class="n">Задач</th><th class="n">из них просрочено</th><th class="n">Заявок</th><th class="n">из них просрочено</th></tr></thead><tbody>'
       + load.map(function(x) { return '<tr><td>' + cEsc(x.n) + '</td><td class="n">' + x.to + '</td><td class="n">' + bad(x.tv) + '</td><td class="n">' + x.ro + '</td><td class="n">' + bad(x.rv) + '</td></tr>'; }).join('') + '</tbody></table></div>'
       : '<div class="c-empty">Открытых задач и заявок нет</div>', true);
+  const evStatus = ceoStatus(run, ['active','emps','vacations','events','candidates','subs','exp','poa','fire','routines','safety']);
   const evCard = cCard('Ближайшие 14 дней', CEO_URL.calendar,
-    c.events.length ? cRows(c.events.map(function(x) { return { l: '<span class="c-tag" style="color:' + x.color + ';border-color:' + x.color + '55;">' + cDd(x.d) + '</span>' + cEsc(x.text), r: cWhen(x.n), go: x.go }; }), 25)
-      : '<div class="c-empty">Ничего не запланировано</div>');
+    (c.events.length ? cRows(c.events.map(function(x) { return { l: '<span class="c-tag" style="color:' + x.color + ';border-color:' + x.color + '55;">' + cDd(x.d) + '</span>' + cEsc(x.text), r: cWhen(x.n), go: x.go }; }), 25)
+      : evStatus === 'ready' ? '<div class="c-empty">Ничего не запланировано</div>' : '')
+    + ceoPending(evStatus, 'Загружаем остальные события…', 'Часть источников недоступна'));
   // разделы по отделам — сетка сама раскладывает карточки, поэтому новый отдел = своя cCard(...) строкой в этом списке
   // (+ его «красные» счётчики в ceoAlerts, сроки — в «Ближайшие 14 дней» через add() в ceoCalc). Общие «Ближайшие» и «Загрузка» — всегда последними.
-  const depts = [
-    contracts,
-    ceoWorkCard('Заявки по объектам', c.rq, RQ_ST, CEO_URL.requests, 'req'),
-    ceoWorkCard('Задачи', c.tk, TK_ST, CEO_URL.tasks, 'task'),
-    people,
-    aho
-  ];
-  root.innerHTML = head + ceoAlerts(c) + '<div class="c-grid">' + depts.join('') + evCard + loadCard + '</div>';
+  function work(title, key, workState, map, link, openKey) {
+    const status = ceoStatus(run, [key]);
+    if (status !== 'ready') return cCard(title, link, ceoPending(status));
+    return ceoWorkCard(title, workState, map, link, openKey);
+  }
+  const slots = {
+    alerts: ceoAlerts(c, run), contracts: contracts,
+    requests: work('Заявки по объектам', 'requests', c.rq, RQ_ST, CEO_URL.requests, 'req'),
+    tasks: work('Задачи', 'tasks', c.tk, TK_ST, CEO_URL.tasks, 'task'),
+    people: people, aho: aho, events: evCard, load: loadCard
+  };
+  Object.keys(slots).forEach(function(key) {
+    const el = root.querySelector('[data-ceo-slot="' + key + '"]');
+    if (el.__ceoHTML === slots[key]) return;
+    el.__ceoHTML = slots[key];
+    el.innerHTML = slots[key];
+  });
+  const stamp = root.querySelector('[data-ceo-time]');
+  if (stamp.textContent !== head) stamp.textContent = head;
 }
-
-ctx.render('<div id="ceo"><div class="c-empty">Загрузка…</div></div>');
-function ceoRoot() { return (ctx.element && ctx.element.querySelector('#ceo')) || document.getElementById('ceo'); }
+function ceoShell() {
+  const slot = key => '<div class="c-slot" data-ceo-slot="' + key + '" style="display:contents"></div>';
+  return '<div class="c-head"><div class="c-title">Сводка руководителя</div><div class="c-sub" data-ceo-time></div>'
+    + '<button class="c-btn" data-act="refresh">↻ Обновить</button></div>' + slot('alerts')
+    + '<div class="c-grid">' + ['contracts','requests','tasks','people','aho','events','load'].map(slot).join('') + '</div>';
+}
+ctx.render('<div id="ceo"><div class="c-empty" role="status">Загрузка…</div></div>');
+ceoMount = ctx.element.querySelector('#ceo');
+ceoScope = ceoIdentity();
+function ceoRoot() { return ceoMount; }
+function ceoClearStale() {
+  const current = ceoIdentity();
+  if (ceoSame(ceoScope, current) || !ceoMount.isConnected || !ctx.element.contains(ceoMount)) return false;
+  ceoScope = current; ceoRun = null; ceo.loading = ceo.data = null;
+  if (ceoFrame !== null) { clearTimeout(ceoFrame); ceoFrame = null; }
+  ceoMount.innerHTML = '<div class="c-empty">Права изменились. <button class="c-btn" data-act="refresh">↻ Обновить</button></div>';
+  return true;
+}
 async function ceoRefresh() {
+  ceoClearStale();
   if (ceo.loading) return ceo.loading;
-  ceo.loading = ceoLoad().then(function(d) { ceo.data = ceoCalc(d); ceoRender(); })
-    .catch(function(e) { console.error(e); ceoRoot().innerHTML = '<div class="c-bad" style="padding:8px 0;color:#c23b3b;">Не удалось загрузить сводку. Обновите страницу.</div>'; })
-    .then(function() { ceo.loading = null; });
-  return ceo.loading;
+  const keys = Object.keys(ceoReadDefinitions);
+  const run = ceoRun = { ...ceoScope, today: cIso(cToday()), plan: null,
+    rows: Object.fromEntries(keys.map(k => [k, []])), status: Object.fromEntries(keys.map(k => [k, 'pending'])) };
+  ceoMount.innerHTML = ceoShell();
+  ceo.data = ceoCalc(run.rows, null);
+  ceoRender(run);
+  const task = Promise.all([ceoLane(run, ceoPrimary, 6), ceoLane(run, ceoSecondary, 3)]).finally(function() {
+    if (ceo.loading === task) ceo.loading = null;
+  });
+  ceo.loading = task;
+  return task;
+}
+// One probe for the active dashboard instance, independent of remount count.
+const ceoWatch = window.__crmCeoScopeWatch || (window.__crmCeoScopeWatch = {});
+function ceoProbe() {
+  if (ceoMount.isConnected && ctx.element.contains(ceoMount)) { ceoClearStale(); return; }
+  if (ceoWatch.current === ceoProbe) ceoWatch.current = null;
+  ceoRun = ceo.data = null;
+}
+ceoWatch.current = ceoProbe;
+if (!ceoWatch.bound) {
+  ceoWatch.bound = true;
+  ['storage','focus','pageshow','click'].forEach(function(event) { window.addEventListener(event, function() { ceoWatch.current?.(); }); });
 }
 ceoRoot().addEventListener('click', function(e) {
   const t = e.target.closest ? e.target : null;
-  if (!t) return;
+  if (!t || ceoClearStale()) return;
   if (t.closest('[data-act="refresh"]')) { ceoRefresh(); return; }
   const go = t.closest('[data-go]');
   if (!go) return;

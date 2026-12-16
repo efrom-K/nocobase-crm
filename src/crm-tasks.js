@@ -93,23 +93,28 @@ async function tkMe() {
   }
   return u;
 }
+async function tkRelated(resource, params) {
+  if (!(await crmCanRequest(resource, 'list'))) return null;
+  return ctx.api.request({ url: resource + ':list', params: params, skipNotify: true }).catch(function() { return null; });
+}
+async function tkContracts(filter) {
+  const token = tkToken(), role = ctx.api.auth?.role;
+  const rows = tkRows(await tkRelated('rental_contracts', {
+    paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'], filter: filter
+  }));
+  return token && token === tkToken() && role === ctx.api.auth?.role ? rows : [];
+}
 async function tkLoad() {
   tk.me = tk.me || await tkMe();
-  const related = async function(resource, params) {
-    if (!(await crmCanRequest(resource, 'list'))) return null;
-    return ctx.api.request({ url: resource + ':list', params: params, skipNotify: true }).catch(function() { return null; });
-  };
   const all = await Promise.all([
     ctx.api.resource('crm_tasks').list({ paginate: false, sort: ['-id'], appends: ['observers'] }),
-    related('users', { paginate: false, fields: ['id', 'nickname', 'username'] }),
-    related('contract_objects', { paginate: false, sort: ['name'], fields: ['id', 'name'] }),
-    related('rental_contracts', { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }),
-    related('crm_employees', { paginate: false, sort: ['last_name', 'first_name'] }),
-    related('crm_departments', { paginate: false, sort: ['sort', 'name'] })
+    tkRelated('users', { paginate: false, fields: ['id', 'nickname', 'username'] }),
+    tkRelated('contract_objects', { paginate: false, sort: ['name'], fields: ['id', 'name'] }),
+    tkRelated('crm_employees', { paginate: false, sort: ['last_name', 'first_name'] })
   ]);
   const users = {};
   tkRows(all[1]).forEach(function(u) { users[u.id] = u; });   // служебные учётки — только для отображения имени, в выбор не попадают
-  tk.data = { tasks: tkRows(all[0]), users: users, objects: tkRows(all[2]), contracts: tkRows(all[3]), emps: tkRows(all[4]), depts: tkRows(all[5]) };
+  tk.data = { tasks: tkRows(all[0]), users: users, objects: tkRows(all[2]), emps: tkRows(all[3]) };
   tk.myEmp = tkEmpOfUser(tk.me.id);
 }
 async function tkParticipantAction(task, action, data) {
@@ -519,15 +524,25 @@ function tkOpenNew(preset) {
   m.querySelector('[data-adv]').addEventListener('click', function(e) {
     const b = m.querySelector('[data-adv-b]'), show = b.style.display === 'none';
     b.style.display = show ? '' : 'none'; e.target.textContent = (show ? '▾' : '▸') + e.target.textContent.slice(1);
+    if (show && !contractOptionsLoaded) onObject();
   });
   function onKind() { m.querySelector('[data-emp-f]').style.display = q('kind').value === 'Кадры' ? '' : 'none'; }
   q('kind').addEventListener('change', onKind); onKind();
-  function onObject() {
-    const name = q('object_name').value;
-    q('contract_id').innerHTML = '<option value="">— не по договору —</option>' + d.contracts.filter(function(c) { return c.object_name === name; })
+  let contractRequest = 0, contractOptionsLoaded = false;
+  async function onObject() {
+    const name = q('object_name').value, key = ++contractRequest;
+    const select = q('contract_id');
+    const empty = '<option value="">— не по договору —</option>';
+    contractOptionsLoaded = true;
+    select.disabled = true; select.innerHTML = '<option value="">Загрузка…</option>';
+    const contracts = await tkContracts({ object_name: name }).catch(function() { return []; });
+    if (!m.isConnected || key !== contractRequest || q('object_name').value !== name) return;
+    select.innerHTML = empty + contracts.filter(function(c) { return c.object_name === name; })
       .map(function(c) { return '<option value="' + c.id + '">' + tkEsc([c.contract_number, c.tenant_name].filter(Boolean).join(' · ') || ('#' + c.id)) + '</option>'; }).join('');
+    select.disabled = false;
   }
-  q('object_name').addEventListener('change', onObject); onObject();
+  q('object_name').addEventListener('change', onObject);
+  if (hr) onObject();
   m.querySelectorAll('[data-due]').forEach(function(b) {
     b.addEventListener('click', function() { const v = b.getAttribute('data-due'); q('due_date').value = v === '' ? '' : tkAddDays(Number(v)); dueTouched = true; });
   });
@@ -648,7 +663,6 @@ function tkNext(t) {
 async function tkRenderCard(m, t) {
   const box = m.querySelector('[data-tk-card]');
   const u = TK_URG[t.urgency], emp = t.employee_id ? tkEmp(t.employee_id) : null;
-  const c = t.contract_id ? tk.data.contracts.find(function(x) { return x.id === Number(t.contract_id); }) : null;
   const nx = tkNext(t);
   const btn = function(a) { return '<button class="tk-btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>'; };
   const restoreFocus = box.contains(document.activeElement);
@@ -669,7 +683,7 @@ async function tkRenderCard(m, t) {
     + '</div></section><section class="tk-card-section"><h3>Сведения о задаче</h3><div class="tk-meta">'
     + '<div><div class="l">Срок</div>' + tkDue(t) + (t.due_moved ? ' <span class="tk-hint">(переносили ' + t.due_moved + ' раз)</span>' : '') + '</div>'
     + (t.object_name ? '<div><div class="l">Объект</div>' + tkEsc(t.object_name) + '</div>' : '')
-    + (t.contract_id ? '<div><div class="l">Договор</div><a class="tk-link" href="/admin/b5znz7yxpy3?open=active:' + t.contract_id + '">' + tkEsc(c ? [c.contract_number, c.tenant_name].filter(Boolean).join(' · ') : '#' + t.contract_id) + '</a></div>' : '')
+    + (t.contract_id ? '<div><div class="l">Договор</div><a class="tk-link" data-tk-linked-contract href="/admin/b5znz7yxpy3?open=active:' + t.contract_id + '">' + tkEsc('#' + t.contract_id) + '</a></div>' : '')
     + (t.kind && t.kind !== 'Общая' ? '<div><div class="l">Тип</div>' + tkEsc(t.kind) + '</div>' : '')
     + (emp ? '<div><div class="l">Сотрудник</div><a class="tk-link" data-emp-open="' + emp.id + '" style="cursor:pointer;">' + tkEsc(emp.full_name) + '</a></div>' : '')
     + '</div></section>'
@@ -680,6 +694,15 @@ async function tkRenderCard(m, t) {
     + '<div class="tk-thread" data-evs tabindex="0" role="region" aria-label="Переписка по задаче" aria-busy="true">Загрузка переписки и истории…</div>'
     + '<div class="tk-comment"><textarea placeholder="Написать сообщение…" aria-label="Сообщение" data-cmt></textarea><input type="file" data-cmt-file style="display:none;"><button class="tk-btn" data-cmt-attach title="Приложить файл" aria-label="Приложить файл">📎</button><button class="tk-btn pri" data-cmt-send title="Отправить (Ctrl/⌘ + Enter)" aria-label="Отправить сообщение">➤</button></div>'
     + '<div data-cmt-fname class="tk-hint tk-comment-file" aria-live="polite"></div></div></div>';
+  const contractLink = box.querySelector('[data-tk-linked-contract]');
+  const contractId = Number(t.contract_id);
+  if (contractLink && Number.isSafeInteger(contractId) && contractId > 0) {
+    tkContracts({ id: contractId }).then(function(rows) {
+      const row = rows.find(function(c) { return Number(c.id) === contractId; });
+      const label = row && [row.contract_number, row.tenant_name].filter(Boolean).join(' · ');
+      if (label && contractLink.isConnected) contractLink.textContent = label;
+    }).catch(function() { /* leave the existing ID fallback */ });
+  }
   if (restoreFocus) box.querySelector('.tk-x').focus({ preventScroll: true });
   box.querySelectorAll('[data-a]').forEach(function(b) { b.addEventListener('click', function() { tkAction(m, t, b.getAttribute('data-a')); }); });
   const mo = box.querySelector('[data-more]');

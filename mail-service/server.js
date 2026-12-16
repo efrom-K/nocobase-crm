@@ -146,6 +146,13 @@ function boxesList(user) {
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 function loadSettings() { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch (e) { return {}; } }
 function settingsOf(email) { return loadSettings()[email] || {}; }
+function publicMailSettings(email, name) {
+  const stt = settingsOf(email);
+  return { name: stt.name || name || '', signature: stt.signature || '', sigOnReply: stt.sigOnReply !== false, threads: stt.threads !== false };
+}
+function publicMailSchedule(email) {
+  return schedList(email).map(j => ({ id: j.id, sendAt: j.sendAt, subject: j.subject, to: j.to, attempts: j.attempts || 0, lastError: j.lastError || '' }));
+}
 function saveSettings(email, v) {
   const all = loadSettings();
   all[email] = { name: String(v.name || '').slice(0, 120), signature: String(v.signature || '').slice(0, 20000), sigOnReply: v.sigOnReply !== false, threads: v.threads !== false };
@@ -249,8 +256,8 @@ const SPECIAL = [
   ['\\Trash', 'Корзина', /^(trash|deleted|deleted items|deleted messages|корзина|удаленные|удалённые)$/i],
   ['\\Archive', 'Архив', /^(archive|архив)$/i]
 ];
-async function listFolders(client) {
-  const raw = await client.list({ statusQuery: { unseen: true, messages: true } });
+async function listFolders(client, counts) {
+  const raw = await client.list(counts ? { statusQuery: { unseen: true, messages: true } } : {});
   const list = raw.filter(f => !(f.flags && f.flags.has('\\Noselect')));
   const depthOf = f => (f.delimiter ? f.path.split(f.delimiter).length - 1 : 0);
   // системные папки: сначала то, что объявил сам почтовый сервер (SPECIAL-USE);
@@ -290,7 +297,9 @@ const folderCache = new Map();   // email -> { at, list }
 async function foldersOf(client, email, fresh) {
   const c = folderCache.get(email);
   if (!fresh && c && Date.now() - c.at < 60000) return c.list;
-  const list = await listFolders(client);
+  // Internal thread discovery needs paths/SPECIAL-USE, not per-folder STATUS.
+  // The actual sidebar passes fresh=true, retaining exact unread counts.
+  const list = await listFolders(client, fresh === true);
   folderCache.set(email, { at: Date.now(), list });
   return list;
 }
@@ -338,9 +347,12 @@ function decodePart(buf, part, complete) {
   return text.replace(ZW, '').replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 const snippetCache = new Map();
+function mailSnippetKey(email, mailbox, uid) {
+  return JSON.stringify([email, mailbox.path, String(mailbox.uidValidity), uid]);
+}
 const SNIPPET_BYTES = 65536;   // обычно текстовая часть целиком — без обрывков тегов и кодировки на границе среза
 const FILTERS = { unread: { seen: false }, flagged: { flagged: true }, attachments: { header: { 'content-type': 'multipart/mixed' } } };
-async function listMessages(client, folder, page, q, filter) {
+async function listMessages(client, email, folder, page, q, filter) {
   const lock = await client.getMailboxLock(folder, { readOnly: true });
   try {
     const mb = client.mailbox;
@@ -367,7 +379,7 @@ async function listMessages(client, folder, page, q, filter) {
         });
       }
       // превью текста: начало текстовой части, одним запросом на группу писем с одинаковым номером части
-      const key = uid => mb.path + '|' + mb.uidValidity + '|' + uid;
+      const key = uid => mailSnippetKey(email, mb, uid);
       const groups = new Map();
       items.forEach(it => {
         const cached = snippetCache.get(key(it.uid));
@@ -601,12 +613,12 @@ async function threadsOf(client, email, folder) {
   if (sent && sent.path !== folder && (THREAD_EXTRA[cur.special] || !cur.special)) { try { extra = await folderMeta(client, email, sent.path); } catch (e) { extra = []; } }
   return buildThreads(own.concat(extra));
 }
-async function snippetsFor(client, folder, metas) {
+async function snippetsFor(client, email, folder, metas) {
   // превью для писем одной папки (та же логика, что в списке)
   const lock = await client.getMailboxLock(folder, { readOnly: true });
   try {
     const mb = client.mailbox;
-    const key = uid => mb.path + '|' + mb.uidValidity + '|' + uid;
+    const key = uid => mailSnippetKey(email, mb, uid);
     const groups = new Map();
     metas.forEach(it => {
       const cached = snippetCache.get(key(it.uid));
@@ -628,6 +640,7 @@ async function snippetsFor(client, folder, metas) {
         }
       } catch (e) { /* без превью */ }
     }
+    if (snippetCache.size > 20000) snippetCache.clear();
     metas.forEach(it => { if (it.snippet === undefined) it.snippet = ''; });
   } finally { lock.release(); }
 }
@@ -658,7 +671,7 @@ async function listThreads(client, email, folder, page, q, filter) {
   rows.sort((a, b) => b.date.localeCompare(a.date) || b.uid - a.uid);
   const total = rows.length;
   rows = rows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-  await snippetsFor(client, folder, rows.map(r => r.__meta));
+  await snippetsFor(client, email, folder, rows.map(r => r.__meta));
   rows.forEach(r => { r.snippet = r.__meta.snippet || ''; delete r.__meta; });
   return { total, page, pageSize: PAGE_SIZE, items: rows, threads: true };
 }
@@ -884,6 +897,19 @@ function uidList(v) { return [].concat(v || []).map(Number).filter(n => n > 0); 
 
 function requireMailboxAccess(user) { if (user.readOnly) throw new ApiError(403, 'READ_ONLY', 'Режим просмотра CRM не включает почту и переписки'); }
 
+// Metadata for first paint, only after the same availability checks as
+// the standalone routes. Never opens IMAP or returns credentials.
+function mailBootstrap(user, requested) {
+  requireMailboxAccess(user);
+  const { boxes } = boxesList(user);
+  const selected = boxes.find(b => !b.primary && b.email === requested);
+  const box = selected?.email || '';
+  const email = boxKey(user, box);
+  if ((loadState()[email] || {}).userId !== user.userId) patchState(email, { userId: user.userId });
+  const me = { email: boxAddr(email), name: user.name, configured: !!getPassword(email) };
+  return { enabled: true, box, boxes, me, settings: me.configured ? publicMailSettings(email, user.name) : {},
+    scheduled: me.configured ? publicMailSchedule(email) : [] };
+}
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   if (req.method === 'OPTIONS') { res.writeHead(204, corsHeaders(origin)); return res.end(); }
@@ -894,9 +920,10 @@ const server = http.createServer(async (req, res) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     let user = await whoami(token);
     if (!user) throw new ApiError(401, 'NO_SESSION', 'Войдите в NocoBase заново');
-    if (p === '/api/availability' && req.method === 'GET') {
+    if ((p === '/api/availability' || p === '/api/bootstrap') && req.method === 'GET') {
       const code = user.readOnly ? 'READ_ONLY' : !mailEnabled(user.email) ? 'NOT_ENABLED' : null;
-      return send(res, 200, { enabled: !code, code }, origin);
+      if (p === '/api/availability' || code) return send(res, 200, { enabled: !code, code }, origin);
+      return send(res, 200, mailBootstrap(user, url.searchParams.get('box')), origin);
     }
     if (p === '/api/unread' && req.method === 'GET' && !url.searchParams.has('box')
         && (user.readOnly || !mailEnabled(user.email))) {
@@ -935,7 +962,7 @@ const server = http.createServer(async (req, res) => {
       const list = await withImap(email, c => threadMembers(c, email, url.searchParams.get('folder') || 'INBOX', Number(url.searchParams.get('uid'))));
       return send(res, 200, { members: list }, origin);
     }
-    if (p === '/api/scheduled') return send(res, 200, { items: schedList(email).map(j => ({ id: j.id, sendAt: j.sendAt, subject: j.subject, to: j.to, attempts: j.attempts || 0, lastError: j.lastError || '' })) }, origin);
+    if (p === '/api/scheduled') return send(res, 200, { items: publicMailSchedule(email) }, origin);
     if ((p === '/api/scheduled/cancel' || p === '/api/scheduled/now') && req.method === 'POST') {
       const b = await readJson(req);
       const job = schedList(email).find(j => j.id === b.id);
@@ -968,7 +995,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/messages') {
       const folder = url.searchParams.get('folder') || 'INBOX';
       const page = Math.max(0, Number(url.searchParams.get('page')) || 0);
-      const data = await withImap(email, c => listMessages(c, folder, page, url.searchParams.get('q') || '', url.searchParams.get('filter') || ''));
+      const data = await withImap(email, c => listMessages(c, email, folder, page, url.searchParams.get('q') || '', url.searchParams.get('filter') || ''));
       return send(res, 200, data, origin);
     }
     if (p === '/api/message') {
@@ -987,8 +1014,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/settings') {
       if (req.method === 'POST') { const b = await readJson(req); return send(res, 200, { settings: saveSettings(email, b) }, origin); }
-      const stt = settingsOf(email);
-      return send(res, 200, { settings: { name: stt.name || user.name || '', signature: stt.signature || '', sigOnReply: stt.sigOnReply !== false, threads: stt.threads !== false } }, origin);
+      return send(res, 200, { settings: publicMailSettings(email, user.name) }, origin);
     }
     if (p === '/api/source') {
       const raw = await withImap(email, async c => {

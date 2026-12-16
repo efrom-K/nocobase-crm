@@ -6,7 +6,7 @@
   style.id = 'crm-workspace-ui';
   style.textContent = `
 :is(#crm-req,#crm-tasks,#crm-hr,#crm-aho,#crm-payments-page,#crm-cal,#crm-objplan,#ml-root,[data-it-work],[data-crm-vault],
-    .rq-modal,.tk-modal,.hr-modal,.cs-drawer,.cs-modal,.cs-panel,.ml-modal-wrap,.ml-compose,.msgr-modal-mask,.msgr-root) {
+    .rq-modal,.tk-modal,.hr-modal,.cs-drawer,.cs-modal,.cs-panel,.ml-modal-wrap,.ml-compose,.msgr-modal-mask,.msgr-chat-window,.msgr-root) {
   --ws-ink:#1f2433; --ws-muted:#505d74; --ws-accent:#1c2d58; --ws-hover:#eef2f9;
   --ws-surface:#fff; --ws-tint:#f3f5f9; --ws-line:#dfe3ec; --ws-strong:#c3cad8;
   --ws-focus:#2f4a8a; --ws-danger:#a83232; --ws-danger-bg:#faeeee;
@@ -48,7 +48,7 @@
   color:var(--ws-danger); background:var(--ws-danger-bg); border-color:#edc4c4;
 }
 :is(#crm-req,#crm-tasks,#crm-hr,#crm-aho,#crm-payments-page,#crm-cal,#crm-objplan,#ml-root,[data-it-work],
-    .rq-modal,.tk-modal,.hr-modal,.cs-panel,.cs-modal,.ml-modal-wrap,.ml-compose,.msgr-modal-mask,.msgr-root,[data-crm-vault])
+    .rq-modal,.tk-modal,.hr-modal,.cs-panel,.cs-modal,.ml-modal-wrap,.ml-compose,.msgr-modal-mask,.msgr-chat-window,.msgr-root,[data-crm-vault])
   :is(button,a[href],input,select,textarea,summary,[tabindex="0"]):focus-visible {
   outline:2px solid var(--ws-focus); outline-offset:2px;
 }

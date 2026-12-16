@@ -226,26 +226,25 @@ function injectStyle() {
   style.textContent = `
     .msgr-root { --msgr-accent:#1c2d58; --msgr-accent2:#2f4a8a; --msgr-bg:#ffffff; --msgr-panel:#f3f5f9;
       font-family: inherit;
-      border:1px solid #dfe3ec; border-radius:14px; overflow:hidden; background:#ffffff;
-      box-shadow: 0 2px 18px rgba(20,30,60,.06); }
-    .msgr-head { padding:16px 18px 10px; display:flex; align-items:center; justify-content:space-between; }
-    .msgr-head h3 { margin:0; font-size:19px; font-weight:700; letter-spacing:-.2px; background:linear-gradient(90deg,#1c2d58,#2f4a8a); -webkit-background-clip:text; background-clip:text; color:transparent; }
-    .msgr-new-btn { width:34px; height:34px; border-radius:50%; background:#1c2d58; color:#fff; border:none; cursor:pointer; font-size:19px; line-height:1; display:flex; align-items:center; justify-content:center; box-shadow:0 3px 10px rgba(28,45,88,.35); transition:transform .15s; }
-    .msgr-new-btn:hover { transform:scale(1.07); }
+      border:1px solid #dfe3ec; border-radius:8px; overflow:hidden; background:#fff; }
+    .msgr-head { padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .msgr-head h3 { margin:0; font:650 20px/1.25 var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); color:#1c2d58; }
+    .msgr-new-btn { width:38px; height:38px; border-radius:6px; background:#1c2d58; color:#fff; border:none; cursor:pointer; font-size:19px; line-height:1; display:flex; align-items:center; justify-content:center; flex:none; }
+    .msgr-new-btn:hover { background:#2f4a8a; }
     .msgr-search-wrap { margin:2px 18px 10px; position:relative; }
     .msgr-search-wrap svg { position:absolute; left:11px; top:50%; transform:translateY(-50%); color:#8a92a3; pointer-events:none; }
-    .msgr-search-wrap input { width:100%; box-sizing:border-box; padding:9px 12px 9px 32px; border-radius:20px; border:1px solid #dfe3ec; background:#f3f5f9; font-size:13.5px; outline:none; transition:border-color .15s, background .15s; }
+    .msgr-search-wrap input { width:100%; box-sizing:border-box; padding:9px 12px 9px 32px; border-radius:6px; border:1px solid #dfe3ec; background:#f3f5f9; font-size:13.5px; outline:none; transition:border-color .15s, background .15s; }
     .msgr-search-wrap input:focus { border-color:#1c2d58; background:#fff; }
     .msgr-folders { display:flex; gap:6px; padding:0 18px 10px; overflow-x:auto; scrollbar-width:none; }
     .msgr-folders::-webkit-scrollbar { display:none; }
-    .msgr-folder-pill { flex-shrink:0; padding:6px 14px; border-radius:16px; font-size:12.5px; font-weight:600; cursor:pointer; background:#f3f5f9; color:#5b6478; white-space:nowrap; transition:all .15s; border:1px solid transparent; display:flex; align-items:center; gap:5px; }
+    .msgr-folder-pill { flex-shrink:0; padding:6px 12px; min-height:36px; border-radius:6px; font-size:13px; font-family:inherit; font-weight:600; cursor:pointer; background:#f3f5f9; color:#5b6478; white-space:nowrap; transition:all .15s; border:1px solid transparent; display:flex; align-items:center; gap:5px; }
     .msgr-folder-pill:hover { background:#eef2f9; }
-    .msgr-folder-pill.active { background:#1c2d58; color:#fff; box-shadow:0 3px 8px rgba(28,45,88,.3); }
+    .msgr-folder-pill.active { background:#1c2d58; color:#fff; }
     .msgr-folder-pill.add { background:transparent; border:1px dashed #c3cad8; color:#8a92a3; }
     .msgr-conv-list { max-height:560px; overflow-y:auto; padding:2px 8px 10px; }
     .msgr-conv-item { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; border-radius:8px; position:relative; transition:background .12s; }
     .msgr-conv-item:hover { background:#f3f5f9; }
-    .msgr-conv-item:hover .msgr-kebab { opacity:1; }
+    .msgr-conv-item:is(:hover,:focus-within) .msgr-kebab { opacity:1; }
     .msgr-avatar { width:46px; height:46px; border-radius:50%; flex-shrink:0; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:700; font-size:16px; box-shadow: inset 0 -6px 10px rgba(0,0,0,.08); }
     .msgr-conv-meta { flex:1; min-width:0; }
     .msgr-conv-top { display:flex; justify-content:space-between; align-items:baseline; gap:6px; }
@@ -254,10 +253,15 @@ function injectStyle() {
     .msgr-conv-bottom { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:2px; }
     .msgr-conv-preview { font-size:12.5px; color:#5b6478; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .msgr-badge { background:#1c2d58; color:#fff; font-size:11px; font-weight:700; min-width:19px; height:19px; border-radius:10px; display:flex; align-items:center; justify-content:center; padding:0 5px; flex-shrink:0; }
-    .msgr-kebab { opacity:0; transition:opacity .12s; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#8a92a3; font-size:15px; cursor:pointer; flex-shrink:0; }
+    .msgr-kebab { border:0; background:transparent; padding:0; opacity:0; transition:opacity .12s; width:32px; height:32px; border-radius:6px; display:flex; align-items:center; justify-content:center; color:#8a92a3; font-size:15px; cursor:pointer; flex-shrink:0; }
     .msgr-kebab:hover { background:#dfe3ec; color:#3a4256; }
     .msgr-root .msgr-empty, .msgr-modal-mask .msgr-empty { margin:12px; padding:12px 16px; color:#505d74; font-size:13px; text-align:left; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
 
+    @media (pointer:coarse) {
+      .msgr-new-btn,.msgr-kebab { width:44px; height:44px; }
+      .msgr-kebab { opacity:1; }
+      .msgr-folder-pill { min-height:44px; }
+    }
     .msgr-folder-menu { position:absolute; background:#fff; border-radius:10px; box-shadow:0 8px 28px rgba(20,30,60,.18); border:1px solid #dfe3ec; z-index:2500; min-width:200px; padding:6px; }
     .msgr-folder-menu-item { padding:8px 10px; border-radius:7px; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; }
     .msgr-folder-menu-item:hover { background:#e9edf5; }
@@ -269,11 +273,11 @@ function injectStyle() {
     .msgr-chat-window.open { transform:translate(-50%,-50%) scale(1); opacity:1; }
     .msgr-chat-window.with-info { width:880px; }
     .msgr-chat-main { flex:1; min-width:0; display:flex; flex-direction:column; }
-    .msgr-chat-head { padding:13px 16px; border-bottom:1px solid #dfe3ec; display:flex; align-items:center; gap:11px; background:linear-gradient(180deg,#fff,#f3f5f9); cursor:pointer; }
+    .msgr-chat-head { padding:13px 16px; border-bottom:1px solid #dfe3ec; display:flex; align-items:center; gap:11px; background:#fff; cursor:pointer; }
     .msgr-chat-head-info { flex:1; min-width:0; }
     .msgr-chat-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-weight:650; font-size:16px; color:#1c2d58; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .msgr-chat-sub { font-size:11.5px; color:#8a92a3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .msgr-chat-close { margin-left:auto; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; color:#8a92a3; font-size:18px; transition:background .12s; flex-shrink:0; }
+    .msgr-chat-close { border:0; background:transparent; padding:0; margin-left:auto; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; color:#8a92a3; font-size:18px; transition:background .12s; flex-shrink:0; }
     .msgr-chat-close:hover { background:#f3f5f9; color:#3a4256; }
     .msgr-info-panel { width:320px; flex-shrink:0; border-left:1px solid #dfe3ec; display:none; flex-direction:column; background:#f3f5f9; }
     .msgr-chat-window.with-info .msgr-info-panel { display:flex; }
@@ -391,7 +395,7 @@ function injectStyle() {
       .msgr-chat-window.with-info .msgr-chat-main { display:none; }
       .msgr-chat-window.with-info .msgr-info-panel { width:100%; border-left:none; }
       .msgr-chat-head { padding:8px 6px 8px 12px; gap:6px; }
-      .msgr-chat-close { width:40px; height:40px; font-size:24px; }
+      .msgr-chat-close { width:44px; height:44px; font-size:24px; }
       .msgr-thread { padding:10px 10px 6px; }
       .msgr-bubble { max-width:84%; font-size:15px; }
       .msgr-composer { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:5px 8px; padding:7px 10px calc(7px + env(safe-area-inset-bottom)); }
@@ -655,10 +659,10 @@ function currentSearchValue(root) {
 function renderFolders(root) {
   const wrap = root.querySelector('#msgr-folders');
   const allActive = state.activeFolderId === null;
-  let html = '<div class="msgr-folder-pill' + (allActive ? ' active' : '') + '" data-folder="all">Все</div>';
+  let html = '<button type="button" class="msgr-folder-pill' + (allActive ? ' active' : '') + '" aria-pressed="' + allActive + '" data-folder="all">Все</button>';
   html += state.folders.map(function (f) {
     const active = state.activeFolderId === f.id;
-    return '<div class="msgr-folder-pill' + (active ? ' active' : '') + '" data-folder="' + f.id + '">' + esc(f.name) + '</div>';
+    return '<button type="button" class="msgr-folder-pill' + (active ? ' active' : '') + '" aria-pressed="' + active + '" data-folder="' + Number(f.id) + '">' + esc(f.name) + '</button>';
   }).join('');
   wrap.innerHTML = html;
   wrap.querySelectorAll('.msgr-folder-pill').forEach(function (el) {
@@ -666,6 +670,7 @@ function renderFolders(root) {
       const v = el.getAttribute('data-folder');
       state.activeFolderId = v === 'all' ? null : Number(v);
       renderFolders(root);
+      wrap.querySelector('[aria-pressed=true]')?.focus();
       renderConvList(root, currentSearchValue(root));
     });
   });
@@ -699,7 +704,7 @@ function renderConvList(root, filterText) {
           (c.unread ? '<span class="msgr-badge">' + c.unread + '</span>' : '') +
         '</div>' +
       '</div>' +
-      '<span class="msgr-kebab" data-kebab="' + c.id + '">&#8942;</span>' +
+      '<button type="button" class="msgr-kebab" data-kebab="' + c.id + '" aria-label="Папки беседы">&#8942;</button>' +
     '</div>';
   }).join('');
   listEl.querySelectorAll('.msgr-conv-item').forEach(function (el) {
@@ -775,7 +780,7 @@ async function openChatWindow(rootPage, convId) {
         '<div class="msgr-chat-head-info"><div class="msgr-chat-title">' + esc(conv.title) + statusText(conv) + '</div>' +
         '<div class="msgr-chat-sub" id="msgr-chat-sub">' + (conv.is_group ? (conv.members.length + ' участников') : '') + '</div></div>' +
         crmCallButtons(conv.others.map(function (m) { return m.user_id; }), conv.is_group ? conv.title : '', conv.others.reduce(function (o, m) { o[m.user_id] = userLabel(m.user); return o; }, {}), conv.id) +
-        '<span class="msgr-chat-close" id="msgr-chat-close">&times;</span>' +
+        '<button type="button" class="msgr-chat-close" id="msgr-chat-close" aria-label="Закрыть переписку">&times;</button>' +
       '</div>' +
       '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
       '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
@@ -1869,10 +1874,10 @@ injectStyle();
 
 const shellHtml =
   '<div class="msgr-root">' +
-    '<div class="msgr-head"><h3>Сообщения</h3><button class="msgr-new-btn" id="msgr-new-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.8em height=.8em style=flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg></button></div>' +
+    '<div class="msgr-head"><h3>Сообщения</h3><button type="button" class="msgr-new-btn" id="msgr-new-btn" aria-label="Новая беседа"><svg class=nb-plus viewBox=0,0,12,12 width=.8em height=.8em style=flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg></button></div>' +
     '<div id="msgr-stories"></div>' +
-    '<div class="msgr-search-wrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg><input id="msgr-search-input" placeholder="Поиск"></div>' +
-    '<div class="msgr-folders" id="msgr-folders"></div>' +
+    '<div class="msgr-search-wrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg><input id="msgr-search-input" aria-label="Поиск бесед" placeholder="Поиск бесед"></div>' +
+    '<div class="msgr-folders" id="msgr-folders" role="group" aria-label="Папки бесед"></div>' +
     '<div class="msgr-conv-list" id="msgr-conv-list"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
   '</div>';
 

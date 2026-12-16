@@ -36,6 +36,9 @@ test('only Company accepts object groups and scoped occupancy charts', async () 
   const section={object:'Синтетический объект',title:'Заполнение площади',kind:'bars',rows:[['Занятость','55%','55%']]};
   const company={template:'company',title:'Компания',meta:[],sections:[section]};
   assert.equal(validDashboardPdf(company),true);
+  assert.equal(validDashboardPdf({...company,sections:Array(250).fill(section)}),true);
+  assert.equal(validDashboardPdf({...company,sections:Array(251).fill(section)}),false);
+  assert.equal(validDashboardPdf({...company,template:'ceo',sections:Array(31).fill({title:'Контроль',rows:[['Значение']]})}),false);
   assert.equal(validDashboardPdf({...company,template:'ceo'}),false);
   assert.equal(validDashboardPdf({...company,sections:[{...section,object:''}]}),false);
   assert.equal(validDashboardPdf({...company,sections:[{...section,object:undefined}]}),false);

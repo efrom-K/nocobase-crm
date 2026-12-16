@@ -177,6 +177,21 @@ def main():
         page.close()
 
         page,c,e=page_for(browser)
+        large=COMPANY_FIXTURE.replace("i === 1 ? 'Fixture A' : i === 0 ? 'Fixture B' : 'Fixture Bulk'", "'Пилотный объект ' + (i%12+1)")
+        from re import sub
+        large=sub(r"(coll === 'contract_objects' \? )\[[^\n]+\]", r"\1Array.from({length:12},(_,i)=>({id:i+1,name:'Пилотный объект '+(i+1),total_area:2400}))",large)
+        large=large.replace("object_name:'Fixture A'", "object_name:'Пилотный объект 1'").replace("object_name:'Fixture B'", "object_name:'Пилотный объект 2'")
+        page.evaluate(large)
+        page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))
+        page.locator('.dash-title').get_by_text('Объекты аренды',exact=True).wait_for()
+        assert page.locator('.dash-obj').count()==12
+        calls=page.evaluate("fixture.calls.length")
+        report=download(page,c,e,'[data-act="pdf"]','company-12-objects','company',['Пилотный объект 12','Сравнение объектов'])
+        assert len(report['sections'])>30 and len({s['object'] for s in report['sections'] if s.get('object')})==12
+        assert page.evaluate("fixture.calls.length")==calls
+        page.close()
+
+        page,c,e=page_for(browser)
         page.evaluate(COMPANY_FIXTURE)
         page.evaluate("fixture.deny='rental_contracts'")
         page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))

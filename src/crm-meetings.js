@@ -33,6 +33,7 @@ async function mtApi(query, body) {
 }
 
 crmCalendarInstallStyles();
+window.crmTaskStyles();
 ctx.render(`<style>
 #crm-meetings [hidden]{display:none!important}
 #crm-meetings .mt-event{text-align:left;width:100%}
@@ -50,8 +51,6 @@ ctx.render(`<style>
 .mt-msg{border:1px solid #e7ebf3;border-radius:6px;background:#f8f9fc;padding:8px 12px}.mt-thread{max-height:270px;overflow:auto;display:grid;gap:6px}
 .mt-modal a{color:#2f4a8a}
 @media(max-width:700px){.mt-modal{padding:12px}.mt-fields{grid-template-columns:minmax(0,1fr)}.mt-modal input,.mt-modal select,.mt-modal textarea{font-size:16px}}
-.mt-stats{display:grid;gap:16px;min-width:0}.mt-stat-period{margin-bottom:4px}.mt-stat-tile{flex:1 1 155px;max-width:240px}.mt-stat-value{font-size:20px;font-weight:700;color:#1c2d58}.mt-stat-measures{display:flex;flex-wrap:wrap;gap:6px}
-@media(max-width:600px){.mt-stat-tile{flex-basis:135px}.mt-stat-value{font-size:18px}}
 </style><section class="cal" id="crm-meetings"><div class="cal-head"><h2 class="cal-title">Совещания</h2>
 <div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button></div></div>
 <div class="cal-tools"><div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
@@ -76,25 +75,38 @@ function mtDay(day, entries, month) {
 }
 function mtStatsRender(stats) {
   if (!stats) return '<div class="cal-empty">Статистика пока не загружена</div>';
-  const period = mtState.statsDays ? 'за ' + (mtState.statsDays === 30 ? '30 дней' : mtState.statsDays === 90 ? '3 месяца' : 'год') : 'за всё время';
   const periods = [[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Всё время']];
-  const tile = (label, value, note) => '<div class="cal-it mt-stat-tile" style="--c:' + mtMeetingColor + '"><div class="cal-copy"><span class="cal-s">' + label + '</span><strong class="mt-stat-value">' + Number(value || 0)
-    + '</strong><span class="cal-s">' + note + '</span></div></div>';
+  const period = 'за ' + periods.find(p => p[0] === mtState.statsDays)[1].toLowerCase();
+  const tiles = [
+    ['Всего совещаний', stats.total, period], ['Запланировано', stats.planned, period],
+    ['Предстоит', stats.upcoming, 'сегодня и позже'], ['Проведено', stats.done, period],
+    ['Отменено', stats.cancelled, period]
+  ];
   const weeks = stats.weeks || [];
-  const table = weeks.length ? '<div class="cal-days">' + weeks.map(week => '<section class="cal-day"><h3 class="cal-day-h">' + mtEsc(week.from.slice(5)) + '–' + mtEsc(week.to.slice(5))
-      + '</h3><div class="cal-day-events"><div class="mt-stat-measures"><span class="cal-s">Всего: ' + Number(week.total || 0)
-      + '</span><span class="cal-s">Проведено: ' + Number(week.done || 0) + '</span><span class="cal-s">Запланировано: ' + Number(week.total - week.done - week.cancelled)
-      + '</span><span class="cal-s">Отменено: ' + Number(week.cancelled || 0) + '</span></div></div></section>').join('') + '</div>' : '<div class="cal-empty">Данных за период нет</div>';
   const responses = stats.responses || {};
-  return '<div class="mt-stats"><div class="cal-chips mt-stat-period" aria-label="Период">' + periods.map(p => '<button type="button" class="cal-chip' + (mtState.statsDays === p[0] ? ' on' : '')
-    + '" data-period="' + p[0] + '" aria-pressed="' + (mtState.statsDays === p[0]) + '">' + p[1] + '</button>').join('') + '</div>'
-    + '<div class="cal-chips mt-stat-tiles">' + tile('Всего совещаний', stats.total, period) + tile('Назначено', stats.planned, 'даты в выбранном периоде')
-    + tile('Предстоит', stats.upcoming, 'по всем будущим датам') + tile('Проведено', stats.done, period) + tile('Отменено', stats.cancelled, period) + '</div>'
-    + '<section class="cal-day"><h3 class="cal-day-h">Ответы участников · ' + period + '</h3><div class="cal-day-events"><div class="mt-stat-measures">'
-    + '<span class="cal-s">Приду: ' + Number(responses.yes || 0) + '</span><span class="cal-s">Под вопросом: ' + Number(responses.maybe || 0)
-    + '</span><span class="cal-s">Не приду: ' + Number(responses.no || 0) + '</span><span class="cal-s">Ожидается: ' + Number(responses.pending || 0)
-    + '</span></div></div></section>'
-    + '<section><h3 class="cal-day-h">Динамика · 8 недель</h3><p class="cal-s">Встречи по дате проведения; выбранный период — ' + period + '</p>' + table + '</section></div>';
+  const answers = [['Приду', responses.yes], ['Под вопросом', responses.maybe],
+    ['Не приду', responses.no], ['Ожидается', responses.pending]];
+  const rows = [
+    ['Всего', w => w.total], ['Запланировано', w => w.total - w.done - w.cancelled],
+    ['Проведено', w => w.done], ['Отменено', w => w.cancelled]
+  ];
+  const cell = value => '<td class="n">' + (Number(value) || '<span class="st-mute">0</span>') + '</td>';
+  const date = day => day.slice(8, 10) + '.' + day.slice(5, 7);
+  const card = (title, hint, content) => '<section class="st-card"><div class="st-ch"><h3 class="st-ct">' + title
+    + '</h3><span class="st-hint">' + hint + '</span></div>' + content + '</section>';
+  const answerTable = '<table class="st-t"><thead><tr>' + answers.map(([label]) => '<th class="n" scope="col">' + label + '</th>').join('')
+    + '</tr></thead><tbody><tr>' + answers.map(([, value]) => cell(value)).join('') + '</tr></tbody></table>';
+  const weekTable = weeks.length ? '<div class="st-scroll"><table class="st-t st-wk"><thead><tr><th scope="col">Неделя с</th>'
+    + weeks.map(w => '<th class="n" scope="col">' + mtEsc(date(w.from)) + '</th>').join('') + '</tr></thead><tbody>'
+    + rows.map(([label, count]) => '<tr><th scope="row">' + label + '</th>' + weeks.map(w => cell(count(w))).join('') + '</tr>').join('')
+    + '</tbody></table></div>' : '<div class="st-hint">Данных за период нет</div>';
+  return '<div class="st"><div class="st-bar"><span class="st-lbl">Период</span><div class="cal-seg" aria-label="Период">'
+    + periods.map(([days, label]) => '<button type="button" class="' + (mtState.statsDays === days ? 'on' : '')
+      + '" data-period="' + days + '" aria-pressed="' + (mtState.statsDays === days) + '">' + label + '</button>').join('') + '</div></div>'
+    + '<div class="st-tiles">' + tiles.map(([label, value, note]) => '<div class="st-tile"><div class="st-tl">' + label
+      + '</div><div class="st-tv">' + Number(value || 0) + '</div><div class="st-tn">' + note + '</div></div>').join('') + '</div>'
+    + card('Ответы участников', period, answerTable)
+    + card('Неделя за неделей', 'Последние 8 недель в пределах выбранного периода', weekTable) + '</div>';
 }
 function mtRender() {
   for (const button of mt.querySelectorAll('[data-tab]')) {

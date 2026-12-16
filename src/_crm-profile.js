@@ -475,56 +475,59 @@
       .tk-tile-v { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:2px; }
       .tk-tile-n { font-size:12px; color:#5b6478; margin-top:2px; }
       /* статистика */
-      #crm-tasks .st { display:flex; flex-direction:column; gap:16px; }
-      #crm-tasks .st-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-      #crm-tasks .st-lbl { font-size:13px; color:#3a4256; font-weight:600; }
-      #crm-tasks .st-bar .tk-layout { margin-left:0; }
-      #crm-tasks .st-hint { font-size:12.5px; color:#3a4256; }
-      #crm-tasks .st-tiles { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:10px; }
-      #crm-tasks .st-tile { border:1px solid #dfe3ec; border-radius:10px; padding:12px 14px; background:#fff; cursor:pointer; transition:border-color .15s, box-shadow .15s; min-width:0; }
+      :is(#crm-tasks,#crm-meetings) .st { display:flex; flex-direction:column; gap:16px; }
+      :is(#crm-tasks,#crm-meetings) .st-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+      :is(#crm-tasks,#crm-meetings) .st-lbl { font-size:13px; color:#3a4256; font-weight:600; }
+      :is(#crm-tasks,#crm-meetings) .st-bar .tk-layout { margin-left:0; }
+      :is(#crm-tasks,#crm-meetings) .st-hint { font-size:12.5px; color:#3a4256; }
+      :is(#crm-tasks,#crm-meetings) .st-tiles { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:10px; }
+      :is(#crm-tasks,#crm-meetings) .st-tile { border:1px solid #dfe3ec; border-radius:10px; padding:12px 14px; background:#fff; cursor:pointer; transition:border-color .15s, box-shadow .15s; min-width:0; }
+      #crm-meetings .st-tile { cursor:default; }
+      #crm-meetings .st-ct { margin-block:0; }
+      #crm-meetings .st-tiles { grid-template-columns:repeat(5,minmax(0,1fr)); }
       #crm-tasks .st-tile:hover { border-color:#1c2d58; box-shadow:0 2px 8px rgba(16,24,40,.08); }
-      #crm-tasks .st-tl { font-size:12.5px; color:#3a4256; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      #crm-tasks .st-tv { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; margin:4px 0 2px; color:#1f2433; white-space:nowrap; }
-      #crm-tasks .st-tv small { font-size:13px; font-weight:600; color:#3a4256; }
-      #crm-tasks .st-tn { font-size:12.5px; color:#3a4256; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      #crm-tasks .st-card { border:1px solid #dfe3ec; border-radius:10px; background:#fff; padding:14px 16px 12px; min-width:0; }
-      #crm-tasks .st-ch { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
-      #crm-tasks .st-ct { font-size:15px; font-weight:700; color:#1f2433; margin-right:4px; }
-      #crm-tasks .st-scroll { overflow-x:auto; }
-      #crm-tasks table.st-t { width:100%; table-layout:fixed; border-collapse:collapse; font-size:13.5px; color:#1f2433; }
-      #crm-tasks .st-t th { font-weight:600; color:#1f2433; font-size:12.5px; padding:8px 12px; background:#e9edf5; border-bottom:2px solid #c3cad8; white-space:nowrap; text-align:left; }
-      #crm-tasks .st-t th.n { text-align:right; }
-      #crm-tasks .st-t th.st-now { background:#dde5f3; }
-      #crm-tasks .st-t td { padding:9px 12px; border-bottom:1px solid #dfe3ec; font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:500; }
-      #crm-tasks .st-t td.n { text-align:right; }
-      #crm-tasks .st-t tbody tr:nth-child(even) td { background:#f3f5f9; }
-      #crm-tasks .st-t th.st-name, #crm-tasks .st-t td.st-name { width:24%; }
-      #crm-tasks .st-t th.st-pr { width:18%; }
-      #crm-tasks .st-t td.st-name { white-space:normal; font-weight:600; color:#1f2433; }
-      #crm-tasks .st-t .st-sep { border-left:2px solid #dfe3ec; }
-      #crm-tasks .st-t tr.st-link { cursor:pointer; }
-      #crm-tasks .st-t tr.st-link:hover td { background:#eef2f9; }
-      #crm-tasks .st-t td.st-pr { white-space:normal; }
-      #crm-tasks .st-t thead th { white-space:normal; line-height:1.25; vertical-align:bottom; }
-      #crm-tasks .st-sub { font-size:12px; color:#3a4256; font-weight:400; margin-top:2px; line-height:1.35; }
-      #crm-tasks .st-tag { display:inline-block; background:#dfe3ec; color:#3a4256; border-radius:4px; padding:0 5px; margin-right:6px; font-size:11px; line-height:16px; }
-      #crm-tasks .st-mute { color:#8a92a3; font-weight:400; }
-      #crm-tasks .st-bad { display:inline-block; color:#fff; background:#c23b3b; border-radius:10px; padding:0 8px; font-weight:700; font-size:12.5px; line-height:20px; }
-      #crm-tasks .st-badt { color:#c23b3b; font-weight:700; }
-      #crm-tasks .st-ok { color:#2f7d4f; font-weight:700; }
-      #crm-tasks .st-warn { color:#8a5a00; font-weight:700; }
-      #crm-tasks .st-chip { display:inline-block; background:#f6eedb; color:#8a5a00; border:1px solid #e8d3a6; border-radius:10px; padding:0 8px; font-size:12px; line-height:20px; margin:1px 0; font-weight:600; }
-      #crm-tasks .st-legend { display:flex; align-items:center; gap:6px; font-size:12px; color:#3a4256; margin-top:8px; }
-      #crm-tasks .st-legend span { width:12px; height:12px; border-radius:3px; display:inline-block; margin-left:10px; }
-      #crm-tasks .st-legend span:first-child { margin-left:0; }
-      #crm-tasks .st-legend .st-now { background:#dde5f3; border:1px solid #c3cad8; }
-      #crm-tasks .st-legend .st-per { background:#e9edf5; border:1px solid #c3cad8; }
-      #crm-tasks .st-wk th:first-child { background:#e9edf5; width:16%; }
-      #crm-tasks .st-wk tbody th { background:#f3f5f9; border-bottom:1px solid #dfe3ec; font-weight:600; color:#1f2433; cursor:help; }
-      #crm-tasks .st-scroll table.st-t { min-width:900px; }
-      @media (max-width: 1100px) { #crm-tasks .st-tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
-      @media (max-width: 600px) { #crm-tasks .st-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
-      #crm-tasks .st-hot { display:inline-block; color:#8a5a00; background:#f6eedb; border-radius:10px; padding:0 8px; font-weight:700; font-size:12.5px; line-height:20px; }
+      :is(#crm-tasks,#crm-meetings) .st-tl { font-size:12.5px; color:#3a4256; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      :is(#crm-tasks,#crm-meetings) .st-tv { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; margin:4px 0 2px; color:#1f2433; white-space:nowrap; }
+      :is(#crm-tasks,#crm-meetings) .st-tv small { font-size:13px; font-weight:600; color:#3a4256; }
+      :is(#crm-tasks,#crm-meetings) .st-tn { font-size:12.5px; color:#3a4256; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      :is(#crm-tasks,#crm-meetings) .st-card { border:1px solid #dfe3ec; border-radius:10px; background:#fff; padding:14px 16px 12px; min-width:0; }
+      :is(#crm-tasks,#crm-meetings) .st-ch { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+      :is(#crm-tasks,#crm-meetings) .st-ct { font-size:15px; font-weight:700; color:#1f2433; margin-right:4px; }
+      :is(#crm-tasks,#crm-meetings) .st-scroll { overflow-x:auto; }
+      :is(#crm-tasks,#crm-meetings) table.st-t { width:100%; table-layout:fixed; border-collapse:collapse; font-size:13.5px; color:#1f2433; }
+      :is(#crm-tasks,#crm-meetings) .st-t th { font-weight:600; color:#1f2433; font-size:12.5px; padding:8px 12px; background:#e9edf5; border-bottom:2px solid #c3cad8; white-space:nowrap; text-align:left; }
+      :is(#crm-tasks,#crm-meetings) .st-t th.n { text-align:right; }
+      :is(#crm-tasks,#crm-meetings) .st-t th.st-now { background:#dde5f3; }
+      :is(#crm-tasks,#crm-meetings) .st-t td { padding:9px 12px; border-bottom:1px solid #dfe3ec; font-variant-numeric:tabular-nums; white-space:nowrap; font-weight:500; }
+      :is(#crm-tasks,#crm-meetings) .st-t td.n { text-align:right; }
+      :is(#crm-tasks,#crm-meetings) .st-t tbody tr:nth-child(even) td { background:#f3f5f9; }
+      :is(#crm-tasks,#crm-meetings) .st-t th.st-name, :is(#crm-tasks,#crm-meetings) .st-t td.st-name { width:24%; }
+      :is(#crm-tasks,#crm-meetings) .st-t th.st-pr { width:18%; }
+      :is(#crm-tasks,#crm-meetings) .st-t td.st-name { white-space:normal; font-weight:600; color:#1f2433; }
+      :is(#crm-tasks,#crm-meetings) .st-t .st-sep { border-left:2px solid #dfe3ec; }
+      :is(#crm-tasks,#crm-meetings) .st-t tr.st-link { cursor:pointer; }
+      :is(#crm-tasks,#crm-meetings) .st-t tr.st-link:hover td { background:#eef2f9; }
+      :is(#crm-tasks,#crm-meetings) .st-t td.st-pr { white-space:normal; }
+      :is(#crm-tasks,#crm-meetings) .st-t thead th { white-space:normal; line-height:1.25; vertical-align:bottom; }
+      :is(#crm-tasks,#crm-meetings) .st-sub { font-size:12px; color:#3a4256; font-weight:400; margin-top:2px; line-height:1.35; }
+      :is(#crm-tasks,#crm-meetings) .st-tag { display:inline-block; background:#dfe3ec; color:#3a4256; border-radius:4px; padding:0 5px; margin-right:6px; font-size:11px; line-height:16px; }
+      :is(#crm-tasks,#crm-meetings) .st-mute { color:#8a92a3; font-weight:400; }
+      :is(#crm-tasks,#crm-meetings) .st-bad { display:inline-block; color:#fff; background:#c23b3b; border-radius:10px; padding:0 8px; font-weight:700; font-size:12.5px; line-height:20px; }
+      :is(#crm-tasks,#crm-meetings) .st-badt { color:#c23b3b; font-weight:700; }
+      :is(#crm-tasks,#crm-meetings) .st-ok { color:#2f7d4f; font-weight:700; }
+      :is(#crm-tasks,#crm-meetings) .st-warn { color:#8a5a00; font-weight:700; }
+      :is(#crm-tasks,#crm-meetings) .st-chip { display:inline-block; background:#f6eedb; color:#8a5a00; border:1px solid #e8d3a6; border-radius:10px; padding:0 8px; font-size:12px; line-height:20px; margin:1px 0; font-weight:600; }
+      :is(#crm-tasks,#crm-meetings) .st-legend { display:flex; align-items:center; gap:6px; font-size:12px; color:#3a4256; margin-top:8px; }
+      :is(#crm-tasks,#crm-meetings) .st-legend span { width:12px; height:12px; border-radius:3px; display:inline-block; margin-left:10px; }
+      :is(#crm-tasks,#crm-meetings) .st-legend span:first-child { margin-left:0; }
+      :is(#crm-tasks,#crm-meetings) .st-legend .st-now { background:#dde5f3; border:1px solid #c3cad8; }
+      :is(#crm-tasks,#crm-meetings) .st-legend .st-per { background:#e9edf5; border:1px solid #c3cad8; }
+      :is(#crm-tasks,#crm-meetings) .st-wk th:first-child { background:#e9edf5; width:16%; }
+      :is(#crm-tasks,#crm-meetings) .st-wk tbody th { background:#f3f5f9; border-bottom:1px solid #dfe3ec; font-weight:600; color:#1f2433; cursor:help; }
+      :is(#crm-tasks,#crm-meetings) .st-scroll table.st-t { min-width:900px; }
+      @media (max-width: 1100px) { :is(#crm-tasks,#crm-meetings) .st-tiles { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+      @media (max-width: 600px) { :is(#crm-tasks,#crm-meetings) .st-tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+      :is(#crm-tasks,#crm-meetings) .st-hot { display:inline-block; color:#8a5a00; background:#f6eedb; border-radius:10px; padding:0 8px; font-weight:700; font-size:12.5px; line-height:20px; }
       .tk-grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(460px, 1fr)); gap:12px; }
       .tk-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px 14px; background:#fff; min-width:0; overflow-x:auto; }
       .tk-card-t { font-weight:600; margin-bottom:8px; }

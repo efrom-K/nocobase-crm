@@ -94,6 +94,7 @@ const meetingSource = source('crm-meetings.js').split("mt.addEventListener('clic
 const meetingApp = vm.runInNewContext(source('_crm-calendar-view.js') + meetingSource
   + '\n({mtState, mtRender})', {
   ctx: {element: {querySelector: () => meetingRoot}, render: html => { meetingShell = html; }},
+  window: {crmTaskStyles() {}},
   document: {getElementById: () => true},
 });
 Object.assign(meetingApp.mtState, {month: '2099-01', day: '2099-01-01', meetings: [

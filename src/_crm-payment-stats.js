@@ -210,12 +210,12 @@ function paymentStatsDashboard() {
       .pay-stats-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:0 0 10px; }
       .pay-stats-head h3 { margin:0; }
       .pay-stats .tk-views { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); }
-      .pay-stats .tk-view { width:100%; min-width:0; }
+      .pay-stats .tk-view { width:100%; min-width:0; box-sizing:border-box; }
       .pay-stats .tk-view .n { font-size:clamp(15px,2vw,22px); overflow-wrap:anywhere; }
       .pay-stats-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); gap:12px; }
       .pay-report-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px; margin-bottom:12px; min-width:0; background:#fff; }
       .pay-chart-row { display:block; width:100%; padding:5px 0; color:#1f2433; font:inherit; text-align:left; border:none; background:none; }
-      .pay-chart-label { display:flex; justify-content:space-between; gap:6px; font-size:12.5px; }
+      .pay-chart-label { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; font-size:12.5px; overflow-wrap:anywhere; }
       .pay-chart-label b { white-space:nowrap; }
       .pay-chart-track { display:block; margin-top:4px; background:#eef2f9; border-radius:3px; height:7px; }
       .pay-chart-bar { display:block; height:100%; border-radius:3px; background:#2f4a8a; }
@@ -282,7 +282,7 @@ function paymentStatsDashboard() {
       ${summary.unknownClosed ? `<p class="tk-hint">У ${summary.unknownClosed} закрытых заявок дата закрытия неизвестна.</p>` : ''}
     </section>
     <section class="pay-report-card"><h3>Ответственные</h3>
-      <div class="pay-stats-scroll"><table><thead><tr><th scope="col">Ответственный</th><th scope="col">Текущие</th><th scope="col">Новые</th><th scope="col">Завершённые</th></tr></thead>
+      <div class="pay-stats-scroll" tabindex="0" role="region" aria-label="Ответственные"><table><thead><tr><th scope="col">Ответственный</th><th scope="col">Текущие</th><th scope="col">Новые</th><th scope="col">Завершённые</th></tr></thead>
       <tbody>${[...summary.people].sort(([a],[b]) => a.localeCompare(b, 'ru')).map(([name, counts]) =>
         `<tr><th scope="row">${escape(name)}</th><td>${counts.current}</td><td>${counts.all}</td><td>${counts.completed}</td></tr>`).join('')}</tbody></table></div>
       <p class="tk-hint">Ответственные показаны по текущему назначению. При параллельном согласовании заявка может учитываться у нескольких сотрудников.</p>
@@ -299,7 +299,7 @@ function paymentStatsDashboard() {
       <p class="tk-hint">Учитываются подтверждённые этапы заявок, поданных за период. История переходов старых заявок может быть неполной.</p>
     </section>
     <section class="pay-report-card"><h3>Время согласования на этапах · За период</h3>
-      ${summary.duration.size ? `<div class="pay-stats-scroll"><table><thead><tr><th scope="col">Этап</th><th scope="col">Замеров</th><th scope="col">Медиана, ч</th><th scope="col">Макс., ч</th></tr></thead>
+      ${summary.duration.size ? `<div class="pay-stats-scroll" tabindex="0" role="region" aria-label="Время согласования"><table><thead><tr><th scope="col">Этап</th><th scope="col">Замеров</th><th scope="col">Медиана, ч</th><th scope="col">Макс., ч</th></tr></thead>
       <tbody>${[...summary.duration].sort(([a],[b]) => a-b).map(([stage, values]) => {
         values.sort((a,b) => a-b);
         const middle = Math.floor(values.length / 2);
@@ -308,14 +308,14 @@ function paymentStatsDashboard() {
       }).join('')}</tbody></table></div>` : '<div class="tk-empty">За период нет переходов с полной датировкой</div>'}
     </section>
     <section class="pay-report-card"><h3>По объектам</h3>
-    ${objectRows.length ? `<div class="pay-stats-scroll"><table><thead><tr>
+    ${objectRows.length ? `<div class="pay-stats-scroll" tabindex="0" role="region" aria-label="По объектам"><table><thead><tr>
       <th scope="col">Объект</th><th scope="col">Заявок</th><th scope="col">Сумма заявок</th><th scope="col">Ожидают оплаты</th><th scope="col">Просрочено</th><th scope="col">Закрыто</th>
     </tr></thead><tbody>${objectRows.map(([name, data]) => `<tr><td>${escape(name)}</td>
       <td>${data.rows.length}</td><td>${money(data.cents)}</td>
       ${paymentStatsObjectCounts(data, report.today).map((count) => '<td>' + count + '</td>').join('')}</tr>`).join('')}</tbody></table></div>`
       : '<div class="tk-empty">За этот период заявок нет</div>'}</section>
     <section class="pay-report-card"><h3>Согласующие на этапе · Сейчас</h3>
-      ${summary.byApprover.size ? `<div class="pay-stats-scroll"><table><thead><tr><th scope="col">Этап</th><th scope="col">Согласующий</th><th scope="col">Заявок</th><th scope="col">Сумма</th></tr></thead>
+      ${summary.byApprover.size ? `<div class="pay-stats-scroll" tabindex="0" role="region" aria-label="Согласующие на этапе"><table><thead><tr><th scope="col">Этап</th><th scope="col">Согласующий</th><th scope="col">Заявок</th><th scope="col">Сумма</th></tr></thead>
       <tbody>${[...summary.byApprover].sort(([a],[b]) => a-b).map(([stage, people]) =>
         [...people].sort(([a],[b]) => a.localeCompare(b,'ru')).map(([name,data]) =>
           `<tr><th scope="row">${escape(statuses[stage])}</th><td>${escape(name)}</td><td>${data.rows.length}</td><td>${money(data.cents)}</td></tr>`).join('')).join('')}</tbody></table></div>`

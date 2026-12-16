@@ -70,7 +70,7 @@ async function api(path, opts) {
   st.textContent = `
     /* окно письма, меню и окна живут в body — переменные нужны и им */
     #ml-root, .ml-compose, .ml-menu, .ml-toast, .ml-modal-wrap { --ml-blue: #2f4a8a; --ml-blue-h: #2f4a8a; --ml-bg: #f3f5f9; --ml-line: #dfe3ec; --ml-text: #1f2433; --ml-gray: #5b6478; font-family: inherit; }
-    .ml-app { display: flex; background: #fff; border-radius: 12px; overflow: hidden; border: 1px solid var(--ml-line); min-height: 520px; color: var(--ml-text); }
+    .ml-app { display: flex; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid var(--ml-line); min-height: 520px; color: var(--ml-text); }
     .ml-side { width: 232px; flex: 0 0 232px; background: var(--ml-bg); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
     .ml-compose-btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; margin: 0 2px 12px; border: none; border-radius: 12px; background: var(--ml-blue); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; box-shadow: 0 2px 6px rgba(0, 95, 249, .25); flex-shrink: 0; }
     .ml-compose-btn:hover { background: var(--ml-blue-h); }
@@ -105,7 +105,8 @@ async function api(path, opts) {
     .ml-tbtn svg { color: #5b6478; }
     .ml-tbtn.icon { width: 34px; padding: 0; justify-content: center; }
     .ml-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-size:18px; font-weight:650; color:#1c2d58; margin-left: 4px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; border-radius: 8px; padding: 4px 8px; }
-    .ml-title:hover { background: #e9edf5; }
+    .ml-title { background:transparent; border:1px solid transparent; max-width:100%; text-align:left; }
+    .ml-title:hover { background:#e9edf5; border-color:#dfe3ec; }
     .ml-title small { font-size: 13px; font-weight: 400; color: var(--ml-blue); }
     .ml-search { margin-left: auto; position: relative; width: min(340px, 36%); }
     .ml-search input { width: 100%; height: 36px; box-sizing: border-box; border: 1px solid transparent; border-radius: 10px; background: var(--ml-bg); padding: 0 30px 0 34px; font-size: 14px; outline: none; font-family: inherit; }
@@ -145,8 +146,8 @@ async function api(path, opts) {
     .ml-date { width: 64px; text-align: right; font-size: 13px; color: var(--ml-gray); flex-shrink: 0; }
     .ml-row.unread .ml-date { color: var(--ml-text); font-weight: 600; }
     .ml-more { display: block; margin: 14px auto; }
-    .ml-empty { padding: 60px 20px; text-align: center; color: var(--ml-gray); font-size: 15px; }
-    .ml-empty b { display: block; color: var(--ml-text); font-size: 17px; margin-bottom: 6px; }
+    .ml-empty { margin: 12px 16px; padding: 16px; text-align: left; color: #505d74; font-size: 14px; background: #f3f5f9; border: 1px solid #dfe3ec; border-radius: 8px; }
+    .ml-empty b { display: block; color: var(--ml-text); font-size: 15px; margin-bottom: 4px; }
     .ml-read { flex: 1; overflow-y: auto; padding: 20px 28px 32px; }
     .ml-read h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; line-height: 1.3; word-break: break-word; }
     .ml-read-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
@@ -321,6 +322,9 @@ async function api(path, opts) {
       .ml-imgbar, .ml-atts-head, .ml-quick, .ml-member-actions { flex-wrap: wrap; }
       .ml-att { max-width: 100%; width: 100%; padding-right: 42px; }
       .ml-att-dl { display: flex; }
+      .ml-sched-row { flex-wrap:wrap; gap:4px 8px; padding:8px 12px; }
+      .ml-sched-when { width:auto; flex:1 1 100%; }
+      .ml-sched-main { white-space:normal; overflow-wrap:anywhere; }
       .ml-member.open { padding: 10px; }
       .ml-member-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .ml-cf { padding-inline: 8px; }
@@ -752,11 +756,11 @@ function listToolbar() {
       + '<button class="ml-tbtn" data-act="move">' + IC.move + 'В папку</button><span style="color:#5b6478;font-size:13px;margin-left:4px;">выбрано ' + n + '</span>';
   } else {
     h += '<button class="ml-tbtn icon" data-act="refresh" title="Проверить почту">' + IC.refresh + '</button>'
-      + '<span class="ml-title" id="ml-filter" title="Показать только…">' + esc(S.q ? 'Поиск: ' + S.q : f.name) + (S.filter ? ' <small>· ' + esc(FILTER_TITLES[S.filter]) + '</small>' : '') + IC.down + '</span>';
+      + '<button type="button" class="ml-title" id="ml-filter" title="Показать только…">' + esc(S.q ? 'Поиск: ' + S.q : f.name) + (S.filter ? ' <small>· ' + esc(FILTER_TITLES[S.filter]) + '</small>' : '') + IC.down + '</button>';
     if (f.unseen && !S.q) h += '<button class="ml-tbtn" data-act="markall">' + IC.read + 'Прочитать все</button>';
     if ((f.special === '\\Trash' || f.special === '\\Junk') && S.total) h += '<button class="ml-tbtn" data-act="empty">' + IC.trash + 'Очистить папку</button>';
   }
-  h += '<div class="ml-search">' + IC.search + '<input id="ml-q" placeholder="Поиск по почте" value="' + esc(S.q) + '">' + (S.q ? '<b id="ml-q-clear" title="Сбросить поиск">✕</b>' : '') + '</div></div>';
+  h += '<div class="ml-search">' + IC.search + '<input type="search" id="ml-q" aria-label="Поиск по почте" placeholder="Поиск по почте" value="' + esc(S.q) + '">' + (S.q ? '<b id="ml-q-clear" title="Сбросить поиск">✕</b>' : '') + '</div></div>';
   return h;
 }
 function rowHtml(m) {
@@ -778,7 +782,7 @@ function renderList() {
   const main = root.querySelector('#ml-main');
   if (!main) return;
   let body;
-  if (S.loading && !S.items.length) body = '<div class="ml-loading">Загружаем письма…</div>';
+  if (S.loading && !S.items.length) body = '<div class="ml-loading" role="status">Загружаем письма…</div>';
   else if (!S.items.length) body = '<div class="ml-empty"><b>' + (S.q ? 'Ничего не нашлось' : S.filter ? 'Таких писем нет' : 'Писем нет') + '</b>' + (S.q ? 'Попробуйте другой запрос' : S.filter ? 'Попробуйте показать все письма' : 'В этой папке пока пусто') + '</div>';
   else body = S.items.map(rowHtml).join('') + (S.items.length < S.total ? '<button class="ml-btn ml-more" id="ml-more">Показать ещё</button>' : '');
   const scroll = main.querySelector('#ml-list') ? main.querySelector('#ml-list').scrollTop : 0;
@@ -969,7 +973,7 @@ function markItemSeen(uid) {
 async function openMessage(uid) {
   S.open = { uid: uid, loading: true };
   const main = root.querySelector('#ml-main');
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading">Открываем письмо…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем письмо…</div></div>';
   wireReadToolbar();
   const m = await fetchMessage(uid);
   if (!m) { S.open = null; renderList(); return; }
@@ -982,7 +986,7 @@ async function openMessage(uid) {
 async function openThread(item) {
   S.open = { uid: item.uid, loading: true, thread: true, item: item };
   const main = root.querySelector('#ml-main');
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading">Открываем переписку…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем переписку…</div></div>';
   wireReadToolbar();
   let members;
   try { members = (await api('/thread?' + qs({ folder: S.folder, uid: item.uid }))).members || []; }
@@ -1196,12 +1200,12 @@ async function downloadZip(m) {
   catch (e) { toast(e.message); }
 }
 async function previewAtt(m, a) {
-  const w = modal(a.filename, '<div class="ml-viewer"><div class="ml-loading">Загружаем…</div></div>', { wide: true, flushBody: true,
+  const w = modal(a.filename, '<div class="ml-viewer"><div class="ml-loading" role="status">Загружаем…</div></div>', { wide: true, flushBody: true,
     headExtra: '<button class="ml-btn" data-dl style="height:32px;">' + IC.dl + ' Скачать</button>' });
   w.querySelector('[data-dl]').addEventListener('click', function() { downloadAtt(m, a.idx); });
   const blob = await attBlob(m, a.idx);
   const box = w.querySelector('.ml-viewer');
-  if (!blob) { box.innerHTML = '<div class="ml-loading">Не удалось загрузить вложение</div>'; return; }
+  if (!blob) { box.innerHTML = '<div class="ml-empty" role="alert">Не удалось загрузить вложение</div>'; return; }
   const isPdf = /pdf$/i.test(a.contentType || '') || /\.pdf$/i.test(a.filename || '');
   const url = URL.createObjectURL(isPdf ? new Blob([blob], { type: 'application/pdf' }) : blob);
   box.innerHTML = isPdf ? '<iframe src="' + url + '"></iframe>' : '<img src="' + url + '">';
@@ -1608,7 +1612,7 @@ window.__mlOpenTimer = setInterval(function() { if (!root.isConnected) { clearIn
 
 // ---------- запуск ----------
 async function start() {
-  root.innerHTML = '<div class="ml-loading">Открываем почту…</div>';
+  root.innerHTML = '<div class="ml-loading" role="status">Открываем почту…</div>';
   try {
     const availability = await api('/availability');
     if (!availability.enabled) {
@@ -1635,3 +1639,4 @@ window.__mlPoll = setInterval(function() {
 start();
 
 })();
+// @include src/_crm-workspace-ui.js

@@ -12,3 +12,4 @@ ctx.render('<div class="cs-empty" style="padding:40px;text-align:center;color:#5
 const csPageBtn = ctx.element && ctx.element.querySelector('[data-crm-settings-open]');
 if (csPageBtn) csPageBtn.addEventListener('click', function() { window.crmSettingsOpen({}); });
 window.crmSettingsOpen({});
+// @include src/_crm-workspace-ui.js

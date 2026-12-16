@@ -5,7 +5,7 @@
 // Caddy (svc /opt/crm-gateway/caddy/Caddyfile) требует входа в NocoBase для /vault/, панель /vault/admin закрыта.
 // В офисе по адресу :13000 пути /vault/ нет — ведём на домен.
 if (location.port) {
-  ctx.render('<div style="padding:40px;text-align:center;color:#1f2433;">Пароли открываются на <a href="https://crm.ykinvest.ru/vault/" target="_blank" rel="noopener">crm.ykinvest.ru/vault</a></div>');
+  ctx.render('<section data-crm-vault aria-label="Пароли"><h2 class="ws-title">Пароли</h2><p class="ws-empty">Из этого адреса офиса хранилище открывается в новой вкладке. <a href="https://crm.ykinvest.ru/vault/" target="_blank" rel="noopener">Открыть хранилище ↗</a></p></section>');
 } else {
   ctx.render('<div class="vw-wrap"></div>');
   // iframe — через createElement: строковый HTML в ctx.render вырезает <iframe>
@@ -18,3 +18,4 @@ if (location.port) {
   vwFit(); setTimeout(vwFit, 300);
   window.addEventListener('resize', vwFit);
 }
+// @include src/_crm-workspace-ui.js

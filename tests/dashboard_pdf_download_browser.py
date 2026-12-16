@@ -136,7 +136,7 @@ def main():
         download(page,c,e,'[data-act="pdf"]','company','company',['Помещения','Fixture A'])
         page.locator('[data-obj-card="Fixture A"]').click()
         page.get_by_text("Цена: S-2",exact=False).wait_for()
-        download(page,c,e,'[data-act="pdf"]','company-object','company',['Объект: Fixture A','Synthetic Tenant 2'],['Synthetic Tenant 1 ·'])
+        download(page,c,e,'[data-act="pdf"]','company-object','company',['Объект: Fixture A','Synthetic Tenant 2'],['Synthetic Tenant 1 ·','изменить','открыть договор'])
         page.get_by_text("← Все объекты",exact=True).click()
         page.get_by_text("Планирование",exact=True).click()
         page.get_by_role('button',name='Выгрузить в Excel').wait_for()
@@ -168,10 +168,13 @@ def main():
         hr+=adapters.section(js('crm-hr.js'),'function hRenderDirectorOverview(','function hRenderHome(')
         aho=adapters.AHO_FIXTURE.replace('>Fixture</div>','><button class="hr-tile"><span class="hr-tile-l">На согласовании</span><span class="hr-tile-v">3</span></button></div>')
         aho+=adapters.section(js('crm-aho.js'),'function aPdfSessionToken(','function aFind(')
-        tasks=adapters.TASKS_FIXTURE.replace("all:{open:1,late:1,med:null,ontime:null}","all:{open:1,late:1,urgent:0,hot:0,created:3,done:2,review:1,med:null,ontime:null}")+adapters.section(js('crm-tasks.js'),'function tkPdfSessionToken(','// @include src/_crm-workspace-ui.js')
+        tasks=adapters.TASKS_FIXTURE.replace("all:{open:1,late:1,med:null,ontime:null}","all:{open:1,late:1,asap:0,hot:0,created:3,closed:2,check:1,med:null,ontime:null}")+adapters.section(js('crm-tasks.js'),'function tkPdfSessionToken(','// @include src/_crm-workspace-ui.js')
         meetings=adapters.MEETINGS_FIXTURE+adapters.section(js('crm-meetings.js'),'function mtPdfSessionToken(','async function mtLoad(')
         pays=js('_crm-payment-stats.js')+"""const mounting=paymentStatsDashboard();
-          mounting(host,{rows:[],statuses:{1:'Новая'},refresh(){},back(){}});"""
+          const today=new Date().toISOString();
+          mounting(host,{rows:[{id:1,created:today,due:today,status:4,amount:2500,object:'Синтетический объект'},
+            {id:2,created:today,due:today,status:3,amount:500,object:'Синтетический офис'}],
+            statuses:{3:'Согласование',4:'Оплата'},refresh(){},back(){}});"""
         for name,template,source,event,selector,markers in [
             ('hr','hr',hr,'hRender();','[data-hr-pdf]',['Кадры','Команда','Сотрудники']),
             ('hr-director','hr',hr,'hRenderDirectorOverview();','[data-hr-pdf]',['Кадры','Отпуска: ближайшие 30 дней']),
@@ -181,7 +184,11 @@ def main():
             ('payments','payments',pays,'','[data-pay-pdf]',['Статистика заявок на оплату'])]:
             page,c,e=page_for(browser)
             page.add_script_tag(content=common+HELPER+source+event)
-            download(page,c,e,selector,name,template,markers)
+            report=download(page,c,e,selector,name,template,markers,['undefined'])
+            if name=='payments':
+                bars=[section for section in report['sections'] if section.get('kind')=='bars']
+                assert bars and any(0<float(row[2][:-1])<100 for section in bars for row in section['rows'])
+                assert any(section.get('kind')=='cards' for section in report['sections'])
             page.close()
         req=js('crm-requests.js')
         metrics="""const rq={tab:'stats',statsDays:30,statsBy:'obj',kpiDemo:false,data:{marks:{},approvals:[],reqs:[]}};
@@ -199,8 +206,8 @@ def main():
         page,c,e=page_for(browser)
         page.add_script_tag(content=common+HELPER+metrics)
         report=download(page,c,e,'[data-act="pdf-report"]','requests','requests',['Период: 30 дней','Синтетический объект'])
-        assert any(len(section['headers']) == 8 for section in report['sections'])
-        assert any('Проблемы за период' in section['headers'] for section in report['sections'])
+        assert any(len(section.get('headers', [])) == 8 for section in report['sections'])
+        assert any('Проблемы за период' in section.get('headers', []) for section in report['sections'])
         page.evaluate("rq.tab='kpi';rqRenderKpi()")
         download(page,c,e,'[data-act="pdf-report"]','requests-kpi','requests',['KPI управляющих','Демо-заявки: не считаются'])
         page.evaluate("scopeChanged()")

@@ -1076,9 +1076,9 @@ const HR_SECTIONS = { staff: 'Сотрудники', hire: 'Подбор и шт
 function hPdfSessionToken() {
   try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
 }
-const hPdfToken = hPdfSessionToken(), hPdfRole = ctx.api.auth?.role;
+const hPdfToken = hPdfSessionToken(), hPdfRole = ctx?.api?.auth?.role;
 function hPdfCurrent() {
-  return Boolean(hPdfToken && hPdfToken === hPdfSessionToken() && hPdfRole === ctx.api.auth?.role);
+  return Boolean(hPdfToken && hPdfToken === hPdfSessionToken() && hPdfRole === ctx?.api?.auth?.role);
 }
 function hWirePdf(report, meta, selectors) {
   const button = hRoot().querySelector('[data-hr-pdf]');

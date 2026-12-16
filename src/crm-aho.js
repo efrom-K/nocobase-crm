@@ -638,9 +638,9 @@ async function aReload() { await aLoad(); aRender(); aLive(); }
 function aPdfSessionToken() {
   try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
 }
-const aPdfToken = aPdfSessionToken(), aPdfRole = ctx.api.auth?.role;
+const aPdfToken = aPdfSessionToken(), aPdfRole = ctx?.api?.auth?.role;
 function aPdfCurrent() {
-  return Boolean(aPdfToken && aPdfToken === aPdfSessionToken() && aPdfRole === ctx.api.auth?.role);
+  return Boolean(aPdfToken && aPdfToken === aPdfSessionToken() && aPdfRole === ctx?.api?.auth?.role);
 }
 function aRender() {
   const head = ah.tab === 'home'

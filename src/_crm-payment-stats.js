@@ -236,8 +236,8 @@ function paymentStatsDashboard() {
   const reportSessionToken = () => {
     try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
   };
-  const reportToken = reportSessionToken(), reportRole = ctx.api.auth?.role;
-  const reportCurrent = () => Boolean(reportToken && reportToken === reportSessionToken() && reportRole === ctx.api.auth?.role);
+  const reportToken = reportSessionToken(), reportRole = ctx?.api?.auth?.role;
+  const reportCurrent = () => Boolean(reportToken && reportToken === reportSessionToken() && reportRole === ctx?.api?.auth?.role);
 
   return function mount(panel, model) {
     const {rows, statuses, refresh, back} = model;

@@ -155,9 +155,9 @@ function mtDay(day, entries, month) {
 function mtPdfSessionToken() {
   try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
 }
-const mtPdfToken = mtPdfSessionToken(), mtPdfRole = ctx.api.auth?.role;
+const mtPdfToken = mtPdfSessionToken(), mtPdfRole = ctx?.api?.auth?.role;
 function mtPdfCurrent() {
-  return Boolean(mtPdfToken && mtPdfToken === mtPdfSessionToken() && mtPdfRole === ctx.api.auth?.role);
+  return Boolean(mtPdfToken && mtPdfToken === mtPdfSessionToken() && mtPdfRole === ctx?.api?.auth?.role);
 }
 function mtStatsRender(stats) {
   if (!stats) return mtNotice('Статистика пока не загружена');
@@ -217,7 +217,7 @@ function mtRender() {
   }
   if (mtState.tab === 'stats') {
     content.innerHTML = mtStatsRender(mtState.stats);
-    const button = content.querySelector('[data-mt-pdf]');
+    const button = mtPdfCurrent() ? content.querySelector('[data-mt-pdf]') : null;
     if (button) {
       button.disabled = !mtPdfCurrent();
       button.addEventListener('click', function() {

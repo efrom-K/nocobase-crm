@@ -183,21 +183,44 @@ async function seniorsFor(requests) {
 }
 
 // ---------- обработчики ----------
+const managerRequestScope = R;
+async function objectManagerRequestFilter(user) {
+  const objects = await list('contract_objects', '&fields=name,manager_user_id,senior_user_id&filter=' +
+    q(managerRequestScope.assignedObjectFilter(user.id)));
+  return managerRequestScope.assignedRequestFilter(objects, user.id);
+}
 async function acts(user) {
   const rf = await refs();
-  const [reqs, aps] = await Promise.all([
-    list('object_requests', '&fields=' + ['id', 'status', 'object_name', 'responsible_id', 'author_id', 'accept_mode', 'accept_user_id', 'dept', 'dept_user_id'].join(',') + '&filter=' + q({ status: { $in: R.OPEN.concat(['done']) } })),
-    list('request_approvals', '&filter=' + q({ status: 'pending' }))
-  ]);
+  const view = {status: {$in: R.OPEN.concat(['done'])}};
+  const manager = managerRequestScope.isSoleObjectManager(user);
+  if (manager) {
+    Object.assign(view, await objectManagerRequestFilter(user));
+    if (!view.object_name.$in.length) return {me:{isCtl:false,isAdmin:false,depts:rf.depts[user.id] || []}, acts:{}, pending:[]};
+  }
+  const requestRows = () => list('object_requests', '&fields=' + ['id', 'status', 'object_name', 'responsible_id', 'author_id', 'accept_mode', 'accept_user_id', 'dept', 'dept_user_id'].join(',') + '&filter=' + q(view));
+  let reqs, aps;
+  if (manager) {
+    reqs = await requestRows();
+    const ids = (reqs || []).map(row => row.id);
+    aps = ids.length ? await list('request_approvals', '&filter=' + q({status:'pending',request_id:{$in:ids}})) : [];
+  } else {
+    [reqs,aps] = await Promise.all([requestRows(),list('request_approvals','&filter=' + q({status:'pending'}))]);
+  }
   const done = (reqs || []).filter(r => r.status === 'done');
   const [by, seniors] = await Promise.all([doneByOf(done.map(r => r.id)), seniorsFor(done)]);
   const out = {};
   (reqs || []).forEach(r => { out[r.id] = R.actions(ctxFor(user, rf, r, (aps || []).filter(p => Number(p.request_id) === r.id), by[r.id], seniors.get(r.object_name))); });
-  return { me: { isCtl: user.isCtl, isAdmin: user.isAdmin, depts: rf.depts[user.id] || [] }, acts: out, pending: aps || [] };
+  const participants = manager ? new Set((reqs || []).filter(r => managerRequestScope.requestParticipant(user.id, r)).map(r => Number(r.id))) : null;
+  const pending = participants ? (aps || []).filter(p => participants.has(Number(p.request_id))) : aps || [];
+  return { me: { isCtl: user.isCtl, isAdmin: user.isAdmin, depts: rf.depts[user.id] || [] }, acts: out, pending };
 }
 async function create(user, body) {
   const rf = await refs();
   const objs = await list('contract_objects', '&filter=' + q({ name: body.object_name || '' }));
+  if (managerRequestScope.isSoleObjectManager(user) &&
+      !(objs || []).some(object => managerRequestScope.manageObject(user.id, object))) {
+    throw new ApiError(403, 'Объект не назначен текущему управляющему');
+  }
   const res = R.create(ctxFor(user, rf, null), body, (objs || [])[0] || null, rf.cfg, new Date());
   if (res.err) throw new ApiError(400, res.err, res.field);
   if (body.demo && user.isAdmin) res.values.demo = true;
@@ -208,7 +231,9 @@ async function create(user, body) {
 }
 async function act(user, body) {
   const rf = await refs();
-  const r = await nb('GET', 'object_requests:get?filterByTk=' + Number(body.id));
+  const r = managerRequestScope.isSoleObjectManager(user)
+    ? (await list('object_requests', '&filter=' + q({id: Number(body.id), ...await objectManagerRequestFilter(user)})))?.[0]
+    : await nb('GET', 'object_requests:get?filterByTk=' + Number(body.id));
   if (!r) throw new ApiError(404, 'Заявка не найдена');
   const pending = await list('request_approvals', '&filter=' + q({ request_id: r.id, status: 'pending' }));
   const ap = body.a === 'decide' ? (pending || []).find(p => p.id === Number(body.approval_id)) : null;

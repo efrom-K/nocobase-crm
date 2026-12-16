@@ -1,0 +1,221 @@
+{
+  "role": "object_manager",
+  "serverOnly": true,
+  "candidateRelations": {
+    "object_requests.crm_request_object": {
+      "target": "contract_objects",
+      "foreignKey": "object_name",
+      "targetKey": "name",
+      "constraints": false
+    },
+    "request_events.crm_request_parent": {
+      "target": "object_requests",
+      "foreignKey": "request_id",
+      "targetKey": "id",
+      "constraints": false
+    },
+    "crm_floor_plans.crm_workspace_object": {
+      "target": "contract_objects",
+      "foreignKey": "object_id",
+      "targetKey": "id",
+      "constraints": false
+    },
+    "crm_rooms.crm_workspace_object": {
+      "target": "contract_objects",
+      "foreignKey": "object_id",
+      "targetKey": "id",
+      "constraints": false
+    }
+  },
+  "views": {
+    "object_requests": {
+      "fields": [
+        "id",
+        "object_name",
+        "title",
+        "kind",
+        "status",
+        "urgency",
+        "due_date",
+        "contract_id",
+        "tenant_label",
+        "source",
+        "responsible_id",
+        "author_id",
+        "createdAt",
+        "demo",
+        "wait_reason",
+        "description",
+        "result",
+        "accept_mode",
+        "accept_user_id",
+        "react_due_at",
+        "taken_at",
+        "dept",
+        "dept_user_id",
+        "dept_due",
+        "due_moved",
+        "done_at",
+        "closed_at",
+        "reopen_count"
+      ],
+      "scope": {
+        "$or": [
+          {
+            "crm_request_object": {
+              "manager_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          },
+          {
+            "crm_request_object": {
+              "senior_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "request_events": {
+      "fields": [
+        "id",
+        "request_id",
+        "createdAt",
+        "author_id",
+        "kind",
+        "text",
+        "visibility"
+      ],
+      "scope": {
+        "$and": [
+          {
+            "$or": [
+              {
+                "crm_request_parent": {
+                  "crm_request_object": {
+                    "manager_user_id": {
+                      "$eq": "{{ ctx.state.currentUser.id }}"
+                    }
+                  }
+                }
+              },
+              {
+                "crm_request_parent": {
+                  "crm_request_object": {
+                    "senior_user_id": {
+                      "$eq": "{{ ctx.state.currentUser.id }}"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "$or": [
+              {
+                "crm_request_parent": {
+                  "author_id": {
+                    "$eq": "{{ ctx.state.currentUser.id }}"
+                  }
+                }
+              },
+              {
+                "crm_request_parent": {
+                  "responsible_id": {
+                    "$eq": "{{ ctx.state.currentUser.id }}"
+                  }
+                }
+              },
+              {
+                "crm_request_parent": {
+                  "accept_user_id": {
+                    "$eq": "{{ ctx.state.currentUser.id }}"
+                  }
+                }
+              },
+              {
+                "crm_request_parent": {
+                  "dept_user_id": {
+                    "$eq": "{{ ctx.state.currentUser.id }}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "crm_floor_plans": {
+      "fields": [
+        "id",
+        "object_id",
+        "title",
+        "sort",
+        "width_m",
+        "height_m",
+        "bg_url",
+        "bg_opacity",
+        "schematic",
+        "drawing",
+        "building"
+      ],
+      "scope": {
+        "$or": [
+          {
+            "crm_workspace_object": {
+              "manager_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          },
+          {
+            "crm_workspace_object": {
+              "senior_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "crm_rooms": {
+      "fields": [
+        "id",
+        "object_id",
+        "plan_id",
+        "code",
+        "title",
+        "area_sqm",
+        "kind",
+        "purpose",
+        "heating",
+        "contract_id",
+        "x",
+        "y",
+        "w",
+        "h",
+        "poly"
+      ],
+      "scope": {
+        "$or": [
+          {
+            "crm_workspace_object": {
+              "manager_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          },
+          {
+            "crm_workspace_object": {
+              "senior_user_id": {
+                "$eq": "{{ ctx.state.currentUser.id }}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

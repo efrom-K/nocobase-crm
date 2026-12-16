@@ -115,7 +115,7 @@ async function crmDashboardPdf(button, template, title, root, options = {}) {
   try {
     const payload = crmPdfReportPayload(template, title, root, options);
     const body = JSON.stringify(payload);
-    if (new Blob([body]).size > 512 * 1024 || payload.sections.length > 30 ||
+    if (new Blob([body]).size > 512 * 1024 || payload.sections.length > (template === 'company' ? 250 : 30) ||
         payload.sections.reduce((sum, section) => sum + section.rows.length, 0) > 1600) throw new Error('Слишком большой отчёт. Сузьте период или фильтр.');
     const response = await fetch('/rqsvc/dashboard-pdf', {
       method:'POST', headers:{ Authorization:'Bearer ' + identity.token, 'Content-Type':'application/json' }, body:body

@@ -133,6 +133,7 @@ function crmMountFloor(mount) {
   }
   mount.innerHTML = '<div data-department-links></div><div class="crm-dfloor" data-floor-body></div>';
   const body = mount.querySelector('[data-floor-body]');
+  const floorReportScope = crmPdfScope();
   let data, objectId, selected, requestId, lateOnly = false, showRequests = false, expanded = false;
   const list = async function(name, extra) {
     if (!(await crmCanRequest(name, 'list'))) throw new Error('Collection unavailable');
@@ -250,7 +251,7 @@ function crmMountFloor(mount) {
       walls.map(function(i) { return '<line x1="' + i.x1 + '" y1="' + i.y1 + '" x2="' + i.x2 + '" y2="' + i.y2 + '" stroke="#1c2d58" vector-effect="non-scaling-stroke" pointer-events="none"/>'; }).join('') + '</svg>';
   }
   function render() {
-    if (!data.objects.length) { body.innerHTML = '<section class="crm-dfloor-panel"><h3>Объекты в управлении</h3><p>Вам пока не назначены объекты.</p></section>'; return; }
+    if (!data.objects.length) { body.innerHTML = '<section class="crm-dfloor-panel"><h3>Объекты в управлении</h3><button type="button" data-floor-pdf>Скачать PDF</button><p>Вам пока не назначены объекты.</p></section>'; return; }
     const object = data.objects.find(function(o) { return Number(o.id) === objectId; }) || data.objects[0];
     objectId = Number(object.id);
     const plans = data.plans.filter(function(p) { return Number(p.object_id) === objectId; });
@@ -293,7 +294,8 @@ function crmMountFloor(mount) {
     const acceptance = requests.filter(function(r) { return r.status === 'done'; });
     const header = '<header class="crm-dfloor-header"><div><h2>' + esc(object.name) + '</h2><p>' +
       (allRooms.length ? 'Свободно по нанесённым помещениям: <strong>' + areaText + ' м²</strong>' : 'Рабочее место управляющего') +
-      '</p></div>' + (data.objects.length > 1 ? '<label>Выбрать объект<select data-floor-select="object">' + opts(data.objects,objectId) + '</select></label>' : '') + '</header>';
+      '</p></div>' + (data.objects.length > 1 ? '<label>Выбрать объект<select data-floor-select="object">' + opts(data.objects,objectId) + '</select></label>' : '')
+      + '<button type="button" data-floor-pdf>Скачать PDF</button></header>';
     const portfolioTotals = 'Объектов: ' + data.objects.length + ' · Открыто: ' + data.requests.length + ' · Просрочено: ' + allLate + ' · Аварии: ' + urgent;
     const attentionPanel = '<section class="crm-dfloor-panel crm-dfloor-attention" data-floor-anchor="attention" tabindex="-1"><h3>Заявки и задачи</h3>' +
       '<h4>Требует внимания' + (data.requestsAvailable ? ' <span>' + attention.length + '</span>' : '') + '</h4>' +
@@ -375,7 +377,43 @@ function crmMountFloor(mount) {
       body.querySelector('.crm-dfloor-room-card')?.scrollIntoView({block:'nearest'});
     }
   }
+  function floorPdfDiagram(node) {
+    const svg = node.querySelector('svg');
+    if (!svg || !crmPdfVisible(svg, body)) return null;
+    const dimensions = svg.getAttribute('viewBox').trim().split(/\s+/).map(Number);
+    const [x,y,width,height] = dimensions;
+    if (dimensions.length !== 4 || !dimensions.every(Number.isFinite) || width <= 0 || height <= 0) return null;
+    const rooms = Array.from(svg.querySelectorAll('[data-floor-room]')).map(group => {
+      const label = group.getAttribute('aria-label') || '';
+      const state = Object.keys(color).find(value => (' · ' + label + ' · ').includes(' · ' + value + ' · '));
+      const points = (group.querySelector('polygon')?.getAttribute('points') || '').trim().split(/\s+/).map(pair => pair.split(',').map(Number));
+      if (!state || points.length < 3 || !points.every(pair => pair.length === 2 && pair.every(Number.isFinite))) return null;
+      return { label: label.split(' · ' + state)[0], state: state,
+        points: points.map(pair => [Math.max(0, Math.min(width, pair[0]-x)), Math.max(0, Math.min(height, pair[1]-y))]) };
+    }).filter(Boolean);
+    if (!rooms.length) return null;
+    const rows = Array.from(svg.querySelectorAll('[data-floor-room]')).map(group => (group.getAttribute('aria-label')||'').split(' · '));
+    return { title: crmPdfLabel(node,'Поэтажный план'), headers:['№','Помещение','Статус','Арендатор / заявки'],
+      rows: rows.map((row,index) => [String(index + 1),row[0] || '',row[1] || '',row.slice(2).join(' · ')]), diagram: { width: width, height: height, rooms: rooms } };
+  }
+  function exportFloor(button) {
+    if (!data || !crmPdfScopeMatches(floorReportScope, crmPdfScope())) return;
+    const object = data.objects.find(row => Number(row.id) === objectId);
+    const currentObject = objectId;
+    const meta = object ? ['Объект: ' + object.name, crmPdfText(body.querySelector('.crm-dfloor-header p'))].filter(Boolean) : [];
+    if (body.querySelector('[data-floor-overview][open]')) meta.push('Также: видимая сводка назначенных объектов');
+    if (lateOnly) meta.push('Фильтр заявок: только просроченные');
+    if (data.incomplete) meta.push('Часть источников недоступна с текущими правами');
+    const sections = Array.from(body.querySelectorAll('.crm-dfloor-plan')).map(floorPdfDiagram).filter(Boolean);
+    sections.push(...crmPdfCapture(body, { sectionSelectors:'.crm-dfloor-attention,.crm-dfloor-room-card,[data-floor-overview][open],:scope > section.crm-dfloor-panel' }));
+    crmDashboardPdf(button, 'manager', object ? 'Управляющие · ' + object.name : 'Управляющие · Объекты', body, {
+      sections: sections, meta: meta,
+      isCurrent: function() { return currentObject === objectId && crmPdfScopeMatches(floorReportScope, crmPdfScope()); }
+    });
+  }
   body.addEventListener('click',function(e) {
+    const print = e.target.closest('[data-floor-pdf]');
+    if (print) { exportFloor(print); return; }
     const shortcut = e.target.closest('[data-floor-jump]');
     if (shortcut) {
       const kind = shortcut.getAttribute('data-floor-jump');

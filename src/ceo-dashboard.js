@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Главная» (/admin/dashpage01), вкладка «Сводка» (блок ceoblock01): один экран руководителя — всё по всем модулям.
 // Ничего своего не хранит: читает те же коллекции, что модули (права те же; нет прав на коллекцию — раздел пустой, остальное работает).
@@ -413,13 +414,15 @@ function ceoRender(run) {
     el.__ceoHTML = slots[key];
     el.innerHTML = slots[key];
   });
+  const pdf = root.querySelector('[data-act="pdf"]');
+  pdf.disabled = !Object.values(run.status).some(status => status === 'ready');
   const stamp = root.querySelector('[data-ceo-time]');
   if (stamp.textContent !== head) stamp.textContent = head;
 }
 function ceoShell() {
   const slot = key => '<div class="c-slot" data-ceo-slot="' + key + '" style="display:contents"></div>';
   return '<div class="c-head"><div class="c-title">Сводка руководителя</div><div class="c-sub" data-ceo-time></div>'
-    + '<button class="c-btn" data-act="refresh">↻ Обновить</button></div>' + slot('alerts')
+    + '<button class="c-btn" data-act="pdf" type="button" disabled>Скачать PDF</button><button class="c-btn" data-act="refresh">↻ Обновить</button></div>' + slot('alerts')
     + '<div class="c-grid">' + ['contracts','requests','tasks','people','aho','events','load'].map(slot).join('') + '</div>';
 }
 ctx.render('<div id="ceo"><div class="c-empty" role="status">Загрузка…</div></div>');
@@ -464,6 +467,17 @@ if (!ceoWatch.bound) {
 ceoRoot().addEventListener('click', function(e) {
   const t = e.target.closest ? e.target : null;
   if (!t || ceoClearStale()) return;
+  const pdf = t.closest('[data-act="pdf"]');
+  if (pdf) {
+    const run = ceoRun;
+    if (run && ceoLive(run)) crmDashboardPdf(pdf, 'ceo', 'Сводка руководителя', ceoMount, {
+      sectionSelectors: '.c-alerts,.c-grid .c-card',
+      meta: [crmPdfText(ceoMount.querySelector('[data-ceo-time]')),
+        ...(Object.values(run.status).includes('pending') ? ['Часть данных ещё загружается'] : [])],
+      isCurrent: function() { return ceoLive(run); }
+    });
+    return;
+  }
   if (t.closest('[data-act="refresh"]')) { ceoRefresh(); return; }
   const go = t.closest('[data-go]');
   if (!go) return;

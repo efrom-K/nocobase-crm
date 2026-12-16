@@ -233,6 +233,11 @@ function paymentStatsDashboard() {
   let range;
   let object = '';
   let showMoney = true;
+  const reportSessionToken = () => {
+    try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+  };
+  const reportToken = reportSessionToken(), reportRole = ctx?.api?.auth?.role;
+  const reportCurrent = () => Boolean(reportToken && reportToken === reportSessionToken() && reportRole === ctx?.api?.auth?.role);
 
   return function mount(panel, model) {
     const {rows, statuses, refresh, back} = model;
@@ -278,6 +283,7 @@ function paymentStatsDashboard() {
       <select aria-label="Объект" data-pay-object><option value="">Все объекты</option>${objectNames.map(name =>
         `<option value="${escape(name)}"${name === object ? ' selected' : ''}>${escape(name)}</option>`).join('')}</select>
       <button type="button" class="tk-btn" data-pay-stats-refresh>Обновить</button>
+      <button type="button" class="tk-btn" data-pay-pdf>Скачать PDF</button>
       <button type="button" class="tk-btn pri" data-pay-export${filteredRows.length ? '' : ' disabled'}>Выгрузить в Excel</button>
     </div>
     <div role="status" data-pay-report-status></div>
@@ -329,6 +335,15 @@ function paymentStatsDashboard() {
 
     panel.querySelector('[data-pay-back]').onclick = back;
     panel.querySelector('[data-pay-stats-refresh]').onclick = refresh;
+    const pdf = panel.querySelector('[data-pay-pdf]');
+    pdf.disabled = !reportCurrent();
+    pdf.addEventListener('click', () => {
+      if (reportCurrent()) crmDashboardPdf(pdf, 'payments', 'Статистика заявок на оплату', panel.querySelector('.pay-stats'), {
+        sectionSelectors: '.pay-report-card',
+        meta: ['Период подачи: ' + (report.from || 'без ограничения') + ' — ' + report.end + ' (МСК)',
+          'Объект: ' + (object || 'Все доступные объекты'), 'Графики: ' + (showMoney ? 'Сумма заявок, ₽' : 'Количество заявок')]
+      });
+    });
     panel.querySelector('[data-pay-export]').onclick = () => {
       try { crmXlsx('Статистика заявок на оплату', paymentStatsExport(report, statuses, summary)); }
       catch (error) { panel.querySelector('[data-pay-report-status]').textContent = 'Не удалось сформировать Excel.'; }

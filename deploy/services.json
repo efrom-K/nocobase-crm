@@ -63,6 +63,7 @@
       "portal.html",
       "knowledge.js",
       "contract-pdf.js",
+      "dashboard-pdf.js",
       "object-map.html",
       "package.json",
       "Dockerfile",

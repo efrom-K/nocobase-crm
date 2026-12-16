@@ -58,7 +58,7 @@ function esc(v) {
 // на вкладке «Черновики» своей таблицы нет — фильтр ставится на «Активные»
 function getActiveTable() { const t = window.__cmRegistryTableUid ? window.__cmRegistryTableUid(window.__activeRegistryTable) : window.__activeRegistryTable; return ['ozazmpm4o4v', 'formtbl000001', 'ipb7gfluldk'].indexOf(t) !== -1 ? t : 'ozazmpm4o4v'; }
 
-async function applyFilter(name) {
+async function applyFilter(name, refresh = true) {
   const uid = getActiveTable();
   const target = ctx.model.flowEngine.getModel(uid);
   if (!target || !target.resource) return;
@@ -69,7 +69,7 @@ async function applyFilter(name) {
     target.resource.removeFilterGroup('objFilter');
   }
   target.resource.setPage(1);
-  await target.resource.refresh();
+  if (refresh) await target.resource.refresh();
   const search = document.getElementById('global-search-input');
   if (search) search.value = '';
   window.__activeObjectFilter = name || '';
@@ -92,10 +92,23 @@ function paintActive() {
   });
 }
 
+const OBJ_TABLES = ['ozazmpm4o4v', 'formtbl000001', 'ipb7gfluldk'];
+function sidebarIdentity() {
+  try { return JSON.stringify([localStorage.getItem('NOCOBASE_TOKEN'), ctx.api.auth?.role]); }
+  catch (e) { return ''; }
+}
+async function refreshObjectTables(uids) {
+  const active = getActiveTable();
+  const ordered = [...new Set([active, ...uids])].filter(uid => uids.includes(uid));
+  await Promise.all(ordered.map(function(uid) {
+    const target = ctx.model.flowEngine.getModel(uid);
+    return target?.resource?.refresh();
+  }));
+}
 let initialObjectLoad = true, objectLoadSequence = 0;
 async function load() {
   if (!root || !root.isConnected) return;
-  const sequence = ++objectLoadSequence;
+  const sequence = ++objectLoadSequence, identity = sidebarIdentity();
   try {
     // число активных договоров считается вживую по rental_contracts (поле count в contract_objects больше не используется)
     const [directory, contracts] = await Promise.all([
@@ -106,7 +119,7 @@ async function load() {
         return allowed ? ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'object_name'] }) : null;
       })
     ]);
-    if (!root.isConnected || sequence !== objectLoadSequence) return;
+    if (!root.isConnected || sequence !== objectLoadSequence || identity !== sidebarIdentity()) return;
     if (!directory && !contracts) { root.innerHTML = ''; return; }
     const rows = contracts?.data?.data || contracts?.data || [];
     const counts = Object.create(null);
@@ -140,19 +153,25 @@ async function load() {
       const uid = mg ? 'formtbl000001' : 'ozazmpm4o4v';
       let tries = 0;
       const t = setInterval(function() {
+        if (!root.isConnected || identity !== sidebarIdentity()) { clearInterval(t); return; }
         const target = ctx.model.flowEngine.getModel(uid);
         if (!(target && target.resource) && ++tries <= 50) return;
         clearInterval(t);
         if (window.switchRegistryTable) window.switchRegistryTable(uid);
-        if (mk) applyKindFilter(decodeURIComponent(mk[1].replace(/\+/g, ' ')), true);
-        if (ms) applyStatusFilter(decodeURIComponent(ms[1]), !m);
-        if (mg) applyStageFilter(decodeURIComponent(mg[1]), !m);
-        if (m) applyFilter(decodeURIComponent(m[1].replace(/\+/g, ' ')));
+        // All groups land on their native resource before its one refresh.
+        if (mk) applyKindFilter(decodeURIComponent(mk[1].replace(/\+/g, ' ')), false);
+        if (ms) applyStatusFilter(decodeURIComponent(ms[1]), false);
+        if (mg) applyStageFilter(decodeURIComponent(mg[1]), false);
+        if (m) applyFilter(decodeURIComponent(m[1].replace(/\+/g, ' ')), false);
+        const affected = mk ? OBJ_TABLES : [
+          ...(ms ? ['ozazmpm4o4v'] : []), ...(mg ? ['formtbl000001'] : []), ...(m ? [uid] : [])
+        ];
+        refreshObjectTables(affected).catch(function() { /* native resource reports errors */ });
         try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ }
       }, 200);
     }
   } catch (e) {
-    if (root.isConnected && sequence === objectLoadSequence) {
+    if (root.isConnected && sequence === objectLoadSequence && identity === sidebarIdentity()) {
       root.innerHTML = '<button type="button" style="color:#c23b3b;border:0;background:none;cursor:pointer;font:inherit;">Ошибка загрузки объектов · Повторить</button>';
       root.querySelector('button').addEventListener('click', load);
     }
@@ -193,14 +212,16 @@ async function applyKindFilter(v, refresh) {
     if (!target || !target.resource) continue;
     if (f) target.resource.addFilterGroup('kindFilter', f); else target.resource.removeFilterGroup('kindFilter');
     target.resource.setPage(1);
-    if (refresh) await target.resource.refresh();
   }
+  if (refresh) await refreshObjectTables(OBJ_TABLES);
 }
 paintKinds();
 
 function doReset() {
-  if (window.__activeKindFilter) applyKindFilter('', true);
-  applyFilter('');
+  const affected = window.__activeKindFilter ? OBJ_TABLES : [getActiveTable()];
+  if (window.__activeKindFilter) applyKindFilter('', false);
+  applyFilter('', false);
+  refreshObjectTables(affected).catch(function() { /* native resource reports errors */ });
 }
 if (!window.__registryMenuResetBound) {
   window.__registryMenuResetBound = true;
@@ -249,5 +270,6 @@ async function applyExtraFilter(uid, filter, what, label, refresh) {
     const x = document.getElementById('obj-status-clear');
     if (x) x.addEventListener('click', function(e) { e.preventDefault(); applyExtraFilter(uid, null, '', '', true); });
   }
-  if (refresh) { target.resource.setPage(1); await target.resource.refresh(); }
+  target.resource.setPage(1);
+  if (refresh) await target.resource.refresh();
 }

@@ -143,3 +143,94 @@ test('unread counters only query conversations of the session member', async () 
   await assert.rejects(unread({ id: 7 }, { conversationId: 99 }), { status: 404 });
   assert.deepEqual(await unread({ id: 7 }, {}), { count: 2, hasRead: true });
 });
+
+test('conditional summary validates a newly scoped snapshot, account, session and roles', async () => {
+  const account = {id: 7, knowledgeAudiences: ['employee']};
+  let own = {id: 8, user_id: 7, conversation_id: 12, conversation: {id: 12, name: 'Group'}};
+  let message = {id: 3, conversation_id: 12, message: 'A'.repeat(1000)};
+  let queries = 0;
+  const {read} = createMessenger({
+    ApiError, q: encodeURIComponentJson,
+    list: async () => { queries++; return own ? [own] : []; },
+    nb: async () => { queries++; return message ? [message] : []; },
+  });
+  const session = 'synthetic-session-a';
+  const original = await read(account, {summaryCursor: ''}, session);
+  assert.match(original.summaryCursor, /^[a-f0-9]{64}$/);
+  const same = await read(account, {summaryCursor: original.summaryCursor}, session);
+  assert.deepEqual(same, {summaryCursor: original.summaryCursor, unchanged: true});
+  assert.equal(queries, 6);
+  assert.ok(JSON.stringify(same).length < JSON.stringify(original).length / 5);
+  for (const body of [{}, {conversationId:12, summaryCursor:original.summaryCursor}]) {
+    const legacy = await read(account, body, session);
+    assert.deepEqual(Object.keys(legacy), ['conversations','members','messages']);
+  }
+  for (const [user, token] of [[account,'synthetic-session-b'],[{...account,knowledgeAudiences:['director']},session],[{...account,id:9},session]]) {
+    const separate = await read(user, {summaryCursor: original.summaryCursor}, token);
+    assert.notEqual(separate.summaryCursor, original.summaryCursor);
+    assert.equal(separate.unchanged, undefined);
+  }
+  message = {...message, message:'edited'};
+  const edit = await read(account, {summaryCursor:original.summaryCursor}, session);
+  assert.equal(edit.messages[0].message, 'edited');
+  message = null;
+  const removed = await read(account, {summaryCursor:edit.summaryCursor}, session);
+  assert.deepEqual(removed.messages, []);
+  own = {...own,last_read_at:'2026-12-16T10:00:00Z'};
+  const receipt = await read(account, {summaryCursor:removed.summaryCursor}, session);
+  assert.equal(receipt.conversations[0].membership.last_read_at, own.last_read_at);
+  own = null;
+  const lostMembership = await read(account, {summaryCursor:receipt.summaryCursor}, session);
+  assert.deepEqual(lostMembership.conversations, []);
+  assert.deepEqual(lostMembership.members, []);
+});
+
+test('preview projection removes author expansion only when opted in; selective thread response keeps native order and membership checks', async () => {
+  const account = {id: 7, knowledgeAudiences: ['employee']};
+  const session = 'synthetic-session';
+  const date = '2026-12-16T10:00:00.000Z';
+  const messages = Array.from({length: 55}, (_,index) => ({
+    id: 100-index, conversation_id:12, author_id:7, created_at:date, message:'fixture',
+    author:{id:7,nickname:'Fixture'}, attachment:{id:4,title:'Fixture'},
+  }));
+  let memberships = [12,13];
+  let path;
+  const {read} = createMessenger({
+    ApiError,q: encodeURIComponentJson,
+    list: async (_table, params) => {
+      const filter=JSON.parse(new URLSearchParams(params).get('filter'));
+      return memberships.filter(id => !filter.conversation_id || filter.conversation_id === id)
+        .map(id => ({id:id+100,user_id:7,conversation_id:id,conversation:{id}}));
+    },
+    nb: async (_method, uri) => {
+      path=uri;
+      const params=new URLSearchParams(uri.split('?')[1]);
+      return messages.slice(0,Number(params.get('pageSize')));
+    },
+  });
+  const legacy=await read(account,{},session);
+  assert.match(path,/appends\[\]=author/);
+  const preview=await read(account,{summaryCursor:'',summaryShape:'preview-v1'},session);
+  assert.doesNotMatch(path,/appends\[\]=author/);
+  assert.match(path,/fields=id,conversation_id,author_id,message,attachment_id,created_at/);
+  assert.deepEqual(preview.messages.map(m=>m.id),legacy.messages.map(m=>m.id));
+  assert.ok(preview.messages.every(m=>m.author===null));
+  assert.equal(legacy.messages[0].author.nickname,'Fixture');
+  const short=await read(account,{conversationId:12,threadCursor:'',limit:50},session);
+  assert.match(path,/sort\[\]=-created_at&sort\[\]=-id&pageSize=50/);
+  assert.deepEqual(short.messages.map(m=>m.id),messages.slice(0,50).map(m=>m.id));
+  assert.deepEqual(await read(account,{conversationId:12,threadCursor:short.threadCursor,limit:50},session),
+    {threadCursor:short.threadCursor,unchanged:true});
+  for (const body of [{conversationId:13,threadCursor:short.threadCursor,limit:50},
+    {conversationId:12,threadCursor:short.threadCursor,limit:49},
+    {conversationId:12,threadCursor:'malformed',limit:50},
+    {conversationId:12,threadCursor:short.threadCursor,media:true,limit:50}]) {
+    const other=await read(account,body,session);
+    assert.equal(other.unchanged,undefined);
+    assert.notEqual(other.threadCursor,short.threadCursor);
+  }
+  messages[0]={...messages[0],message:'Edited'};
+  assert.equal((await read(account,{conversationId:12,threadCursor:short.threadCursor,limit:50},session)).messages[0].message,'Edited');
+  memberships = [13];
+  await assert.rejects(read(account,{conversationId:12,threadCursor:short.threadCursor,limit:50},session),{status:404});
+});

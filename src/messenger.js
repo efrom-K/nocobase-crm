@@ -216,7 +216,7 @@ const state = {
   activeConvId: null,
   listTimer: null,
   msgTimer: null,
-  lastRenderedMessageId: null,
+  thread: null,
 };
 
 function injectStyle() {
@@ -353,6 +353,7 @@ function injectStyle() {
     .msgr-att-file-size { font-size:10.5px; opacity:.75; }
     .msgr-thread { flex:1; min-height:0; overflow-y:auto; padding:18px 18px 8px; display:flex; flex-direction:column; gap:3px;
       background: repeating-linear-gradient(135deg, #f3f5f9 0 40px, #f3f5f9 40px 80px); }
+    .msgr-history-more { align-self:center; padding:6px 12px; border:1px solid #c3cad8; border-radius:8px; background:#fff; color:#1c2d58; cursor:pointer; }
     .msgr-msg-row { display:flex; margin-bottom:4px; animation: msgrFadeIn .15s ease; }
     .msgr-msg-row.own { justify-content:flex-end; }
     @keyframes msgrFadeIn { from { opacity:0; transform:translateY(4px);} to { opacity:1; transform:translateY(0);} }
@@ -509,20 +510,39 @@ function convAvatar(c, size, card) {
   return avatarHtml(c.title, c.id, size, c.is_group ? null : c.others[0] && c.others[0].user_id, card);
 }
 
-async function messengerRequest(action, params) {
+// The previous summary is local to this mounted block and token/role pair.
+let msgrSummary;
+async function messengerRequest(action, params, signal) {
+  const token = authToken();
+  const role = ctx.api.auth?.role;
+  const summary = action === 'read' && Object.keys(params).length === 0;
+  if (summary && (msgrSummary?.token !== token || msgrSummary?.role !== role)) msgrSummary = null;
+  const previous = summary ? msgrSummary : null;
+  if (summary) params = { summaryShape: 'preview-v1', summaryCursor: previous?.snapshot.summaryCursor || '' };
   const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
   const response = await fetch(base + '/messenger/' + action, {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(params)
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(params), signal: signal
   });
-  if (!response.ok) throw new Error('Не удалось выполнить действие в мессенджере');
-  return response.json();
+  if (!response.ok) { const error = new Error('Не удалось выполнить действие в мессенджере'); error.status = response.status; throw error; }
+  const data = await response.json();
+  if (!summary) return data;
+  if (token !== authToken() || role !== ctx.api.auth?.role) throw new Error('Сеанс мессенджера изменился');
+  if (data.unchanged === true) {
+    if (!previous || previous.snapshot.summaryCursor !== data.summaryCursor) throw new Error('Не удалось обновить список диалогов');
+    return previous.snapshot;
+  }
+  // Old servers return the full snapshot without a validator.
+  msgrSummary = data.summaryCursor ? { token, role, snapshot: data } : null;
+  return data;
 }
 
-async function loadMyConversations() {
+async function loadMyConversations(initial) {
   const meId = state.currentUser.id;
-  const { conversations, members: allMembers, messages: msgs } = await messengerRequest('read', {});
+  const snapshot = await (initial || messengerRequest('read', {}));
+  if (state.loadedSummary === snapshot) return false;
+  const { conversations, members: allMembers, messages: msgs } = snapshot;
 
   const lastReadByConv = new Map(conversations.map(function (c) {
     const mem = c.membership;
@@ -572,6 +592,8 @@ async function loadMyConversations() {
     const tb = b.lastMessage ? new Date(b.lastMessage.created_at).getTime() : 0;
     return tb - ta;
   });
+  state.loadedSummary = snapshot;
+  return true;
 }
 
 function closeFolderMenu() {
@@ -688,15 +710,16 @@ function renderConvList(root, filterText) {
     items = items.filter(function (c) { return c.title.toLowerCase().indexOf(filterText.toLowerCase()) !== -1; });
   }
   if (!items.length) {
-    listEl.innerHTML = '<div class="msgr-empty">' + (state.conversations.length ? 'Нет чатов в этой папке' : 'Нет бесед. Нажмите «+», чтобы начать переписку.') + '</div>';
+    const html = '<div class="msgr-empty">' + (state.conversations.length ? 'Нет чатов в этой папке' : 'Нет бесед. Нажмите «+», чтобы начать переписку.') + '</div>';
+    if (listEl.__msgrRendered !== html) { listEl.innerHTML = html; listEl.__msgrRendered = html; listEl.__msgrNodes?.clear(); }
     return;
   }
-  listEl.innerHTML = items.map(function (c) {
+  function rowHtml(c) {
     const preview = c.lastMessage
       ? ((c.lastMessage.author_id === state.currentUser.id ? 'Вы: ' : '') + esc(msgPreview(c.lastMessage.message).slice(0, 42)))
       : 'Нет сообщений';
     const time = c.lastMessage ? fmtTime(c.lastMessage.created_at) : '';
-    return '<div class="msgr-conv-item" data-id="' + c.id + '">' +
+    return '<div class="msgr-conv-item" role="group" tabindex="0" aria-label="' + esc(c.title) + '" data-id="' + c.id + '">' +
       convAvatar(c, 46) +
       '<div class="msgr-conv-meta">' +
         '<div class="msgr-conv-top"><span class="msgr-conv-name">' + esc(c.title) + statusText(c) + '</span><span class="msgr-conv-time">' + time + '</span></div>' +
@@ -706,27 +729,61 @@ function renderConvList(root, filterText) {
       '</div>' +
       '<button type="button" class="msgr-kebab" data-kebab="' + c.id + '" aria-label="Папки беседы">&#8942;</button>' +
     '</div>';
-  }).join('');
-  listEl.querySelectorAll('.msgr-conv-item').forEach(function (el) {
-    el.addEventListener('click', function (e) {
-      if (e.target.closest('.msgr-kebab')) return;
-      openChatWindow(root, Number(el.getAttribute('data-id')));
+  }
+  if (listEl.__msgrRendered !== null) {
+    listEl.replaceChildren();
+    listEl.__msgrRendered = null;
+  }
+  const known = listEl.__msgrNodes || (listEl.__msgrNodes = new Map());
+  const ids = new Set(items.map(function (c) { return c.id; }));
+  for (const [id, row] of known) {
+    if (!ids.has(id)) { row.node.remove(); known.delete(id); }
+  }
+  let before = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const conv = items[i], html = rowHtml(conv);
+    let entry = known.get(conv.id);
+    let focusItem = false, focusFolder = false;
+    if (!entry || entry.html !== html) {
+      focusItem = entry?.node === document.activeElement;
+      focusFolder = entry?.node.querySelector('.msgr-kebab') === document.activeElement;
+      const box = document.createElement('div');
+      box.innerHTML = html;
+      entry?.node.remove();
+      entry = { node: box.firstElementChild, html: html };
+      known.set(conv.id, entry);
+    }
+    if (entry.node.parentNode !== listEl || entry.node.nextSibling !== before) listEl.insertBefore(entry.node, before);
+    if (focusItem) entry.node.focus({ preventScroll: true });
+    if (focusFolder) entry.node.querySelector('.msgr-kebab')?.focus({ preventScroll: true });
+    before = entry.node;
+  }
+  if (!listEl.__msgrBound) {
+    listEl.__msgrBound = true;
+    listEl.addEventListener('click', function (e) {
+      const folder = e.target.closest('.msgr-kebab');
+      if (folder) { e.stopPropagation(); openFolderMenu(root, folder, Number(folder.getAttribute('data-kebab'))); return; }
+      const row = e.target.closest('.msgr-conv-item');
+      if (row) openChatWindow(root, Number(row.getAttribute('data-id')));
     });
-  });
-  listEl.querySelectorAll('.msgr-kebab').forEach(function (el) {
-    el.addEventListener('click', function (e) {
-      e.stopPropagation();
-      openFolderMenu(root, el, Number(el.getAttribute('data-kebab')));
+    listEl.addEventListener('keydown', function (e) {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.msgr-conv-item')) {
+        e.preventDefault();
+        openChatWindow(root, Number(e.target.getAttribute('data-id')));
+      }
     });
-  });
+  }
 }
 
-async function markRead(conv, lastMessage, receivedBefore) {
+async function markRead(conv, lastMessage, receivedBefore, current) {
+  const credential = authToken();
   try {
+    if (!current()) return;
     // Метка начала загрузки учитывает сообщения БД с точностью выше миллисекунд.
     const readAt = lastMessage && new Date(Math.max(receivedBefore, Date.parse(lastMessage.created_at) || 0)).toISOString();
     if (readAt && Date.parse(readAt) > (Date.parse(conv.lastReadAt) || 0)) {
       await messengerRequest('mark-read', { conversationId: conv.id, readAt });
+      if (!current()) return;
       conv.lastReadAt = readAt;
     }
     conv.unread = 0;
@@ -740,24 +797,38 @@ async function markRead(conv, lastMessage, receivedBefore) {
     }));
     const response = await fetch('/api/notificationInAppMessages:updateMyOwn?filter=' + filter, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'read' })
     });
-    if (response.ok) window.crmDismissReadChatPopups?.(conv.id, receivedBefore);
+    if (response.ok && current()) window.crmDismissReadChatPopups?.(conv.id, receivedBefore);
   } catch (e) {}
 }
 
 function closeChatWindow(immediate) {
   if (state.msgTimer) { clearInterval(state.msgTimer); state.msgTimer = null; }
+  const previous = state.thread;
+  state.thread = null;
+  if (previous) {
+    previous.stop?.();
+    if (state.player && previous.win.contains(state.player.el)) {
+      state.player.a.pause(); state.player = null;
+    }
+  }
+  const previousId = state.activeConvId;
   state.activeConvId = null;
-  state.lastRenderedMessageId = null;
   const mask = document.getElementById('msgr-chat-mask');
   const win = document.getElementById('msgr-chat-window');
   if (!mask || !win) return;
   if (immediate === true) { mask.remove(); win.remove(); return; }
   mask.classList.remove('open');
   win.classList.remove('open');
-  setTimeout(function () { if (mask.parentNode) mask.remove(); if (win.parentNode) win.remove(); }, 220);
+  const restoreFocus = win.contains(document.activeElement);
+  setTimeout(function () {
+    if (mask.parentNode) mask.remove();
+    if (win.parentNode) win.remove();
+    if (restoreFocus && state.activeConvId === null && document.activeElement === document.body && previousId != null)
+      state.rootEl?.querySelector('.msgr-conv-item[data-id="' + previousId + '"]')?.focus({ preventScroll: true });
+  }, 220);
 }
 
 async function openChatWindow(rootPage, convId) {
@@ -765,8 +836,6 @@ async function openChatWindow(rootPage, convId) {
   if (!conv || state.activeConvId === convId) return;
   if (state.activeConvId !== null) closeChatWindow(true);
   state.activeConvId = convId;
-  state.lastRenderedMessageId = null;
-
   const mask = document.createElement('div');
   mask.className = 'msgr-modal-mask';
   mask.id = 'msgr-chat-mask';
@@ -799,6 +868,7 @@ async function openChatWindow(rootPage, convId) {
 
   document.body.appendChild(mask);
   document.body.appendChild(win);
+  const lease = installMsgrThread(rootPage, win, convId);
   setTimeout(function () { mask.classList.add('open'); win.classList.add('open'); }, 20);
 
   mask.addEventListener('click', closeChatWindow);
@@ -824,8 +894,12 @@ async function openChatWindow(rootPage, convId) {
   sendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); });
   // клавиатура открылась / закрылась — переписка остаётся прижатой к последнему сообщению
   if (window.visualViewport) {
-    const keep = function () { const t = document.getElementById('msgr-thread'); if (!document.getElementById('msgr-chat-window')) { window.visualViewport.removeEventListener('resize', keep); return; } if (t) t.scrollTop = t.scrollHeight; };
+    const keep = function () {
+      const t = win.querySelector('#msgr-thread');
+      if (lease.current() && t) t.scrollTop = t.scrollHeight;
+    };
     window.visualViewport.addEventListener('resize', keep);
+    lease.cleanup.push(function () { window.visualViewport.removeEventListener('resize', keep); });
   }
   textarea.addEventListener('input', function () {
     textarea.style.height = '';
@@ -846,55 +920,185 @@ async function openChatWindow(rootPage, convId) {
     }
   });
 
-  await loadAndRenderMessages(win, convId);
-  if (state.activeConvId !== convId || !win.isConnected) return;
-  renderConvList(rootPage, currentSearchValue(rootPage));
-
-  state.msgTimer = setInterval(function () {
-    if (state.activeConvId === convId && document.getElementById('msgr-chat-window')) {
-      if (nbSessionAlive() && !document.hidden) loadAndRenderMessages(win, convId, true);
-    } else if (state.msgTimer) {
-      clearInterval(state.msgTimer); state.msgTimer = null;
-    }
-  }, 3000);
+  await loadAndRenderMessages(win, convId, 'initial');
+  if (lease.current()) renderConvList(rootPage, currentSearchValue(rootPage));
 }
 
-async function loadAndRenderMessages(win, convId, isPoll) {
-  const receivedBefore = Date.now();
-  const { messages, members } = await messengerRequest('read', { conversationId: convId });
-  const msgs = messages.reverse();
-  const lastMessage = msgs[msgs.length - 1];
-  let readAt = 0;
-  members.forEach(function (member) {
-    if (member.user_id !== state.currentUser.id && member.last_read_at) {
-      readAt = Math.max(readAt, new Date(member.last_read_at).getTime());
-    }
-  });
-  if (state.activeConvId !== convId || !win.isConnected) return;
-  state.readAt = readAt;
-  if (isPoll && lastMessage?.id === state.lastRenderedMessageId) {
-    const th = win.querySelector('#msgr-thread');
-    if (th) th.querySelectorAll('.msgr-ticks[data-ts]').forEach(function (t) { const rd = Number(t.getAttribute('data-ts')) <= readAt; t.classList.toggle('read', rd); t.title = rd ? 'Прочитано' : 'Отправлено'; });
-    return;
-  }
-  state.lastRenderedMessageId = lastMessage?.id;
-
+const MSGR_THREAD_PAGE = 48;
+const MSGR_THREAD_MAX = 500;
+const msgrThreadCache = new Map();
+let msgrThreadScope = null;
+function msgrScope() { return JSON.stringify([authToken(), ctx.api.auth?.role || '', state.currentUser?.id]); }
+function resetMsgrThreadScope() {
+  const key = msgrScope();
+  if (key !== msgrThreadScope) { msgrThreadCache.clear(); msgrThreadScope = key; }
+  return key;
+}
+function installMsgrThread(rootPage, win, convId) {
+  const scope = resetMsgrThreadScope(), path = location.pathname;
   const thread = win.querySelector('#msgr-thread');
-  if (!thread) return;
-  const wasAtBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 40;
+  const more = document.createElement('button');
+  more.type = 'button'; more.className = 'msgr-history-more'; more.textContent = 'Показать более ранние сообщения';
+  const notice = document.createElement('div');
+  notice.className = 'msgr-empty'; notice.setAttribute('role', 'status');
+  const lease = { win: win, scope: scope, limit: MSGR_THREAD_PAGE, cleanup: [], nodes: new Map(),
+    byId: new Map(), time: 0, current: function () {
+      return state.thread === lease && state.activeConvId === convId && win.isConnected && rootPage.isConnected &&
+        location.pathname === path && nbSessionAlive() && resetMsgrThreadScope() === scope;
+    } };
+  state.thread = lease;
+  function tick() {
+    if (!lease.current()) { if (state.thread === lease) closeChatWindow(true); return; }
+    if (!document.hidden && !lease.blocked) loadAndRenderMessages(win, convId, true);
+  }
+  const timer = setInterval(tick, 3000);
+  lease.stop = function () {
+    clearInterval(timer);
+    lease.controller?.abort();
+    document.removeEventListener('visibilitychange', tick);
+    window.removeEventListener('popstate', tick);
+    window.removeEventListener('storage', tick);
+    lease.cleanup.splice(0).forEach(function (fn) { fn(); });
+    lease.nodes.clear(); lease.byId.clear();
+  };
+  document.addEventListener('visibilitychange', tick);
+  window.addEventListener('popstate', tick);
+  window.addEventListener('storage', tick);
+  more.onclick = function () {
+    lease.limit = Math.min(MSGR_THREAD_MAX, lease.limit + MSGR_THREAD_PAGE);
+    more.disabled = true;
+    loadAndRenderMessages(win, convId, 'older');
+  };
+  notice.onclick = function (e) {
+    if (e.target.closest('button')) loadAndRenderMessages(win, convId, 'retry');
+  };
+  thread.addEventListener('click', function (e) {
+    const row = e.target.closest('[data-message]');
+    if (!row) return;
+    if (e.target.closest('[data-actions]')) {
+      const item = lease.byId.get(row.getAttribute('data-message'));
+      if (item) openMessageActions(win, item);
+    }
+    const quote = e.target.closest('[data-quote]');
+    if (!quote) return;
+    const id = quote.getAttribute('data-quote');
+    function jump() {
+      const original = lease.nodes.get(id)?.node;
+      if (!lease.current() || !original) return;
+      original.scrollIntoView({ block: 'center' });
+      original.querySelector('[data-actions]')?.focus({ preventScroll: true });
+      original.classList.add('msgr-message-highlight');
+      setTimeout(function () { original.classList.remove('msgr-message-highlight'); }, 1400);
+    }
+    if (!lease.nodes.has(id) && lease.limit < MSGR_THREAD_MAX) {
+      lease.limit = MSGR_THREAD_MAX;
+      loadAndRenderMessages(win, convId, 'older').then(jump);
+    } else jump();
+  });
+  lease.thread = thread; lease.more = more; lease.notice = notice;
+  return lease;
+}
+function loadAndRenderMessages(win, convId, mode) {
+  const lease = state.thread;
+  if (!lease || lease.win !== win || !lease.current() || document.hidden) return Promise.resolve();
+  if (lease.request) {
+    if (mode === true) return lease.request;
+    if (mode === 'older' || !lease.queued) lease.queued = mode || 'manual';
+    if (!lease.trailing) lease.trailing = lease.request.then(function () {
+      const next = lease.queued;
+      lease.trailing = lease.queued = null;
+      if (lease.current()) return loadAndRenderMessages(win, convId, next);
+    });
+    return lease.trailing;
+  }
+  const limit = lease.limit, receivedBefore = Date.now();
+  const controller = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+  lease.controller = controller;
+  const task = (async function () {
+    try {
+      // Keep at most four small exact snapshots within this mounted authenticated page;
+      // returning to a thread always reauthorizes before rendering any content.
+      const saved = limit === MSGR_THREAD_PAGE ? msgrThreadCache.get(convId) : null;
+      const previous = lease.snapshotLimit === limit ? lease.snapshot : saved;
+      let snapshot = await messengerRequest('read', { conversationId: convId, limit: limit,
+        threadCursor: previous?.threadCursor || '' }, controller?.signal);
+      if (!lease.current() || document.hidden) return;
+      if (snapshot.unchanged === true) {
+        if (!previous || previous.threadCursor !== snapshot.threadCursor) throw Error('Не удалось подтвердить переписку');
+        snapshot = previous;
+      }
+      if (!Array.isArray(snapshot.messages) || !Array.isArray(snapshot.members)) throw Error('Не удалось прочитать переписку');
+      lease.snapshot = snapshot; lease.snapshotLimit = limit;
+      if (limit === MSGR_THREAD_PAGE && snapshot.threadCursor) {
+        msgrThreadCache.delete(convId);
+        msgrThreadCache.set(convId, snapshot);
+        if (msgrThreadCache.size > 4) msgrThreadCache.delete(msgrThreadCache.keys().next().value);
+      }
+      lease.notice.remove();
+      const lastMessage = snapshot.messages[0];
+      const firstPaint = !lease.painted;
+      if (firstPaint || snapshot !== lease.painted || limit !== lease.paintedLimit) {
+        paintThreadSnapshot(lease, convId, snapshot, limit, mode);
+        lease.painted = snapshot; lease.paintedLimit = limit;
+      }
+      const conv = state.conversations.find(function (c) { return c.id === convId; });
+      const hasNewUnread = snapshot.messages.some(function (m) {
+        return m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv?.lastReadAt) || 0);
+      });
+      if (conv && lease.current() && !document.hidden && (firstPaint || (hasNewUnread && mode !== 'older')))
+        await markRead(conv, lastMessage, receivedBefore, lease.current);
+    } catch (e) {
+      if (!lease.current()) return;
+      if (e.status === 401 || e.status === 403 || e.status === 404) {
+        msgrThreadCache.delete(convId);
+        lease.blocked = true;
+        if (state.player && lease.win.contains(state.player.el)) {
+          state.player.a.pause(); state.player = null;
+        }
+        lease.win.querySelectorAll('.msgr-composer button, .msgr-composer textarea').forEach(function (el) { el.disabled = true; });
+        lease.snapshot = lease.painted = null;
+        lease.nodes.clear(); lease.byId.clear();
+        lease.thread.replaceChildren();
+        lease.notice.textContent = 'Переписка недоступна.';
+      } else {
+        lease.notice.innerHTML = 'Не удалось обновить переписку. <button type="button" class="msgr-history-more">Повторить</button>';
+      }
+      lease.thread.querySelector('.msgr-empty:not([data-ui-state])')?.remove();
+      lease.notice.setAttribute('data-ui-state', '');
+      lease.thread.prepend(lease.notice);
+    } finally {
+      if (lease.current()) lease.more.disabled = false;
+    }
+  })().finally(function () { if (lease.request === task) lease.request = null; });
+  lease.request = task;
+  return task;
+}
+
+function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
+  const thread = lease.thread;
+  const msgs = snapshot.messages.slice().reverse();
+  const firstPaint = !lease.painted;
+  const oldHeight = thread.scrollHeight, oldTop = thread.scrollTop;
+  const wasAtBottom = oldTop + thread.clientHeight >= oldHeight - 40;
   const conv = state.conversations.find(function (c) { return c.id === convId; });
   const showAuthor = conv && conv.is_group;
+  const me = state.currentUser.id;
+  const readAt = snapshot.members.reduce(function (max, member) {
+    return member.user_id === me ? max : Math.max(max, Date.parse(member.last_read_at) || 0);
+  }, 0);
 
   const byId = new Map(msgs.map(function (m) { return [String(m.id), m]; }));
-  thread.innerHTML = msgs.map(function (m) {
-    const own = m.author_id === state.currentUser.id;
+  function messageHtml(m) {
+    const own = m.author_id === me;
     const meta = messageMeta(m.message);
     const quoted = byId.get(meta.reply);
     const attributions =
       (meta.forward ? '<div class="msgr-forward-label">Переслано от ' + esc(meta.forward) + '</div>' : '') +
       (meta.reply ? (quoted
         ? '<button type="button" class="msgr-quote" data-quote="' + meta.reply + '">' + esc(quoteLabel(quoted)) + '</button>'
-        : '<div class="msgr-quote">Исходное сообщение недоступно</div>') : '');
+        : (msgs.length >= limit && limit < MSGR_THREAD_MAX
+          ? '<button type="button" class="msgr-quote" data-quote="' + meta.reply + '">Загрузить исходное сообщение</button>'
+          : '<div class="msgr-quote">Исходное сообщение недоступно</div>')) : '');
     const author = (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + attributions;
     const actions = '<button type="button" class="msgr-more" data-actions aria-label="Действия с сообщением">⋯</button>';
     const vn = noteInfo(meta.text);
@@ -935,35 +1139,55 @@ async function loadAndRenderMessages(win, convId, isPoll) {
         timeHtml(m, own) +
       '</div>' + actions +
     '</div>';
-  }).join('') || '<div class="msgr-empty">Сообщений пока нет — напишите первым</div>';
-
-  thread.onclick = function (e) {
-    const row = e.target.closest('[data-message]');
-    if (!row) return;
-    if (e.target.closest('[data-actions]')) {
-      openMessageActions(win, byId.get(row.getAttribute('data-message')));
+  }
+  lease.byId = byId;
+  lease.nodes.forEach(function (entry, id) {
+    if (byId.has(id)) return;
+    if (state.player && entry.node.contains(state.player.el)) { state.player.a.pause(); state.player = null; }
+    entry.node.remove(); lease.nodes.delete(id);
+  });
+  thread.querySelectorAll(':scope > .msgr-empty').forEach(function (el) { el.remove(); });
+  let before = null;
+  const hydrated = [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i], id = String(m.id);
+    const html = messageHtml(m);
+    let entry = lease.nodes.get(id);
+    if (!entry || entry.html !== html) {
+      const box = document.createElement('div');
+      box.innerHTML = html;
+      const node = box.firstElementChild;
+      if (entry?.node.contains(state.player?.el)) {
+        state.player.a.pause(); state.player = null;
+      }
+      entry?.node.remove();
+      lease.nodes.set(id, entry = { node: node, html: html });
+      hydrated.push(node);
     }
-    const quote = e.target.closest('[data-quote]');
-    if (quote) {
-      const original = thread.querySelector('[data-message="' + quote.getAttribute('data-quote') + '"]');
-      if (!original) return;
-      original.scrollIntoView({ block: 'center' });
-      original.querySelector('[data-actions]').focus({ preventScroll: true });
-      original.classList.add('msgr-message-highlight');
-      setTimeout(function () { original.classList.remove('msgr-message-highlight'); }, 1400);
+    if (entry.node.parentNode !== thread || entry.node.nextSibling !== before) thread.insertBefore(entry.node, before);
+    before = entry.node;
+    const ticks = entry.node.querySelector('.msgr-ticks[data-ts]');
+    if (ticks) {
+      const read = Number(ticks.getAttribute('data-ts')) <= readAt;
+      if (ticks.classList.contains('read') !== read) ticks.classList.toggle('read', read);
+      const label = read ? 'Прочитано' : 'Отправлено';
+      if (ticks.title !== label) ticks.title = label;
     }
-  };
-  wireImageOpen(thread, win);
-
-  if (!isPoll || wasAtBottom) thread.scrollTop = thread.scrollHeight;
-
-  hydrateAttachments(thread);
-  wireFileOpen(thread);
-  wireNotes(thread);
-
-  if (!document.hidden && state.activeConvId === convId && conv && (!isPoll || msgs.some(function (m) {
-    return m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv.lastReadAt) || 0);
-  }))) await markRead(conv, lastMessage, receivedBefore);
+  }
+  if (!msgs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'msgr-empty'; empty.textContent = 'Сообщений пока нет — напишите первым';
+    thread.appendChild(empty);
+  }
+  if (msgs.length >= limit && limit < MSGR_THREAD_MAX) thread.prepend(lease.more); else lease.more.remove();
+  for (const node of hydrated) {
+    hydrateAttachments(node);
+    wireImageOpen(node, lease.win);
+    wireFileOpen(node);
+    wireNotes(node);
+  }
+  if (mode === 'older') thread.scrollTop = oldTop + thread.scrollHeight - oldHeight;
+  else if (firstPaint || mode === 'manual' || !mode || wasAtBottom) thread.scrollTop = thread.scrollHeight;
 }
 
 const TICK1 = '<svg width="15" height="11" viewBox="0 0 16 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3.2 3.2L11 2"/></svg>';
@@ -971,8 +1195,8 @@ const TICK2 = '<svg width="18" height="11" viewBox="0 0 19 11" fill="none" strok
 // время сообщения + у своих ✓ (отправлено) / ✓✓ (прочитано), как в Telegram
 function timeHtml(m, own) {
   if (!own) return '<span class="msgr-time">' + fmtTime(m.created_at) + '</span>';
-  const ts = new Date(m.created_at).getTime(), read = ts <= (state.readAt || 0);
-  return '<span class="msgr-time">' + fmtTime(m.created_at) + '<span class="msgr-ticks' + (read ? ' read' : '') + '" data-ts="' + ts + '" title="' + (read ? 'Прочитано' : 'Отправлено') + '">' +
+  const ts = new Date(m.created_at).getTime();
+  return '<span class="msgr-time">' + fmtTime(m.created_at) + '<span class="msgr-ticks" data-ts="' + ts + '" title="Отправлено">' +
     '<i class="t1">' + TICK1 + '</i><i class="t2">' + TICK2 + '</i></span></span>';
 }
 
@@ -1206,7 +1430,7 @@ async function sendSticker(rootPage, win, convId, path) {
   try {
     await createChatMessage(win, convId, '::sticker:' + path);
     await loadAndRenderMessages(win, convId);
-    await loadMyConversations();
+    await reloadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
   } catch (e) { /* нет прав / сеть */ }
 }
@@ -1414,7 +1638,7 @@ function attachRecorder(rootPage, win, convId) {
         const text = my.video ? '::circle:' + sec : '::voice:' + sec + ':' + peaks + (my.text.trim() ? '\n' + my.text.trim() : '');
         await createChatMessage(win, convId, text, att.id);
         await loadAndRenderMessages(win, convId);
-        await loadMyConversations();
+        await reloadMyConversations();
         renderConvList(rootPage, currentSearchValue(rootPage));
       } catch (x) { toastRec(win, 'Не удалось отправить запись'); }
       my.ui.remove();
@@ -1494,7 +1718,7 @@ function renameGroup(win, conv) {
 }
 // после переименования / смены фото: список чатов, шапка окна и панель
 async function refreshConvUi(win, convId) {
-  await loadMyConversations();
+  await reloadMyConversations();
   if (state.rootEl) renderConvList(state.rootEl, currentSearchValue(state.rootEl));
   const conv = state.conversations.find(function (c) { return c.id === convId; });
   if (!conv) return;
@@ -1518,7 +1742,7 @@ async function sendFile(rootPage, win, convId, file) {
     await createChatMessage(win, convId, caption, att.id);
     textarea.value = ''; textarea.style.height = '';
     await loadAndRenderMessages(win, convId);
-    await loadMyConversations();
+    await reloadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
   } catch (e) {
     toastRec(win, 'Не удалось отправить файл');
@@ -1539,7 +1763,7 @@ async function sendMessage(rootPage, win, convId) {
     textarea.value = '';
     textarea.style.height = '';
     await loadAndRenderMessages(win, convId);
-    await loadMyConversations();
+    await reloadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
   } catch (e) {
   } finally {
@@ -1602,7 +1826,7 @@ function openNewChatModal(root) {
     try {
       const convId = await getOrCreateConversation(checked, groupNameInput.value.trim());
       closeNewChatModal();
-      await loadMyConversations();
+      await reloadMyConversations();
       renderConvList(root, '');
       await openChatWindow(root, convId);
     } catch (e) {
@@ -1665,7 +1889,7 @@ function openAddMemberModal(convId) {
     try {
       await messengerRequest('members', { conversationId: convId, userIds: checked });
       closeAddMemberModal();
-      await loadMyConversations();
+      await reloadMyConversations();
       renderConvList(root, currentSearchValue(root));
       const win = document.getElementById('msgr-chat-window');
       if (win) {
@@ -1700,10 +1924,69 @@ async function getOrCreateConversation(otherUserIds, groupName) {
   return convId;
 }
 
+// Keep user-triggered refreshes fresh after mutations, without overlapping the
+// background list read. The separate message/thread polling is unchanged.
+let msgrListTail = Promise.resolve();
+let msgrListQueued = 0;
+function reloadMyConversations() {
+  const scope = msgrScope();
+  msgrListQueued++;
+  const done = msgrListTail.then(async function () {
+    if (!authToken() || scope !== msgrScope()) return;
+    return loadMyConversations();
+  }).finally(function () { msgrListQueued--; });
+  msgrListTail = done.catch(function () {});
+  return done;
+}
+
 async function refreshLoop(root) {
-  await loadMyConversations();
-  renderConvList(root, currentSearchValue(root));
+  const scope = msgrScope(), path = location.pathname;
+  const changed = await reloadMyConversations();
+  if (!root.isConnected || location.pathname !== path || !authToken() || scope !== msgrScope()) return;
+  if (changed !== false) renderConvList(root, currentSearchValue(root));
   openLinkedConversation(root);
+}
+
+function installMsgrListRefresh(root) {
+  window.__msgrStopListRefresh?.();
+  const token = authToken();
+  const role = ctx.api.auth?.role, path = location.pathname;
+  function active() {
+    return root.isConnected && location.pathname === path && nbSessionAlive() && token === authToken() && role === ctx.api.auth?.role;
+  }
+  function tick() {
+    if (!active()) {
+      if (root.isConnected && location.pathname === path && (token !== authToken() || role !== ctx.api.auth?.role)) {
+        msgrThreadCache.clear(); msgrSummary = null;
+        state.conversations = []; state.users = []; state.folders = []; state.loadedSummary = null;
+        closeChatWindow(true);
+        const list = root.querySelector('#msgr-conv-list');
+        if (list) list.textContent = 'Сеанс изменился. Откройте мессенджер заново.';
+        const folders = root.querySelector('#msgr-folders');
+        if (folders) folders.replaceChildren();
+      }
+      return stop();
+    }
+    if (document.hidden || msgrListQueued) return;
+    refreshLoop(root).catch(function () { /* retry on next visible poll */ });
+  }
+  function paintProfile() {
+    if (active()) renderConvList(root, currentSearchValue(root));
+  }
+  const timer = setInterval(tick, 4000);
+  function stop() {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', tick);
+    window.removeEventListener('storage', tick);
+    window.removeEventListener('popstate', tick);
+    window.removeEventListener('crm-profiles', paintProfile);
+    if (window.__msgrStopListRefresh === stop) delete window.__msgrStopListRefresh;
+  }
+  document.addEventListener('visibilitychange', tick);
+  window.addEventListener('storage', tick);
+  window.addEventListener('popstate', tick);
+  window.addEventListener('crm-profiles', paintProfile);
+  window.__msgrStopListRefresh = stop;
 }
 
 function fileSvg() {
@@ -1754,7 +2037,7 @@ async function deleteConversation(conv, box) {
     return;
   }
   closeChatWindow();
-  await loadMyConversations();
+  await reloadMyConversations();
   renderConvList(root, currentSearchValue(root));
 }
 
@@ -1890,9 +2173,17 @@ root.querySelector('#msgr-search-input').addEventListener('input', function (e) 
   renderConvList(root, e.target.value);
 });
 
+const bootToken = authToken(), bootRole = ctx.api.auth?.role, mountedPath = location.pathname;
+const bootCurrent = function () {
+  return root.isConnected && location.pathname === mountedPath && bootToken && authToken() === bootToken && ctx.api.auth?.role === bootRole;
+};
+if (!bootToken) { root.querySelector('#msgr-conv-list').textContent = 'Войдите, чтобы открыть мессенджер.'; return; }
+const bootSetup = messengerRequest('setup', {}).then(function (value) { return { value: value }; }, function () { return {}; });
+const bootSummary = messengerRequest('read', {}).then(function (value) { return { value: value }; }, function () { return {}; });
 try {
   const res = await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + authToken() } });
   const data = await res.json();
+  if (!bootCurrent()) return;
   state.currentUser = data && data.data;
   if (state.currentUser) { const rn = (state.currentUser.roles || []).map(function (r) { return r.name; }); state.currentUser.__isAdmin = rn.indexOf('admin') !== -1 || rn.indexOf('root') !== -1; }
 } catch (e) {}
@@ -1905,11 +2196,14 @@ if (!state.currentUser) {
 window.__msgrSendDm = async function (userId, text) {
   const convId = await getOrCreateConversation([userId]);
   await messengerRequest('send', { conversationId: convId, message: text });
-  await loadMyConversations();
+  await reloadMyConversations();
   if (root.isConnected) renderConvList(root, currentSearchValue(root));
 };
 
-const setup = await messengerRequest('setup', {});
+const bootData = await bootSetup;
+if (!bootCurrent()) return;
+const setup = bootData.value;
+if (!setup) { root.querySelector('#msgr-conv-list').textContent = 'Не удалось загрузить мессенджер. Обновите страницу.'; return; }
 if (setup.enabled === false) {
   root.innerHTML = '<div class="msgr-empty">Мессенджер доступен сотрудникам компании.</div>';
   return;
@@ -1918,17 +2212,29 @@ if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-sto
 state.users = setup.users;
 state.folders = setup.folders;
 renderFolders(root);
-await loadMyConversations();
-renderConvList(root, '');
+const firstSummary = await bootSummary;
+if (!bootCurrent()) return;
+if (firstSummary.value) {
+  await loadMyConversations(Promise.resolve(firstSummary.value));
+  if (!bootCurrent()) return;
+  renderConvList(root, currentSearchValue(root));
+} else {
+  const list = root.querySelector('#msgr-conv-list');
+  list.innerHTML = '<div class="msgr-empty">Не удалось загрузить список бесед. <button type="button" class="msgr-history-more">Повторить</button></div>';
+  list.querySelector('button').onclick = function () { refreshLoop(root).catch(function () {}); };
+}
 // фото и статусы приходят из профилей позже первой отрисовки
-window.addEventListener('crm-profiles', function () { if (root.isConnected) renderConvList(root, currentSearchValue(root)); });
-
-if (window.__msgrListTimer) clearInterval(window.__msgrListTimer);
-window.__msgrListTimer = setInterval(function () { if (nbSessionAlive()) refreshLoop(root); }, 4000);
+installMsgrListRefresh(root);
 
 upsertPresence();
 if (window.__msgrPresenceTimer) clearInterval(window.__msgrPresenceTimer);
-window.__msgrPresenceTimer = setInterval(function () { if (nbSessionAlive()) upsertPresence(); }, 20000);
+const presence = setInterval(function () {
+  if (!bootCurrent() || location.pathname !== mountedPath) {
+    clearInterval(presence);
+    if (window.__msgrPresenceTimer === presence) delete window.__msgrPresenceTimer;
+  } else if (!document.hidden) upsertPresence();
+}, 20000);
+window.__msgrPresenceTimer = presence;
 
 window.__msgrOpenConversation = function (convId) {
   const doOpen = function () {
@@ -1957,7 +2263,7 @@ if ((dmMatch || grpMatch) && window.__msgrLinkKey !== location.search) {
       });
       const convId = same ? same.id : await getOrCreateConversation(ids, nm);
       try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ }
-      await loadMyConversations();
+      await reloadMyConversations();
       renderConvList(root, '');
       openChatWindow(root, convId);
     } catch (e) { /* нет прав на чат */ }

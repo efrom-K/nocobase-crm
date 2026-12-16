@@ -133,15 +133,70 @@ def main():
         page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))
         page.locator(".dash-title").get_by_text("Объекты аренды",exact=True).wait_for()
         page.locator('[data-act="kindsel"]').select_option('Помещение')
-        download(page,c,e,'[data-act="pdf"]','company','company',['Помещения','Fixture A'])
+        calls=page.evaluate("fixture.calls.length")
+        report=download(page,c,e,'[data-act="pdf"]','company','company',['Помещения','Fixture A','Fixture B','Сравнение объектов','Общие итоги'],['Synthetic Tenant','Synthetic participant'])
+        assert page.evaluate("fixture.calls.length")==calls
+        assert {s.get('object') for s in report['sections'] if s.get('object')}=={'Fixture A','Fixture B','Fixture Bulk'}
+        assert any(s.get('kind')=='bars' and s.get('object')=='Fixture A' for s in report['sections'])
+        compare=next(s for s in report['sections'] if s['title']=='Сравнение объектов')
+        assert {row[0] for row in compare['rows']}=={'Fixture A','Fixture B','Fixture Bulk'}
+        first=subprocess.check_output(['pdftotext','-f','1','-l','1',str(OUT/'company.pdf'),'-'],text=True)
+        assert 'Сравнение объектов' in first and 'Показатели объекта' not in first
         page.locator('[data-obj-card="Fixture A"]').click()
         page.get_by_text("Цена: S-2",exact=False).wait_for()
-        download(page,c,e,'[data-act="pdf"]','company-object','company',['Объект: Fixture A','Synthetic Tenant 2'],['Synthetic Tenant 1 ·','изменить','открыть договор'])
+        report=download(page,c,e,'[data-act="pdf"]','company-object','company',['Объект: Fixture A','Synthetic Tenant 2'],['Synthetic Tenant 1 ·','изменить','открыть договор'])
+        assert all(s.get('object')=='Fixture A' for s in report['sections'])
         page.get_by_text("← Все объекты",exact=True).click()
         page.get_by_text("Планирование",exact=True).click()
         page.get_by_role('button',name='Выгрузить в Excel').wait_for()
         page.locator('[data-obj="Fixture Bulk"]').click()
-        download(page,c,e,'[data-act="pdf"]','company-planning-long','company',['Период:','Synthetic Tenant 240'])
+        calls=page.evaluate("fixture.calls.length")
+        report=download(page,c,e,'[data-act="pdf"]','company-planning-long','company',['Период:','Synthetic Tenant 240','Сравнение объектов'],['S-1 · Synthetic Tenant','S-2 · Synthetic Tenant','Synthetic participant'])
+        assert page.evaluate("fixture.calls.length")==calls
+        assert [s.get('object') for s in report['sections'] if s['title']=='Начисления по договорам']==['Fixture Bulk']
+        pages=subprocess.check_output(['pdftotext','-layout',str(OUT/'company-planning-long.pdf'),'-'],text=True).split(chr(12))
+        bulk=[pg for pg in pages if 'Synthetic Tenant' in pg]
+        assert len(bulk)>3 and all('Объект · Fixture Bulk' in pg and 'Договор' in pg for pg in bulk)
+        page.evaluate("ctx.api.auth.role='unrelated-role'")
+        page.locator('[data-act="pdf"]').click()
+        page.wait_for_timeout(100)
+        assert len(c)==3
+        page.close()
+
+        page,c,e=page_for(browser)
+        alt=COMPANY_FIXTURE.replace("object_kind: 'Помещение', tenant_name:", "object_kind: i === 0 ? 'Машино-место' : 'Помещение', tenant_name:")
+        page.evaluate(alt)
+        page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))
+        page.locator('.dash-title').get_by_text('Объекты аренды',exact=True).wait_for()
+        page.locator('[data-act="kindsel"]').select_option('Машино-место')
+        report=download(page,c,e,'[data-act="pdf"]','company-filtered','company',['Машино-места','Fixture B'],['Fixture A','Fixture Bulk'])
+        assert {s.get('object') for s in report['sections'] if s.get('object')} == {'Fixture B'}
+        page.locator('[data-act="kindsel"]').select_option('Земельный участок')
+        report=download(page,c,e,'[data-act="pdf"]','company-empty','company',['Договоров пока нет'],['Fixture A','Fixture B','Fixture Bulk'])
+        assert not any(s.get('object') for s in report['sections'])
+        page.close()
+
+        page,c,e=page_for(browser)
+        large=COMPANY_FIXTURE.replace("i === 1 ? 'Fixture A' : i === 0 ? 'Fixture B' : 'Fixture Bulk'", "'Пилотный объект ' + (i%12+1)")
+        from re import sub
+        large=sub(r"(coll === 'contract_objects' \? )\[[^\n]+\]", r"\1Array.from({length:12},(_,i)=>({id:i+1,name:'Пилотный объект '+(i+1),total_area:2400}))",large)
+        large=large.replace("object_name:'Fixture A'", "object_name:'Пилотный объект 1'").replace("object_name:'Fixture B'", "object_name:'Пилотный объект 2'")
+        page.evaluate(large)
+        page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))
+        page.locator('.dash-title').get_by_text('Объекты аренды',exact=True).wait_for()
+        assert page.locator('.dash-obj').count()==12
+        calls=page.evaluate("fixture.calls.length")
+        report=download(page,c,e,'[data-act="pdf"]','company-12-objects','company',['Пилотный объект 12','Сравнение объектов'])
+        assert len(report['sections'])>30 and len({s['object'] for s in report['sections'] if s.get('object')})==12
+        assert page.evaluate("fixture.calls.length")==calls
+        page.close()
+
+        page,c,e=page_for(browser)
+        page.evaluate(COMPANY_FIXTURE)
+        page.evaluate("fixture.deny='rental_contracts'")
+        page.add_script_tag(content=HELPER+js('_crm-plan.js')+js('dashboard.js'))
+        page.wait_for_function("document.querySelector('#fixture-root').innerText.includes('недоступ') || document.querySelector('#fixture-root').innerText.includes('доступа')")
+        assert page.locator('[data-act="pdf"]').count()==0 and not c
         page.close()
 
         page,c,e=page_for(browser)

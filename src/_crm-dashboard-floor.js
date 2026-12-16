@@ -25,6 +25,21 @@ function crmFloorMatch(request, rooms) {
   if (!request.contract_id) return [];
   return rooms.filter(function(r) { return Number(r.contract_id) === Number(request.contract_id); });
 }
+// Migration 034 scopes the object endpoint and omits the assignment IDs from
+// object_manager's field projection. Only a sole object_manager membership
+// may consume that already scoped projection without the legacy local check.
+function crmFloorObjectSelection(userId, activeRole, memberships, all) {
+  const id = Number(userId);
+  const usesManagerScope = memberships.length === 1 && memberships[0] === 'object_manager'
+    && (!activeRole || activeRole === 'object_manager');
+  const useServerResult = all || usesManagerScope;
+  return {
+    filter: useServerResult ? {} : { $or:[{ manager_user_id:id },{ senior_user_id:id }] },
+    keep: function(o) {
+      return useServerResult || Number(o.manager_user_id) === id || Number(o.senior_user_id) === id;
+    }
+  };
+}
 function crmMountFloor(mount) {
   if (!mount) return;
   const esc = crmFloorEscape;
@@ -136,10 +151,8 @@ function crmMountFloor(mount) {
     const all = scopedRoles.some(function(role) { return ['admin','root','requests_control','chief_manager','object_accountant','chief_accountant','company_director','company_director_readonly'].includes(role); });
     showMoney = scopedRoles.some(function(role) { return ['admin','root','crm_readonly','requests_control','rental_dept','legal_dept','accounting_dept','chief_manager','object_accountant','chief_accountant','company_director','company_director_readonly'].includes(role); });
     if (!(await crmCanRequest('contract_objects', 'list'))) { data = { objects:[] }; render(); return; }
-    const available = (await list('contract_objects', { sort:['name'], filter:all ? {} : { $or:[{ manager_user_id:Number(me.id) },{ senior_user_id:Number(me.id) }] } })).filter(function(o) {
-      return all || Number(o.manager_user_id) === Number(me.id) || Number(o.senior_user_id) === Number(me.id);
-    });
-    const objects = available;
+    const selection = crmFloorObjectSelection(me.id, activeRole, roles, all);
+    const objects = (await list('contract_objects', { sort:['name'], filter:selection.filter })).filter(selection.keep);
     if (!objects.length) { data = { objects:[] }; render(); return; }
     const ids = objects.map(function(o) { return o.id; }), names = objects.map(function(o) { return o.name; });
     const objectFilter = { object_id:{ $in:ids } }, nameFilter = { object_name:{ $in:names } };

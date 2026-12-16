@@ -962,9 +962,9 @@ function tkSCell(x, k) {
 function tkPdfSessionToken() {
   try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
 }
-const tkPdfToken = tkPdfSessionToken(), tkPdfRole = ctx.api.auth?.role;
+const tkPdfToken = tkPdfSessionToken(), tkPdfRole = ctx?.api?.auth?.role;
 function tkPdfCurrent() {
-  return Boolean(tkPdfToken && tkPdfToken === tkPdfSessionToken() && tkPdfRole === ctx.api.auth?.role);
+  return Boolean(tkPdfToken && tkPdfToken === tkPdfSessionToken() && tkPdfRole === ctx?.api?.auth?.role);
 }
 function tkRenderStats() {
   const st = tkStats(), a = st.all;

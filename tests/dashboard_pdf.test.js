@@ -20,6 +20,18 @@ test('rejects invalid snapshots and foreign diagram templates',()=>{
     assert.equal(validDashboardPdf({...base,template:'manager',sections:[{title:'План',rows:[],diagram}]}),false);
   assert.equal(validDashboardPdf({...base,sections:[{title:'Неравные столбцы',headers:['А'],rows:[['А','Б']]}]}),false);
 });
+test('accepts fixed report blocks and rejects foreign or unbounded vector charts', async () => {
+  const block = {template:'payments', title:'Блоки', meta:[], sections:[
+    {title:'Показатели',kind:'cards',rows:[['Заявки','12','За месяц'],['Открыто','5','Сегодня']]},
+    {title:'Суммы',kind:'bars',rows:[['Оплата','150 ₽','100%'],['На согласовании','50 ₽','33.3%']]},
+    {title:'Примечание',kind:'notes',rows:[['В утверждённом периоде']]}
+  ]};
+  assert.equal(validDashboardPdf(block),true);
+  assert.equal(validDashboardPdf({...block,template:'requests'}),false);
+  for(const width of ['-2%','200%','Infinity%','100px','1e3%'])
+    assert.equal(validDashboardPdf({...block,sections:[{title:'Проверка',kind:'bars',rows:[['Сумма','15 ₽',width]]}]}),false);
+  assert.equal((await dashboardPdf(block)).subarray(0,5).toString(),'%PDF-');
+});
 test('Cyrillic, repeated headers, long records, A4 floor and empty states render as real PDF',async()=>{
   const output=process.env.DASHBOARD_PDF_TEST_OUTPUT || fs.mkdtempSync(path.join(os.tmpdir(),'dashboard-pdf-'));
   const floor={template:'manager',title:'Управляющие',meta:['Объект: синтетический'],sections:[{title:'План этажа',headers:['№','Помещение','Статус'],rows:[['1','Комната А','Свободно'],['2','Комната Б','Сдано']],diagram:{width:200,height:100,rooms:[
@@ -63,7 +75,7 @@ test('native HTTP renderer rejects anonymous calls and reads only the caller ses
   await new Promise(resolve => reserved.close(resolve));
   const process = spawn(global.process.execPath,['server.js'],{
     cwd:path.join(__dirname,'..','requests-service'),
-    env:{PORT:String(port), NB_URL:'http://127.0.0.1:'+auth.address().port,
+    env:{NODE_PATH:global.process.env.NODE_PATH || '', PORT:String(port), NB_URL:'http://127.0.0.1:'+auth.address().port,
       NB_SERVICE_USER:'offline-unused', NB_SERVICE_PASSWORD:'offline-unused',
       CONTRACT_PDF_BRAND_DIR:global.process.env.CONTRACT_PDF_BRAND_DIR},
     stdio:['ignore','pipe','ignore']

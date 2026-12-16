@@ -2,7 +2,7 @@
 // CRM rows to make a PDF or transfer DOM markup, links, or original files.
 const CRM_DASHBOARD_PDF_TEMPLATES = ['ceo','company','hr','aho','manager','it','payments','tasks','meetings','requests'];
 function crmPdfScope() {
-  try { return { token: localStorage.getItem('NOCOBASE_TOKEN'), role: ctx.api.auth?.role }; }
+  try { return { token: localStorage.getItem('NOCOBASE_TOKEN'), role: ctx?.api?.auth?.role }; }
   catch (error) { return {}; }
 }
 function crmPdfScopeMatches(a, b) { return !!a.token && a.token === b.token && a.role === b.role; }
@@ -26,7 +26,8 @@ function crmPdfText(node) {
 function crmPdfCells(parts) { return parts.map(part => String(part ?? '').trim()); }
 function crmPdfLabel(node, fallback) {
   const title = node.querySelector(':scope > [data-pdf-title], :scope > h2, :scope > h3, :scope > summary, :scope > .c-card-t, :scope > .c-alerts-t, :scope > .hr-card-t, :scope > .st-ch, :scope > .dash-card-title, :scope > .crm-dfloor-plan-title');
-  return crmPdfText(title?.querySelector('.st-ct') || title) || node.getAttribute('aria-label') || fallback;
+  const label = crmPdfText(title?.querySelector('.st-ct') || title).replace(/\s+клик\s*—\s*открыть (?:договор|карточку)\s*$/i, '');
+  return label || node.getAttribute('aria-label') || fallback;
 }
 function crmPdfTable(table, root, sectionTitle) {
   const heading = Array.from(table.querySelectorAll('thead tr')).filter(row => crmPdfVisible(row, root)).pop();
@@ -63,17 +64,21 @@ function crmPdfCapture(root, options) {
       const label = tile.querySelector('.dash-tile-label,.hr-tile-l,.st-tl,.tk-view .l,[data-pdf-label],:scope > span');
       const value = tile.querySelector('.dash-tile-value,.hr-tile-v,.st-tv,.tk-view .n,[data-pdf-value],:scope > b,:scope > strong');
       const detail = tile.querySelector('.dash-tile-note,.hr-tile-n,.st-tn,.tk-view .l:last-child,[data-pdf-note],:scope > i,:scope > small');
-      return crmPdfCells([crmPdfText(label),crmPdfText(value),crmPdfText(detail)]);
+      const valueText = crmPdfText(value);
+      return crmPdfCells([crmPdfText(label), value?.querySelector('.dash-edit') ? valueText.replace(/\s+изменить\s*$/i, '') : valueText, crmPdfText(detail)]);
     }).filter(row => row[0] && (row[1] || row[2]));
-    if (metrics.length) sections.push({ title: title, headers: ['Показатель','Значение','Пояснение'], rows: metrics });
+    if (metrics.length) sections.push({ title: title, kind: 'cards', rows: metrics });
     const details = (node.matches(lineSelector) ? [node] : Array.from(node.querySelectorAll(lineSelector))).filter(line =>
       crmPdfVisible(line, root) && !line.closest('table,' + tileSelector) &&
       (line === node || !line.parentElement.closest(lineSelector))).map(line => line.matches('.c-chip') ? crmPdfOneLine(crmPdfText(line)) : crmPdfText(line)).filter(Boolean);
-    if (details.length) sections.push({ title: metrics.length ? title + ' · подробности' : title, headers: ['Данные'], rows: details.map(line => [line]) });
-    const chart = Array.from(node.querySelectorAll('.pay-chart-label')).filter(row => crmPdfVisible(row, root)).map(row => {
-      return [crmPdfText(row.querySelector('span')), crmPdfText(row.querySelector('b'))];
-    }).filter(row => row.some(Boolean));
-    if (chart.length) sections.push({ title: title, headers: ['Категория','Значение'], rows: chart });
+    if (details.length) sections.push({ title: metrics.length ? title + ' · подробности' : title, kind: 'notes', rows: details.map(line => [line]) });
+    const chart = Array.from(node.querySelectorAll('.pay-chart-row')).filter(row => crmPdfVisible(row, root)).map(row => {
+      const label = row.querySelector('.pay-chart-label > span');
+      const value = row.querySelector('.pay-chart-label > b');
+      const width = row.querySelector('.pay-chart-bar')?.style.width || '';
+      return [crmPdfText(label), crmPdfText(value), width];
+    }).filter(row => row[0] && row[1] && /^\d+(?:\.\d+)?%$/.test(row[2]));
+    if (chart.length) sections.push({ title: title, kind: 'bars', rows: chart });
     const tables = Array.from(node.querySelectorAll('table')).filter(table => crmPdfVisible(table, root));
     tables.forEach((table,index) => {
       const name = table.getAttribute('aria-label') || (tables.length > 1 ? title + ' · таблица ' + (index + 1) : title);

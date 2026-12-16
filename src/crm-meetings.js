@@ -230,13 +230,31 @@ async function mtCreate() {
       + mtField('Окончание, МСК <i>*</i>', '<input type="time" name="end" required value="11:00">') + '</div>'
       + mtField('Место или ссылка', '<input name="place" maxlength="500" placeholder="Переговорная или ссылка на звонок">', true)
       + mtField('Повестка', '<textarea name="agenda" maxlength="8000" placeholder="Что нужно обсудить"></textarea>', true)
-      + mtField('Повтор', '<select name="repeat"><option value="no">Разово</option><option value="monthly">Каждый месяц</option></select>')
+      + mtField('Повтор', '<select name="repeat"><option value="no">Разово</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option><option value="biweekly">Раз в две недели</option><option value="monthly">Каждый месяц</option><option value="quarterly">Каждый квартал</option></select>')
       + mtField('Количество встреч', '<input name="months" type="number" min="2" max="24" value="6">', false, ' data-repeat-count hidden')
       + '<fieldset class="tk-card-section full"><legend>Участники <span data-mt-count class="tk-hint">0 выбрано</span></legend>'
-      + mtField('Поиск по имени', '<input type="search" data-person-search placeholder="Введите имя сотрудника">')
-      + mtChecklist(people, 'people') + '<div data-mt-empty class="tk-hint" hidden>Никого не найдено</div></fieldset></div>'
+      + mtField('Добавить участника', window.crmTaskPersonPicker(people.map(p => ['u' + Number(p.id), p.name, '']), 'data-meeting-person', 'Участник', '', 'Выберите сотрудника'), true)
+      + '<button type="button" class="tk-btn" data-add-person>Добавить</button><div class="mt-selected-people" data-selected-people aria-live="polite"></div><input type="hidden" name="people" value=""></fieldset></div>'
       + '<div class="tk-actions"><button class="tk-btn pri" type="submit">Назначить</button><button class="tk-btn link" type="button" data-close>Отмена</button></div></form>');
+    window.crmBindTaskPeople(mtModal);
+    mtBindMeetingPeople(mtModal);
   } catch (error) { mtShow('Назначить совещание', ''); mtError(error); }
+}
+function mtBindMeetingPeople(root) {
+  const picker = root.querySelector('[data-meeting-person]'), add = root.querySelector('[data-add-person]');
+  const list = root.querySelector('[data-selected-people]'), hidden = root.querySelector('input[name=people]');
+  if (!picker || !add) return;
+  const selected = new Map();
+  function sync() { hidden.value = [...selected.keys()].join(','); }
+  add.addEventListener('click', () => {
+    const key = window.crmTaskPersonKey(picker);
+    if (!key || selected.has(Number(key.slice(1)))) { picker.focus(); return; }
+    const id = Number(key.slice(1)), name = picker.value;
+    selected.set(id, name);
+    const chip = document.createElement('button'); chip.type='button'; chip.className='tk-btn'; chip.textContent=name+' ×';
+    chip.setAttribute('aria-label','Убрать: '+name); chip.addEventListener('click',()=>{selected.delete(id);chip.remove();sync();picker.focus();});
+    list.appendChild(chip); picker.value=''; picker.setAttribute('data-person-key',''); sync(); picker.focus();
+  });
 }
 function mtPlace(value) {
   if (/^https?:\/\/[^\s]+$/i.test(value)) return '<a href="' + mtEsc(value) + '" target="_blank" rel="noopener noreferrer">' + mtEsc(value) + '</a>';
@@ -343,7 +361,7 @@ mt.addEventListener('change', event => {
   if (event.target.name === 'people') {
     mtModal.querySelector('[data-mt-count]').textContent = mtModal.querySelectorAll('input[name=people]:checked').length + ' выбрано';
   }
-  if (event.target.name === 'repeat') mtModal.querySelector('[data-repeat-count]').hidden = event.target.value !== 'monthly';
+  if (event.target.name === 'repeat') mtModal.querySelector('[data-repeat-count]').hidden = event.target.value === 'no';
 });
 mt.addEventListener('input', event => {
   if (!event.target.hasAttribute('data-person-search')) return;
@@ -363,7 +381,7 @@ mt.addEventListener('submit', event => {
   const value = name => form.elements.namedItem(name).value;
   const payload = {action};
   if (action === 'create') Object.assign(payload, {title: value('title'), day: value('day'), start: value('start'), end: value('end'),
-    place: value('place'), agenda: value('agenda'), people: values('people'), months: value('repeat') === 'monthly' ? Number(value('months')) : 1});
+    place: value('place'), agenda: value('agenda'), people: (value('people') ? value('people').split(',').map(Number) : []), repeat: value('repeat'), months: value('repeat') === 'no' ? 1 : Number(value('months'))});
   else {
     payload.id = mtState.card.meeting.id;
     if (action === 'comment') payload.body = value('body');

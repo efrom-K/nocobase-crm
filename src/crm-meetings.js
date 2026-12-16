@@ -37,29 +37,26 @@ ctx.render(`<style>
 #crm-meetings [hidden]{display:none!important}
 #crm-meetings .mt-event{text-align:left;width:100%}
 #crm-meetings .mt-event[data-status=cancelled]{--c:#68748a!important}
-#crm-meetings .mt-primary{background:#1c2d58;color:#fff;border-color:#1c2d58;font-weight:600}
-#crm-meetings .mt-primary:hover{background:#2f4a8a}
-#crm-meetings dialog{color:#1f2433;background:#fff;border:1px solid #dfe3ec;border-radius:8px;padding:0;width:min(680px,calc(100% - 24px));max-height:88vh;max-height:88dvh}
+#crm-meetings dialog{color:#1f2433;background:#fff;border:1px solid #dfe3ec;border-radius:6px;padding:0;width:min(680px,calc(100% - 24px));max-height:88vh;max-height:88dvh}
 #crm-meetings dialog::backdrop{background:#15234070}
 .mt-modal{padding:16px}.mt-modal .cal-head{align-items:flex-start}
 .mt-modal h4{color:#1c2d58;margin:0;font-size:15px}
 .mt-muted,.mt-modal small{color:#505d74}.mt-error{color:#a83232}.mt-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
 .mt-modal form,.mt-fields{display:grid;gap:12px}.mt-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
-.mt-modal label{display:grid;gap:4px;min-width:0}.mt-modal input:not([type=checkbox]),.mt-modal textarea,.mt-modal select{box-sizing:border-box;width:100%;min-width:0;background:#fff;color:#1f2433;border:1px solid #c3cad8;border-radius:6px;padding:8px;font:inherit}
-.mt-modal textarea{resize:vertical;min-height:60px}.mt-modal fieldset{margin:0;min-width:0;border:1px solid #dfe3ec;border-radius:6px;padding:8px}
+.mt-modal label{display:grid;gap:4px;min-width:0}.mt-modal input:not([type=checkbox]),.mt-modal textarea,.mt-modal select{box-sizing:border-box;width:100%;min-width:0;min-height:36px;background:#fff;color:#1f2433;border:1px solid #c3cad8;border-radius:4px;padding:7px 8px;font:inherit}
+.mt-modal textarea{resize:vertical;min-height:60px}.mt-modal fieldset{margin:0;min-width:0;border:1px solid #dfe3ec;border-radius:4px;padding:8px}
 .mt-checks{max-height:170px;overflow:auto;display:grid;gap:5px}.mt-checks label{display:flex;align-items:center;gap:7px;overflow-wrap:anywhere}
 .mt-section{display:grid;gap:8px;border-top:1px solid #dfe3ec;padding-top:12px;margin-top:14px}
 .mt-msg{border:1px solid #e7ebf3;border-radius:6px;background:#f8f9fc;padding:8px 12px}.mt-thread{max-height:270px;overflow:auto;display:grid;gap:6px}
 .mt-modal a{color:#2f4a8a}
-@media(max-width:700px){.mt-modal{padding:12px}.mt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.mt-modal input,.mt-modal select,.mt-modal textarea{font-size:16px}}
-.mt-stats{display:grid;gap:12px;min-width:0}.mt-stat-period{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.mt-stat-period .cal-chip.on{background:#e8ebf8;border-color:#4755a3;color:#26376e}
-.mt-stat-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;min-width:0}.mt-stat-tile,.mt-stat-card{box-sizing:border-box;min-width:0;border:1px solid #dfe3ec;border-radius:8px;background:#fff;padding:12px}.mt-stat-label{color:#505d74;font-size:13px}.mt-stat-value{font-size:23px;font-weight:650;color:#1c2d58;margin:4px 0}.mt-stat-note{color:#68748a;font-size:12px}.mt-stat-card h3{margin:0 0 8px;color:#1c2d58;font-size:14px}.mt-stat-table-wrap{min-width:0;max-width:100%;overflow:auto}.mt-stat-table{border-collapse:collapse;min-width:650px;width:100%;font-size:13px}.mt-stat-table th,.mt-stat-table td{border-bottom:1px solid #e7ebf3;padding:7px 9px;text-align:right;white-space:nowrap}.mt-stat-table th:first-child,.mt-stat-table td:first-child{text-align:left}
-@media(max-width:600px){.mt-stat-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.mt-stat-tile{padding:9px}.mt-stat-value{font-size:20px}}
+@media(max-width:700px){.mt-modal{padding:12px}.mt-fields{grid-template-columns:minmax(0,1fr)}.mt-modal input,.mt-modal select,.mt-modal textarea{font-size:16px}}
+.mt-stats{display:grid;gap:16px;min-width:0}.mt-stat-period{margin-bottom:4px}.mt-stat-tile{flex:1 1 155px;max-width:240px}.mt-stat-value{font-size:20px;font-weight:700;color:#1c2d58}.mt-stat-measures{display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:600px){.mt-stat-tile{flex-basis:135px}.mt-stat-value{font-size:18px}}
 </style><section class="cal" id="crm-meetings"><div class="cal-head"><h2 class="cal-title">Совещания</h2>
 <div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button></div></div>
-<div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
-<div class="cal-tools"><button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
-<button type="button" class="cal-chip mt-primary" data-create hidden>Назначить</button></div>
+<div class="cal-tools"><div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
+<button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
+<button type="button" class="cal-chip on" data-create hidden>Назначить</button></div>
 <div data-meeting-content aria-live="polite"></div><dialog aria-label="Карточка совещания"><div class="mt-modal"></div></dialog></section>`);
 
 const mt = (ctx.element && ctx.element.querySelector('#crm-meetings')) || document.getElementById('crm-meetings');
@@ -81,22 +78,23 @@ function mtStatsRender(stats) {
   if (!stats) return '<div class="cal-empty">Статистика пока не загружена</div>';
   const period = mtState.statsDays ? 'за ' + (mtState.statsDays === 30 ? '30 дней' : mtState.statsDays === 90 ? '3 месяца' : 'год') : 'за всё время';
   const periods = [[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Всё время']];
-  const tile = (label, value, note) => '<div class="mt-stat-tile"><div class="mt-stat-label">' + label + '</div><div class="mt-stat-value">' + Number(value || 0)
-    + '</div><div class="mt-stat-note">' + note + '</div></div>';
+  const tile = (label, value, note) => '<div class="cal-it mt-stat-tile" style="--c:' + mtMeetingColor + '"><div class="cal-copy"><span class="cal-s">' + label + '</span><strong class="mt-stat-value">' + Number(value || 0)
+    + '</strong><span class="cal-s">' + note + '</span></div></div>';
   const weeks = stats.weeks || [];
-  const table = weeks.length ? '<div class="mt-stat-note">8 последних недель · встречи по дате проведения; выбранный период — ' + period + '</div><div class="mt-stat-table-wrap"><table class="mt-stat-table"><thead><tr><th>Неделя с</th><th>Всего</th><th>Проведено</th><th>Запланировано</th><th>Отменено</th></tr></thead><tbody>'
-    + weeks.map(week => '<tr><td>' + mtEsc(week.from.slice(5)) + '–' + mtEsc(week.to.slice(5)) + '</td><td>' + Number(week.total || 0)
-      + '</td><td>' + Number(week.done || 0) + '</td><td>' + Number(week.total - week.done - week.cancelled) + '</td><td>' + Number(week.cancelled || 0) + '</td></tr>').join('')
-    + '</tbody></table></div>' : '<div class="cal-empty">Данных за период нет</div>';
+  const table = weeks.length ? '<div class="cal-days">' + weeks.map(week => '<section class="cal-day"><h3 class="cal-day-h">' + mtEsc(week.from.slice(5)) + '–' + mtEsc(week.to.slice(5))
+      + '</h3><div class="cal-day-events"><div class="mt-stat-measures"><span class="cal-s">Всего: ' + Number(week.total || 0)
+      + '</span><span class="cal-s">Проведено: ' + Number(week.done || 0) + '</span><span class="cal-s">Запланировано: ' + Number(week.total - week.done - week.cancelled)
+      + '</span><span class="cal-s">Отменено: ' + Number(week.cancelled || 0) + '</span></div></div></section>').join('') + '</div>' : '<div class="cal-empty">Данных за период нет</div>';
   const responses = stats.responses || {};
-  return '<div class="mt-stats"><div class="mt-stat-period" aria-label="Период">' + periods.map(p => '<button type="button" class="cal-chip' + (mtState.statsDays === p[0] ? ' on' : '')
+  return '<div class="mt-stats"><div class="cal-chips mt-stat-period" aria-label="Период">' + periods.map(p => '<button type="button" class="cal-chip' + (mtState.statsDays === p[0] ? ' on' : '')
     + '" data-period="' + p[0] + '" aria-pressed="' + (mtState.statsDays === p[0]) + '">' + p[1] + '</button>').join('') + '</div>'
-    + '<div class="mt-stat-tiles">' + tile('Всего совещаний', stats.total, period) + tile('Назначено', stats.planned, 'даты в выбранном периоде')
+    + '<div class="cal-chips mt-stat-tiles">' + tile('Всего совещаний', stats.total, period) + tile('Назначено', stats.planned, 'даты в выбранном периоде')
     + tile('Предстоит', stats.upcoming, 'по всем будущим датам') + tile('Проведено', stats.done, period) + tile('Отменено', stats.cancelled, period) + '</div>'
-    + '<div class="mt-stat-card"><h3>Ответы участников · ' + period + '</h3><div class="mt-stat-label">Приду: <b>' + Number(responses.yes || 0)
-    + '</b> · Под вопросом: <b>' + Number(responses.maybe || 0) + '</b> · Не приду: <b>' + Number(responses.no || 0)
-    + '</b> · Ожидается: <b>' + Number(responses.pending || 0) + '</b></div></div>'
-    + '<div class="mt-stat-card"><h3>Динамика · 8 недель</h3>' + table + '</div></div>';
+    + '<section class="cal-day"><h3 class="cal-day-h">Ответы участников · ' + period + '</h3><div class="cal-day-events"><div class="mt-stat-measures">'
+    + '<span class="cal-s">Приду: ' + Number(responses.yes || 0) + '</span><span class="cal-s">Под вопросом: ' + Number(responses.maybe || 0)
+    + '</span><span class="cal-s">Не приду: ' + Number(responses.no || 0) + '</span><span class="cal-s">Ожидается: ' + Number(responses.pending || 0)
+    + '</span></div></div></section>'
+    + '<section><h3 class="cal-day-h">Динамика · 8 недель</h3><p class="cal-s">Встречи по дате проведения; выбранный период — ' + period + '</p>' + table + '</section></div>';
 }
 function mtRender() {
   for (const button of mt.querySelectorAll('[data-tab]')) {
@@ -185,7 +183,7 @@ async function mtCreate() {
       + '<label>Повтор<select name="repeat"><option value="no">Разово</option><option value="monthly">Каждый месяц</option></select></label>'
       + '<label data-repeat-count hidden>Количество встреч<input name="months" type="number" min="2" max="24" value="6"></label>'
       + '<fieldset><legend>Участники</legend><label>Поиск по имени<input type="search" data-person-search></label>'
-      + mtChecklist(result.people, 'people') + '</fieldset><div><button class="cal-chip mt-primary">Назначить</button></div></form>');
+      + mtChecklist(result.people, 'people') + '</fieldset><div><button class="cal-chip on">Назначить</button></div></form>');
   } catch (error) { mtShow('Назначить совещание', ''); mtError(error); }
 }
 function mtPlace(value) {
@@ -210,12 +208,12 @@ function mtCard(data) {
     content += '<form data-form="protocol"><label>Что сделано<textarea name="progress" maxlength="8000">' + mtEsc(meeting.progress) + '</textarea></label>'
       + '<label>Важные решения<textarea name="decisions" maxlength="8000">' + mtEsc(meeting.decisions) + '</textarea></label>'
       + '<fieldset><legend>Присутствовали</legend>' + mtChecklist(people, 'present', true) + '</fieldset>'
-      + '<div><button class="cal-chip mt-primary">' + (meeting.status === 'done' ? 'Обновить протокол' : 'Отметить проведённым') + '</button></div></form>';
+      + '<div><button class="cal-chip on">' + (meeting.status === 'done' ? 'Обновить протокол' : 'Отметить проведённым') + '</button></div></form>';
     const present = people.filter(person => person.present);
     if (meeting.status === 'done' && present.length) {
       content += '<form data-form="task"><h4>Поручение</h4><label>Что сделать<input name="title" maxlength="180" required></label>'
         + '<label>Исполнитель<select name="person">' + present.map(person => '<option value="' + Number(person.user_id) + '">' + mtEsc(person.name) + '</option>').join('')
-        + '</select></label><label>Срок<input type="date" name="due"></label><div><button class="cal-chip mt-primary">Поставить задачу</button></div></form>';
+        + '</select></label><label>Срок<input type="date" name="due"></label><div><button class="cal-chip on">Поставить задачу</button></div></form>';
     }
     if (meeting.status === 'planned') content += '<div class="cal-heading"><button type="button" class="cal-chip" data-cancel="one">Отменить встречу</button>'
       + (meeting.series ? '<button type="button" class="cal-chip" data-cancel="series">Отменить эту и следующие</button>' : '') + '</div>';
@@ -224,7 +222,7 @@ function mtCard(data) {
     '<div class="mt-msg"><small>' + mtEsc(entry.author + ' · ' + new Date(entry.created).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'}))
     + '</small><p class="mt-text">' + mtEsc(entry.body) + '</p>' + (entry.task_id ? '<a href="/admin/tskpage01?open=task:' + Number(entry.task_id) + '">Задача №' + Number(entry.task_id) + '</a>' : '') + '</div>').join('')
     || '<small>Сообщений пока нет</small>') + '</div>';
-  if (canWrite) content += '<form data-form="comment"><label>Сообщение<textarea name="body" maxlength="8000" required></textarea></label><div><button class="cal-chip mt-primary">Отправить</button></div></form>';
+  if (canWrite) content += '<form data-form="comment"><label>Сообщение<textarea name="body" maxlength="8000" required></textarea></label><div><button class="cal-chip on">Отправить</button></div></form>';
   mtShow(meeting.title, content + '</section>');
   const thread = mtModal.querySelector('.mt-thread');
   thread.scrollTop = thread.scrollHeight;

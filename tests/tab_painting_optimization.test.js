@@ -26,7 +26,7 @@ assert.ok(/return TABLES\.indexOf\(uid\) !== -1 \? uid : null;/.test(rt),
 
 // paintNotifRows: строки таблицы — только по видимой таблице
 const paintStart = rt.indexOf('function paintNotifRows()');
-const paintEnd = rt.indexOf('async function refreshClosingCount()');
+const paintEnd = rt.indexOf('async function refreshClosingCount(');
 assert.ok(paintStart !== -1 && paintEnd > paintStart, 'paintNotifRows: не найден в исходнике');
 const paintFn = rt.slice(paintStart, paintEnd);
 assert.ok(/const uid = cmVisibleUid\(\);\s+if \(uid\) \{/.test(paintFn),

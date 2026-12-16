@@ -88,11 +88,12 @@ async function wireClosingDocuments(overlay, id, r, user, canEdit) {
     if (archive) { archive.disabled = busy || !!problem; archive.title = problem; section.querySelector('[data-closing-problem]').textContent = problem; }
     if (save) save.disabled = busy;
   }
-  async function refresh() {
+  async function paintDocuments(initial) {
     const existing = Array.from(section.querySelectorAll('[data-closing-document]')).map(function(row) {
       return { file_id: Number(row.getAttribute('data-closing-document')), kind: row.querySelector('[data-doc-kind]').value, signed_on: row.querySelector('[data-doc-date]').value };
     });
-    const rec = histPayload(await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['closing_files'] }));
+    const rec = initial || histPayload(await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['closing_files'] }));
+    if (!cmCardLive(overlay)) return;
     files = rec.closing_files || [];
     const docs = existing.length ? existing : rec.closure_documents || [];
     section.querySelector('[data-closing-list]').innerHTML = files.map(function(f, i) {
@@ -109,8 +110,11 @@ async function wireClosingDocuments(overlay, id, r, user, canEdit) {
   }
   section.addEventListener('input', update);
   section.addEventListener('change', update);
-  await refresh();
-  if (!canEdit) return;
+  function refresh() { return paintDocuments(); }
+  // The card was already fetched with closing_files and closing facts.
+  // Refresh only after a document upload/delete, not during initial open.
+  await paintDocuments(r);
+  if (!canEdit || !cmCardLive(overlay)) return;
   bindFileUpload(section, id, 'completed_contracts', { input: 'cm-closing-file', btn: 'cm-closing-upload', status: 'cm-closing-status', relation: 'closing_files' }, refresh, r);
   async function persist(toArchive) {
     let v;

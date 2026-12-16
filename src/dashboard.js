@@ -213,27 +213,111 @@ function dChip(text, color, num, go) {
   return '<span class="dash-chip"' + (go ? ' data-go="' + dEsc(go) + '" title="Открыть эти договоры в реестре"' : '') + ' style="color:' + color + ';border-color:' + color + '40;background:' + color + '0d;">' + (num !== undefined ? '<b>' + num + '</b>' : '') + dEsc(text) + '</span>';
 }
 
-async function dashList(coll, extra) {
-  if (!(await crmCanRequest(coll, 'list'))) return [];
+// A mount owns its requests and raw read results. Never share them between
+// dashboard blocks, tokens, roles or tabs. Refresh starts a new generation.
+const DASH_BATCH = 100;
+const DASH_DETAIL_CACHE_LIMIT = 12;
+const dashDetails = new Map();
+let dashScope, dashGeneration = 0, dashMount;
+function dashIdentity() {
+  try {
+    return { token: localStorage.getItem('NOCOBASE_TOKEN'), role: ctx.api.auth?.role };
+  } catch (e) { return {}; }
+}
+function dashSameScope(a, b) { return a.token === b.token && a.role === b.role; }
+function dashReadLive(read) {
+  return !!dashMount && dashMount.isConnected && ctx.element.contains(dashMount)
+    && read.generation === dashGeneration && dashSameScope(read, dashIdentity());
+}
+function dashRequireLive(read) {
+  if (!dashReadLive(read)) throw Error('dashboard scope changed');
+}
+async function dashList(coll, extra, read, strict) {
+  dashRequireLive(read);
+  if (!(await crmCanRequest(coll, 'list'))) {
+    if (strict) throw Error('dashboard collection unavailable');
+    return [];
+  }
+  dashRequireLive(read);
   const res = await ctx.api.resource(coll).list(Object.assign({ paginate: false }, extra || {}));
-  const rows = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
-  return Array.isArray(rows) ? rows : [];
+  dashRequireLive(read);
+  const rows = res?.data?.data || res?.data;
+  if (Array.isArray(rows)) return rows;
+  if (strict) throw Error('invalid dashboard list response');
+  return [];
 }
-async function loadDashData() {
+async function loadDashData(read) {
   if (!(await crmCanRequest('rental_contracts', 'list'))) return null;
+  dashRequireLive(read);
   const all = await Promise.all([
-    dashList('rental_contracts', { appends: ['contract_members'] }),
-    dashList('forming_contracts'),
-    dashList('completed_contracts'),
-    dashList('contract_price_periods', { filter: { contract_type: 'active' }, sort: ['date_from', 'id'] }).catch(function() { return []; }),
-    dashList('contract_objects').catch(function() { return []; })
+    dashList('rental_contracts', null, read),
+    dashList('forming_contracts', { fields: ['id', 'object_name', 'object_kind', 'is_quick', 'current_stage'] }, read),
+    dashList('completed_contracts', { fields: ['id', 'object_name', 'object_kind'] }, read),
+    dashList('contract_objects', { fields: ['id', 'name', 'total_area'] }, read).catch(function() { return []; })
   ]);
-  return { active: all[0], forming: all[1], completed: all[2], periods: all[3], objects: all[4] };
+  return { active: all[0], forming: all[1], completed: all[2], objects: all[3] };
 }
-
-ctx.render('<div data-department-links></div><div id="cm-dash-panel"><div class="dash-empty">Загрузка…</div></div>');
-async function showCompanyLinks() {
-  const activeRole = ctx.api.auth && ctx.api.auth.role;
+function dashIds(records) {
+  return Array.from(new Set(records.map(function(r) { return Number(r.id); })
+    .filter(function(id) { return Number.isSafeInteger(id) && id > 0; }))).sort(function(a, b) { return a - b; });
+}
+function dashDetail(kind, records, read) {
+  const ids = dashIds(records);
+  const key = kind + ':' + ids.join(',');
+  if (dashDetails.has(key)) return dashDetails.get(key);
+  // A loaded Planning set can supply an object subset, but the reverse is
+  // never valid. A failed or partial lookup is not retained as empty data.
+  if (kind === 'periods' && dashState.data) {
+    const full = dashDetails.get('periods:' + dashIds(dashState.data.active).join(','));
+    if (full?.state === 'ready') {
+      const known = new Set(ids);
+      const rows = full.rows.filter(function(p) { return known.has(Number(p.contract_ref_id)); });
+      return { state: 'ready', rows: rows, promise: Promise.resolve(rows) };
+    }
+  }
+  const entry = { state: ids.length ? 'loading' : 'ready', rows: [] };
+  entry.promise = (async function() {
+    const rows = [];
+    let next = 0, failed = false;
+    async function readBatches() {
+      while (!failed && next < ids.length) {
+        const batch = ids.slice(next, next += DASH_BATCH), known = new Set(batch);
+        const periods = kind === 'periods';
+        try {
+          const list = await dashList(periods ? 'contract_price_periods' : 'rental_contracts', periods
+            ? { filter: { contract_type: 'active', contract_ref_id: { $in: batch } }, sort: ['date_from', 'id'] }
+            : { fields: ['id'], appends: ['contract_members'], filter: { id: { $in: batch } } }, read, true);
+          list.forEach(function(r) {
+            if (known.has(Number(periods ? r.contract_ref_id : r.id)) && (!periods || r.contract_type === 'active')) rows.push(r);
+          });
+        } catch (e) { failed = true; throw e; }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, Math.ceil(ids.length / DASH_BATCH)) }, readBatches));
+    if (kind === 'periods') rows.sort(function(a, b) {
+      return String(a.date_from || '9999-12-31').localeCompare(String(b.date_from || '9999-12-31')) || Number(a.id) - Number(b.id);
+    });
+    entry.state = 'ready';
+    entry.rows = rows;
+    return rows;
+  })().catch(function() {
+    entry.state = 'error';
+    return null;
+  });
+  // Bound memory within a mount. Never evict active requests just to start
+  // identical work on a fast tab switch.
+  if (dashDetails.size >= DASH_DETAIL_CACHE_LIMIT) {
+    const old = Array.from(dashDetails).find(function(item) { return item[1].state !== 'loading'; });
+    if (old) dashDetails.delete(old[0]);
+  }
+  if (dashDetails.size < DASH_DETAIL_CACHE_LIMIT) dashDetails.set(key, entry);
+  return entry;
+}
+ctx.render('<div data-department-links></div><div id="cm-dash-panel"><div class="dash-empty" role="status">Загрузка…</div></div>');
+dashMount = ctx.element.querySelector('#cm-dash-panel');
+dashScope = dashIdentity();
+async function showCompanyLinks(read) {
+  const activeRole = read.role;
   let roles = [];
   if (!activeRole || activeRole === '__union__') {
     try {
@@ -241,29 +325,64 @@ async function showCompanyLinks() {
       roles = response.data.data.roles.map(function(role) { return role.name; });
     } catch (e) { return; }
   }
-  crmShowDepartmentLinks(ctx.element.querySelector('[data-department-links]'), activeRole, roles, ['legal_dept','accounting_dept']);
+  if (dashReadLive(read)) crmShowDepartmentLinks(ctx.element.querySelector('[data-department-links]'), activeRole, roles, ['legal_dept','accounting_dept']);
 }
-showCompanyLinks();
-function ensureDashPanel() {
-  return (ctx.element && ctx.element.querySelector('#cm-dash-panel')) || document.getElementById('cm-dash-panel');
+function ensureDashPanel() { return dashMount; }
+function dashClearStale() {
+  if (dashSameScope(dashScope, dashIdentity()) || !dashMount?.isConnected) return false;
+  dashGeneration++;
+  dashScope = dashIdentity();
+  dashDetails.clear();
+  dashState.data = dashState.loading = dashState.loadedAt = null;
+  dashState.obj = '';
+  dashState.open = {};
+  const links = ctx.element.querySelector('[data-department-links]');
+  if (links) links.replaceChildren();
+  dashMount.innerHTML = '<div class="dash-empty">Права изменились. <button class="dash-link" data-act="refresh">↻ Обновить</button></div>';
+  return true;
 }
 async function refreshDashboard() {
   const panel = ensureDashPanel();
+  const scopeChanged = dashClearStale();
   if (dashState.loading) return dashState.loading;
-  dashState.loading = loadDashData().then(function(d) {
+  dashDetails.clear();
+  const read = { ...dashScope, generation: ++dashGeneration };
+  dashState.read = read;
+  if (scopeChanged || !dashState.loadedAt) showCompanyLinks(read);
+  const task = loadDashData(read).then(function(d) {
+    if (!dashReadLive(read)) { dashClearStale(); return; }
     dashState.data = d; dashState.loadedAt = Date.now();
     if (d) renderDashboard();
     else panel.innerHTML = '<div class="dash-empty">Сводка по договорам недоступна для выбранной роли.</div>';
   }).catch(function() {
-    panel.innerHTML = '<div class="dash-bad" style="padding:8px 0;">Не удалось загрузить данные дашборда</div>';
-  }).then(function() { dashState.loading = null; });
-  return dashState.loading;
+    if (dashReadLive(read)) panel.innerHTML = '<div class="dash-bad" style="padding:8px 0;">Не удалось загрузить данные дашборда. <button class="dash-link" data-act="refresh">↻ Повторить</button></div>';
+    else dashClearStale();
+  }).finally(function() { if (dashState.loading === task) dashState.loading = null; });
+  dashState.loading = task;
+  return task;
 }
 ensureDashPanel().addEventListener('click', onDashClick);
 ensureDashPanel().addEventListener('change', function(e) {
+  if (dashClearStale()) return;
   if (e.target && e.target.getAttribute('data-act') === 'obj') dashSetObject(e.target.value);
   if (e.target && e.target.getAttribute('data-act') === 'kindsel') { dashState.kind = e.target.value; renderDashboard(); }
 });
+// A single optional shell probe, not one global listener per SPA remount.
+// NocoBase RunJS does not expose DOM observers.
+const dashSessionWatch = window.__crmCompanySessionWatch || (window.__crmCompanySessionWatch = {});
+function dashProbeSession() {
+  if (dashMount.isConnected && ctx.element.contains(dashMount)) { dashClearStale(); return; }
+  if (dashSessionWatch.current === dashProbeSession) dashSessionWatch.current = null;
+  dashDetails.clear();
+  dashState.data = null;
+}
+dashSessionWatch.current = dashProbeSession;
+if (!dashSessionWatch.bound) {
+  dashSessionWatch.bound = true;
+  ['storage','pageshow','focus','click'].forEach(function(event) {
+    window.addEventListener(event, function() { dashSessionWatch.current?.(); });
+  });
+}
 refreshDashboard();
 
 function objOf(r) { return (r.object_name || '').trim() || 'Без объекта'; }
@@ -368,9 +487,46 @@ function attentionTile(s) {
 }
 
 function renderDashboard() {
-  const d = dashState.data;
-  if (!d) return;
-  if (dashState.view === 'plan') renderPlan(); else if (dashState.obj) renderObject(dashState.obj); else renderMain();
+  if (dashClearStale() || !dashState.data) return;
+  if (dashState.view === 'plan') showDashPlan();
+  else if (dashState.obj) {
+    const name = dashState.obj;
+    const records = dashState.data.active.filter(function(r) { return objOf(r) === name; });
+    const read = dashState.read;
+    const periods = dashDetail('periods', records, read);
+    const members = dashDetail('members', records, read);
+    renderObject(name, periods, members);
+    [[periods, 'periods', dashObjectEvents], [members, 'members', dashObjectGaps]].forEach(function(item) {
+      if (item[0].state !== 'loading') return;
+      item[0].promise.then(function() {
+        if (!dashReadLive(read)) { dashClearStale(); return; }
+        if (dashState.view || dashState.obj !== name) return;
+        const slot = dashMount.querySelector('[data-dash-slot="' + item[1] + '"]');
+        const active = dv().active.filter(function(r) { return objOf(r) === name; });
+        if (slot) slot.innerHTML = item[2](active, item[0]);
+      });
+    });
+  } else renderMain();
+}
+function dashDetailNote(entry, loading, error) {
+  if (entry.state === 'loading') return '<div class="dash-empty" role="status">' + loading + '</div>';
+  if (entry.state === 'error') return '<div class="dash-bad" role="status">' + error + '</div>';
+  return '';
+}
+function showDashPlan() {
+  const read = dashState.read, entry = dashDetail('periods', dashState.data.active, read);
+  if (entry.state === 'ready') { renderPlan(entry.rows); return; }
+  function showStatus() {
+    dashMount.innerHTML = headHtml('Планирование', { before: '<button class="dash-link" data-act="planback">← Объекты</button>', after: '' })
+      + dashDetailNote(entry, 'Загружаем периоды цен…', 'Не удалось загрузить периоды цен. Расчёт недоступен. Обновите сводку и повторите.');
+  }
+  showStatus();
+  if (entry.state === 'loading') entry.promise.then(function() {
+    if (!dashReadLive(read)) { dashClearStale(); return; }
+    if (dashState.view !== 'plan') return;
+    if (entry.state === 'ready') renderPlan(entry.rows);
+    else showStatus();
+  });
 }
 
 function kindSelect() {
@@ -467,7 +623,7 @@ function objectCard(o) {
 }
 
 // ---------- экран объекта ----------
-function renderObject(name) {
+function renderObject(name, periods, members) {
   const d = dv();
   const active = d.active.filter(function(r) { return objOf(r) === name; });
   const forming = d.forming.filter(function(r) { return objOf(r) === name; });
@@ -494,53 +650,8 @@ function renderObject(name) {
       }).join('') + '</div>' + (quick ? '<div class="dash-tile-note" style="margin-top:10px;" data-go="stage=quick&obj=' + encodeURIComponent(name) + '">и срочных (одной формой): <a style="color:#1c2d58;">' + quick + '</a></div>' : '')
     : '<div class="dash-empty">Новых договоров в оформлении нет</div>';
 
-  // сроки: расторжения и смены цены
-  const terms = active.map(function(r) { const t = termInfo(r); return t ? { r: r, t: t } : null; }).filter(Boolean).sort(function(a, b) { return a.t.days - b.t.days; });
-  const ids = {};
-  active.forEach(function(r) { ids[r.id] = r; });
-  const changes = [];
-  d.periods.forEach(function(p) {
-    const r = p.contract_type === 'active' ? ids[p.contract_ref_id] : null;
-    if (!r) return;
-    [['date_from', 'начинается период цены'], ['date_to', 'заканчивается период цены']].forEach(function(k) {
-      const dt = dDate(p[k[0]]);
-      if (!dt) return;
-      if (k[0] === 'date_to') dt.setDate(dt.getDate() + 1);   // последний день периода включительно — цена меняется на следующий день
-      const days = dDays(dt);
-      if (days >= 0 && days <= 30) changes.push({ r: r, dt: dt, days: days, what: k[1] });
-    });
-  });
-  changes.sort(function(a, b) { return a.days - b.days; });
-  const who = function(r) { return dEsc([r.contract_number, r.tenant_name].filter(Boolean).join(' · ') || ('#' + r.id)); };
-  const eventsBody = (terms.length || changes.length)
-    ? terms.map(function(x) {
-        return '<div class="dash-row" data-open="active:' + x.r.id + '"><div class="dash-row-main">Расторжение: ' + who(x.r) + '</div><div class="dash-row-side ' + (x.t.days <= 0 ? 'dash-bad' : x.t.days <= 30 ? 'dash-warn' : '') + '">' + termTxt(x.t) + '</div></div>';
-      }).join('') + changes.map(function(x) {
-        return '<div class="dash-row" data-open="active:' + x.r.id + '"><div class="dash-row-main">Цена: ' + who(x.r) + ' — ' + x.what + '</div><div class="dash-row-side">' + dDateTxt(x.dt) + (x.days ? ', через ' + dDaysTxt(x.days) : ', сегодня') + '</div></div>';
-      }).join('')
-    : '<div class="dash-empty">Расторжений в ближайшие 90 дней и смен цены в ближайшие 30 дней нет</div>';
-
-  // что не заполнено — по каждому пункту номера договоров, клик открывает карточку
-  const checks = [
-    ['вид объекта', function(r) { return dFilled(r.object_kind); }],
-    ['площадь', function(r) { return kindOf(r) === 'Машино-место' || dFilled(r.area_sqm); }],
-    ['цена (аренда и сбор)', function(r) { return monthlyKop(r) !== null; }],
-    ['дата заключения', function(r) { return dFilled(r.date_signed); }],
-    ['акт приёма-передачи', function(r) { return dFilled(r.date_act); }],
-    ['ИНН', function(r) { return dFilled(r.inn); }],
-    ['банковские реквизиты', function(r) { return dFilled(r.bank_account) && dFilled(r.bik); }],
-    ['статус', function(r) { return dFilled(r.contract_status); }],
-    ['ответственные сотрудники', function(r) { return (r.contract_members || []).length > 0; }]
-  ];
-  const gaps = checks.map(function(c) { return { what: c[0], list: active.filter(function(r) { return !c[1](r); }) }; }).filter(function(g) { return g.list.length; });
-  const gapsBody = !active.length ? '<div class="dash-empty">Договоров нет</div>'
-    : gaps.length ? gaps.map(function(g) {
-        const shown = g.list.slice(0, 8);
-        return '<div class="dash-gap">Нет: <b>' + dEsc(g.what) + '</b> — ' + dContracts(g.list.length) + '<br>'
-          + shown.map(function(r) { return '<a data-open="active:' + r.id + '">' + dEsc(r.contract_number || r.tenant_name || ('#' + r.id)) + '</a>'; }).join('')
-          + (g.list.length > shown.length ? '<span class="dash-sub">и ещё ' + (g.list.length - shown.length) + '</span>' : '') + '</div>';
-      }).join('')
-    : '<div class="dash-ok" style="font-size:13px;">Все основные данные заполнены</div>';
+  const eventsBody = dashObjectEvents(active, periods);
+  const gapsBody = dashObjectGaps(active, members);
 
   // договоры объекта: сначала проблемные
   const order = {};
@@ -559,14 +670,79 @@ function renderObject(name) {
     + '<div class="dash-grid">'
     + '<div class="dash-card"><div class="dash-card-title">Статусы договоров<span>' + dContracts(active.length) + '</span></div>' + statusBody + '</div>'
     + '<div class="dash-card"><div class="dash-card-title">Оформление новых договоров<span>' + forming.length + ' в работе</span></div>' + stepsBody + '</div>'
-    + '<div class="dash-card"><div class="dash-card-title">Ближайшие сроки<span>расторжения — 90 дней, цены — 30 дней</span></div>' + eventsBody + '</div>'
-    + '<div class="dash-card"><div class="dash-card-title">Что не заполнено<span>клик — открыть договор</span></div>' + gapsBody + '</div>'
+    + '<div class="dash-card"><div class="dash-card-title">Ближайшие сроки<span>расторжения — 90 дней, цены — 30 дней</span></div><div data-dash-slot="periods">' + eventsBody + '</div></div>'
+    + '<div class="dash-card"><div class="dash-card-title">Что не заполнено<span>клик — открыть договор</span></div><div data-dash-slot="members">' + gapsBody + '</div></div>'
     + '</div>'
     + '<div class="dash-card" style="margin-top:12px;"><div class="dash-card-title">Договоры объекта<span>клик — открыть карточку</span></div>' + listBody + '</div>';
 }
 
+function dashObjectEvents(active, entry) {
+  // сроки: расторжения и смены цены
+  const terms = active.map(function(r) { const t = termInfo(r); return t ? { r: r, t: t } : null; }).filter(Boolean).sort(function(a, b) { return a.t.days - b.t.days; });
+  const ids = {};
+  active.forEach(function(r) { ids[r.id] = r; });
+  const changes = [];
+  (entry.rows || []).forEach(function(p) {
+    const r = p.contract_type === 'active' ? ids[p.contract_ref_id] : null;
+    if (!r) return;
+    [['date_from', 'начинается период цены'], ['date_to', 'заканчивается период цены']].forEach(function(k) {
+      const dt = dDate(p[k[0]]);
+      if (!dt) return;
+      if (k[0] === 'date_to') dt.setDate(dt.getDate() + 1);   // последний день периода включительно — цена меняется на следующий день
+      const days = dDays(dt);
+      if (days >= 0 && days <= 30) changes.push({ r: r, dt: dt, days: days, what: k[1] });
+    });
+  });
+  changes.sort(function(a, b) { return a.days - b.days; });
+  const who = function(r) { return dEsc([r.contract_number, r.tenant_name].filter(Boolean).join(' · ') || ('#' + r.id)); };
+  const eventsBody = (terms.length || changes.length)
+    ? terms.map(function(x) {
+        return '<div class="dash-row" data-open="active:' + x.r.id + '"><div class="dash-row-main">Расторжение: ' + who(x.r) + '</div><div class="dash-row-side ' + (x.t.days <= 0 ? 'dash-bad' : x.t.days <= 30 ? 'dash-warn' : '') + '">' + termTxt(x.t) + '</div></div>';
+      }).join('') + changes.map(function(x) {
+        return '<div class="dash-row" data-open="active:' + x.r.id + '"><div class="dash-row-main">Цена: ' + who(x.r) + ' — ' + x.what + '</div><div class="dash-row-side">' + dDateTxt(x.dt) + (x.days ? ', через ' + dDaysTxt(x.days) : ', сегодня') + '</div></div>';
+      }).join('')
+    : entry.state === 'ready' ? '<div class="dash-empty">Расторжений в ближайшие 90 дней и смен цены в ближайшие 30 дней нет</div>' : '';
+  return eventsBody + dashDetailNote(entry, 'Загружаем изменения цены…', 'Не удалось проверить ближайшие изменения цены.');
+
+}
+function dashObjectGaps(active, entry) {
+  // что не заполнено — по каждому пункту номера договоров, клик открывает карточку
+  const checks = [
+    ['вид объекта', function(r) { return dFilled(r.object_kind); }],
+    ['площадь', function(r) { return kindOf(r) === 'Машино-место' || dFilled(r.area_sqm); }],
+    ['цена (аренда и сбор)', function(r) { return monthlyKop(r) !== null; }],
+    ['дата заключения', function(r) { return dFilled(r.date_signed); }],
+    ['акт приёма-передачи', function(r) { return dFilled(r.date_act); }],
+    ['ИНН', function(r) { return dFilled(r.inn); }],
+    ['банковские реквизиты', function(r) { return dFilled(r.bank_account) && dFilled(r.bik); }],
+    ['статус', function(r) { return dFilled(r.contract_status); }]
+  ];
+  const byId = new Map(entry.rows.map(function(r) { return [String(r.id), r.contract_members]; }));
+  if (entry.state === 'ready') checks.push(['ответственные сотрудники', function(r) {
+    const members = byId.get(String(r.id));
+    return !Array.isArray(members) || members.length > 0;
+  }]);
+  const unknown = entry.state === 'ready' && active.some(function(r) { return !Array.isArray(byId.get(String(r.id))); });
+  const note = dashDetailNote(entry, 'Проверяем ответственных сотрудников…', 'Не удалось проверить ответственных сотрудников.')
+    || (unknown ? '<div class="dash-empty">Назначения ответственных доступны не для всех договоров.</div>' : '');
+  const gaps = checks.map(function(c) { return { what: c[0], list: active.filter(function(r) { return !c[1](r); }) }; }).filter(function(g) { return g.list.length; });
+  const gapsBody = !active.length ? '<div class="dash-empty">Договоров нет</div>'
+    : gaps.length ? gaps.map(function(g) {
+        const shown = g.list.slice(0, 8);
+        return '<div class="dash-gap">Нет: <b>' + dEsc(g.what) + '</b> — ' + dContracts(g.list.length) + '<br>'
+          + shown.map(function(r) { return '<a data-open="active:' + r.id + '">' + dEsc(r.contract_number || r.tenant_name || ('#' + r.id)) + '</a>'; }).join('')
+          + (g.list.length > shown.length ? '<span class="dash-sub">и ещё ' + (g.list.length - shown.length) + '</span>' : '') + '</div>';
+      }).join('')
+    : note ? '' : '<div class="dash-ok" style="font-size:13px;">Все основные данные заполнены</div>';
+  return gapsBody + note;
+
+}
+
 function onDashClick(e) {
   const t = e.target;
+  if (dashClearStale()) return;
+  // Avoid launching details/export from the previous core snapshot during refresh.
+  if (dashState.loading && !dashState.data) return;
   const c = function(sel) { return t.closest ? t.closest(sel) : null; };
   const go = c('[data-go]');
   if (go) {
@@ -581,11 +757,11 @@ function onDashClick(e) {
     if (a === 'all') dashSetObject('');
     if (a === 'contracts') dashOpenRegistry('obj=' + encodeURIComponent(dashState.obj) + kindParam());
     if (a === 'kind') { dashState.kind = act.getAttribute('data-kind') || ''; renderDashboard(); }
-    if (a === 'csv') { try { dashExportXlsx(); } catch (err) { console.error(err); } }
+    if (a === 'csv') dashExportWithPeriods(act);
     if (a === 'plan') { dashState.view = 'plan'; renderDashboard(); }
     if (a === 'planback') { dashState.view = ''; renderDashboard(); }
-    if (a === 'planxlsx') { try { planExportXlsx(); } catch (err) { console.error(err); } }
-    if (a === 'planobj') { const k = act.getAttribute('data-obj'); dashState.open[k] = !dashState.open[k]; renderPlan(); }
+    if (a === 'planxlsx') { try { planExportXlsx(dashDetail('periods', dashState.data.active, dashState.read).rows); } catch (err) { console.error(err); } }
+    if (a === 'planobj') { const k = act.getAttribute('data-obj'); dashState.open[k] = !dashState.open[k]; showDashPlan(); }
     return;
   }
   const ed = c('[data-edit-area]');
@@ -601,6 +777,7 @@ function dashSetObject(name) { dashState.obj = name || ''; renderDashboard(); tr
 
 // общая площадь объекта — правка прямо в плитке (Enter/уход с поля — сохранить, Esc — отмена)
 function dashEditArea(el) {
+  const read = dashState.read;
   const id = el.getAttribute('data-edit-area');
   const o = (dashState.data.objects || []).find(function(x) { return String(x.id) === id; });
   if (!o) return;
@@ -612,23 +789,45 @@ function dashEditArea(el) {
   inp.focus(); inp.select();
   let done = false;
   async function save(commit) {
-    if (done) return; done = true;
+    if (done || !dashReadLive(read)) return; done = true;
     const raw = inp.value.replace(/\s/g, '').replace(',', '.');
     if (!commit || raw === cur.replace(',', '.')) { renderDashboard(); return; }
     if (raw !== '' && !/^\d+(\.\d{1,2})?$/.test(raw)) { done = false; inp.style.borderColor = '#c23b3b'; inp.title = 'Только число, до 2 знаков после запятой'; return; }
     const val = raw === '' ? null : Number(raw);
     try {
       await ctx.api.resource('contract_objects').update({ filterByTk: Number(id), values: { total_area: val } });
-      o.total_area = val;
+      if (dashReadLive(read)) o.total_area = val;
     } catch (e) { /* нет прав — значение не меняется */ }
-    renderDashboard();
+    if (dashReadLive(read)) renderDashboard();
   }
   inp.addEventListener('keydown', function(e) { if (e.key === 'Enter') save(true); if (e.key === 'Escape') save(false); });
   inp.addEventListener('blur', function() { save(true); });
 }
 
 // выгрузка дашборда в Excel — общий вид выгрузок CRM (src/_crm-xlsx.js); цифры те же, что на экране (копейки → рубли без округлений)
-function dashExportXlsx() {
+async function dashExportWithPeriods(button) {
+  const read = dashState.read;
+  const kind = dashState.kind;
+  if (!dashReadLive(read) || !dashState.data || !button.isConnected || button.disabled) return;
+  button.disabled = true;
+  const original = button.textContent;
+  button.textContent = 'Готовим Excel…';
+  let failed = false;
+  try {
+    const periods = await dashDetail('periods', dashState.data.active, read).promise;
+    if (!dashReadLive(read) || !button.isConnected || dashState.kind !== kind || dashState.view || dashState.obj) return;
+    if (!periods) throw Error('price periods unavailable');
+    dashExportXlsx(periods);
+  } catch (e) {
+    failed = true;
+  } finally {
+    if (dashReadLive(read) && button.isConnected) {
+      button.disabled = false;
+      button.textContent = failed ? 'Excel недоступен: обновите сводку' : original;
+    }
+  }
+}
+function dashExportXlsx(pricePeriods) {
   const d = dv();
   if (!d) return;
   const rub = function(k) { return k === null || k === undefined ? null : k / 100; };
@@ -648,7 +847,7 @@ function dashExportXlsx() {
     { h: 'Дата заключения', t: 'date' }, { h: 'Дата расторжения', t: 'date' }];
   const contracts = d.active.slice().sort(function(a, b) { return objOf(a).localeCompare(objOf(b), 'ru') || String(a.contract_number || '').localeCompare(String(b.contract_number || ''), 'ru'); });
   const periods = new Map();
-  (d.periods || []).forEach(function(p) {
+  pricePeriods.forEach(function(p) {
     if (p.contract_type !== 'active') return;
     const id = String(p.contract_ref_id);
     if (!periods.has(id)) periods.set(id, []);
@@ -716,9 +915,9 @@ function planExtraTxt(per) {
       + (parts.join(', ') || '—') + (p.note ? '. Комментарий: ' + String(p.note).trim() : '');
   }).join('\n');
 }
-function planData() {
+function planData(pricePeriods) {
   const d = dv(), months = planMonths(), per = {};
-  (dashState.data.periods || []).forEach(function(p) {
+  pricePeriods.forEach(function(p) {
     if (p.contract_type === 'active') (per[p.contract_ref_id] = per[p.contract_ref_id] || []).push(p);
   });
   const t = plToday(), now = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'), live = function(l) { return l.filter(function(p) { return !p.date_to || plIso(p.date_to) >= now; }); };   // закончившиеся периоды — без пометки
@@ -741,8 +940,8 @@ function planData() {
   const part = [0, 1, 2].map(function(i) { return rows.reduce(function(a, x) { const m = x.ms[i]; if (m) { a.rent += m.rent; a.util += m.util; } return a; }, { rent: 0, util: 0 }); });
   return { months: months, list: list, tot: tot, part: part };
 }
-function renderPlan() {
-  const P = planData(), M = P.months;
+function renderPlan(pricePeriods) {
+  const P = planData(pricePeriods), M = P.months;
   const cell = function(m) { return m ? dMoney(m.total) + (m.note ? '<div style="font-size:11.5px;color:#5b6478;font-weight:400;">' + dEsc(m.note) + '</div>' : '') : '<span style="color:#8a92a3;">—</span>'; };
   const extraChip = function(n) { return '<span class="dash-chip" style="color:#b45309;border-color:#b4530955;background:#fff7ed;">доп. расчёты' + (n ? ' <b>' + n + '</b>' : '') + '</span>'; };
   const body = P.list.map(function(o) {
@@ -763,8 +962,8 @@ function renderPlan() {
     + (body ? '<div class="dash-table-wrap"><table class="dash-table"><thead><tr><th>Объект</th>' + M.map(function(m) { return '<th class="num">' + dEsc(m.name) + '</th>'; }).join('') + '</tr></thead><tbody>'
       + body + '<tr><td style="font-weight:700;">Итого</td>' + P.tot.map(function(k) { return '<td class="num" style="font-weight:700;">' + dMoney(k) + '</td>'; }).join('') + '</tr></tbody></table></div>' : '<div class="dash-empty">Нет договоров за эти месяцы</div>');
 }
-function planExportXlsx() {
-  const P = planData(), M = P.months, rub = function(k) { return k === null || k === undefined ? null : k / 100; };
+function planExportXlsx(pricePeriods) {
+  const P = planData(pricePeriods), M = P.months, rub = function(k) { return k === null || k === undefined ? null : k / 100; };
   const kindLbl = dashState.kind ? (DASH_KINDS.find(function(k) { return kindKey(k.v) === dashState.kind; }) || { many: dashState.kind }).many : 'Все виды объектов';
   const mcols = [];
   M.forEach(function(m) { mcols.push({ h: m.name + ': аренда', t: 'money' }, { h: m.name + ': эксплуатационный сбор', t: 'money' }, { h: m.name + ': итого', t: 'money' }, { h: m.name + ': дней', t: 'int', total: false }); });

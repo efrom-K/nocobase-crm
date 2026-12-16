@@ -29,3 +29,14 @@ or a floor-plan canvas. No CMS schema, API or role changes.
 Production authenticated role-by-role screenshots, third-party iframe interiors,
 and end-to-end UI for every nested state are not verified by this code audit.
 The included tests and local browser smoke tests use synthetic or fixture data.
+
+## Verification
+
+- Repository syntax, assembled NocoBase block rules and secret checks: `python3 scripts/ci_checks.py`.
+- 24 Node tests: `node --test tests/*.test.js tests/aho_dates_test.js tests/mail_quote_security_test.js`.
+- Chrome 320px and 1100px, synthetic requests: the actual module header renderer
+  (list to report, selected control, supervisor-only navigation, degraded service warning).
+- Chrome 320px and 1100px, synthetic IT journal: actual entry script (overview,
+  table, search empty state, editor/cancel and read-only action visibility).
+- Unit tests cover shared stylesheet installation and focusable list/board card
+  activation for keyboard without intercepting nested forms.

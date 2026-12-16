@@ -65,6 +65,20 @@
 :is(.rq-modal,.tk-modal,.hr-modal,.cs-panel,.cs-modal,.ml-modal-wrap,.ml-compose,.msgr-modal-mask)
   :is(.rq-actions,.tk-actions,.hr-actions,.cs-actions,.ml-modal-foot,.ml-member-actions,.msgr-modal-foot) { gap:8px; flex-wrap:wrap; }
 
+
+/* List/board tracks must not consume the whole viewport when a panel is narrow. */
+:is(#crm-req,#crm-tasks,#crm-payments-page) .kb { min-width:0; overflow-x:auto; overscroll-behavior-inline:contain; }
+:is(#crm-req,#crm-tasks,#crm-payments-page) .kb-col-h { overflow-wrap:anywhere; }
+:is(#crm-req,#crm-tasks,#crm-payments-page) :is(.rq-row,.tk-row,.kb-card)[role=button]:focus-visible { outline-offset:-2px; }
+@media (min-width:701px) {
+  :is(#crm-req,#crm-tasks,#crm-payments-page) .kb { grid-template-columns:repeat(var(--n,5),minmax(152px,1fr)); }
+}
+@media (max-width:700px) {
+  :is(#crm-req,#crm-tasks,#crm-payments-page) :is(.rq-row-title,.rq-row-sub,.tk-row-title,.tk-row-meta span,.tk-row-side) {
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  :is(#crm-req,#crm-tasks,#crm-payments-page) :is(.rq-row,.tk-row) { padding:8px 12px; }
+}
 /* Action rows only: leave inline editor, icon-only and destructive control variants intact. */
 :is(.rq-modal,.tk-modal,.hr-modal,.cs-modal,.cs-panel) :is(.rq-box-t,.tk-box-t,.hr-box-t,.cs-title) {
   min-width:0; overflow-wrap:anywhere; color:var(--ws-accent);
@@ -93,3 +107,13 @@
 `;
   document.head.appendChild(style);
 })();
+
+// Only custom row-buttons use this; native buttons and nested controls handle their own keys.
+function crmWorkspaceRowKey(event) {
+  if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+      (event.key !== 'Enter' && event.key !== ' ')) return;
+  const row = event.target;
+  if (!row.matches?.('[data-open][role="button"][tabindex="0"]')) return;
+  event.preventDefault();
+  row.click();
+}

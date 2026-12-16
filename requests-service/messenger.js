@@ -1,5 +1,7 @@
 'use strict';
 
+const { createHmac } = require('node:crypto');
+
 const memberFields = ['id', 'user_id', 'conversation_id', 'last_read_at', 'joined_at'];
 const messageFields = ['id', 'conversation_id', 'author_id', 'message', 'attachment_id', 'created_at'];
 const personFields = ['id', 'nickname', 'username'];
@@ -15,12 +17,32 @@ function validId(value) {
 }
 
 function createMessenger({nb, list, q, ApiError, query}) {
-  async function read(user, body) {
+  async function read(user, body, sessionToken) {
     const { conversationId, media = false, limit = 500 } = body || {};
     if ((conversationId != null && !validId(conversationId))
       || typeof media !== 'boolean' || (media && conversationId == null)
       || !Number.isInteger(limit) || limit < 1 || limit > 500) {
       throw new ApiError(400, 'Неверные параметры диалога');
+    }
+
+    const preview = conversationId == null && !media && body?.summaryShape === 'preview-v1';
+    // Opt in independently for summaries and normal threads; media keeps its
+    // original contract. The validator describes the freshly evaluated view.
+    const validCursor = value => value === '' || (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value));
+    const key = conversationId == null ? 'summaryCursor' : 'threadCursor';
+    const cursor = body?.[key];
+    const conditional = !media && typeof sessionToken === 'string' && validCursor(cursor);
+    function result(snapshot) {
+      if (!conditional) return snapshot;
+      // Preserve existing summary validators for clients that do not opt in to
+      // the new projection. Bind a thread validator to its conversation.
+      const identity = conversationId == null
+        ? [preview ? 'messenger-summary-preview-v1' : 'messenger-summary-v1']
+        : ['messenger-thread-v1', conversationId];
+      const next = createHmac('sha256', sessionToken).update(JSON.stringify([
+        ...identity, user.id, [...(user.knowledgeAudiences || [])].sort(), limit, snapshot
+      ])).digest('hex');
+      return next === cursor ? { [key]: next, unchanged: true } : { ...snapshot, [key]: next };
     }
 
     const ownFilter = { user_id: user.id };
@@ -32,17 +54,17 @@ function createMessenger({nb, list, q, ApiError, query}) {
     if (conversationId != null && !ids.includes(conversationId)) {
       throw new ApiError(404, 'Диалог недоступен');
     }
-    if (!ids.length) return { conversations: [], members: [], messages: [] };
+    if (!ids.length) return result({ conversations: [], members: [], messages: [] });
 
     const scope = { conversation_id: { $in: ids } };
     const messages = media ? { ...scope, attachment_id: { $ne: null } } : scope;
     const [otherMembers, page] = await Promise.all([
       list('chat_conversation_members', '&filter=' + q(scope) + '&appends[]=user'),
       nb('GET', 'chat_messages:list?filter=' + q(messages) + '&sort[]=-created_at&sort[]=-id&pageSize=' + limit
-        + (conversationId == null ? '&appends[]=author' : '&appends[]=author&appends[]=attachment'))
+        + (preview ? '&fields=' + messageFields.join(',') : conversationId == null ? '&appends[]=author' : '&appends[]=author&appends[]=attachment'))
     ]);
     if (!Array.isArray(otherMembers) || !Array.isArray(page)) throw new ApiError(502, 'Не удалось прочитать диалог');
-    return {
+    return result({
       conversations: own.filter(row => row.conversation && ids.includes(row.conversation.id)).map(row => ({
         ...pick(row.conversation, conversationFields),
         avatar: row.conversation.avatar ? pick(row.conversation.avatar, attachmentFields) : null,
@@ -53,10 +75,10 @@ function createMessenger({nb, list, q, ApiError, query}) {
       })),
       messages: page.filter(row => ids.includes(row.conversation_id)).map(row => ({
         ...pick(row, messageFields),
-        author: row.author ? pick(row.author, personFields) : null,
+        author: !preview && row.author ? pick(row.author, personFields) : null,
         attachment: row.attachment ? pick(row.attachment, attachmentFields) : null
       }))
-    };
+    });
   }
 
   async function unread(user, body) {

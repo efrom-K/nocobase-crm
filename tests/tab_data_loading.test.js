@@ -38,7 +38,7 @@ for (const f of ['dashboard.js', 'registry-tabs.js', '_crm-permissions.js', '_cr
 }
 
 // ---------- 2. loadMyConversations: старый vs новый ----------
-const fnSrc = src.match(/async function loadMyConversations\(\) \{[\s\S]*?\n\}\n/);
+const fnSrc = src.match(/async function loadMyConversations\([^)]*\) \{[\s\S]*?\n\}\n/);
 check('messenger.js: loadMyConversations найден', !!fnSrc);
 
 function makeData(C, N, M) {
@@ -149,7 +149,9 @@ function canon(list) {
   // ---------- 3. dashboard: без новых сетевых вызовов ----------
   const dash = fs.readFileSync(path.join(ROOT, 'src/dashboard.js'), 'utf8');
   check('dashboard: crmCanRequest-гейт сохранён', /crmCanRequest\(/.test(dash));
-  check('dashboard: Promise.all для 5 списков сохранён', /Promise\.all/.test(dash));
+  const overview = dash.slice(dash.indexOf('async function loadDashData('), dash.indexOf('function dashIds('));
+  check('dashboard: параллельны четыре чтения обзора, без дополнительных цен и участников', /Promise\.all/.test(overview)
+    && (overview.match(/dashList\(/g) || []).length === 4 && !/contract_price_periods|contract_members/.test(overview));
   check('dashboard: refreshDashboard с флагом loading', /dashState\.loading/.test(dash));
 
   // ---------- 4. registry: ограничение опроса моделей ----------

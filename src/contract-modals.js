@@ -422,9 +422,58 @@ if (!document.getElementById('contract-modal-style')) {
   document.head.appendChild(style);
 }
 
+// These are per-card, per-role requests. Side-panel failures must not
+// block another section or leave stale controls in a replaced contract card.
+let cmLatestCard;
+function cmStartCard(overlay) {
+  cmLatestCard = overlay;
+  const token = authToken(), role = ctx.api.auth?.role;
+  overlay.__cmCardLive = function() {
+    return cmLatestCard === overlay && overlay.isConnected && !overlay.__cmClosing
+      && token === authToken() && role === ctx.api.auth?.role;
+  };
+}
+function cmCardLive(overlay) { return !overlay.__cmCardLive || overlay.__cmCardLive(); }
+function cmSidePanel(overlay, selector, load, message) {
+  return Promise.resolve().then(function() {
+    if (cmCardLive(overlay)) return load();
+  }).catch(function() {
+    if (!cmCardLive(overlay)) return;
+    const target = overlay.querySelector(selector);
+    if (target) {
+      target.setAttribute('role', 'status');
+      target.textContent = message;
+    }
+  });
+}
+function cmLoadCardPanels(overlay, prefix, type, id, user, canEdit, r) {
+  cmSidePanel(overlay, '#' + prefix + '-addendums-list', function() {
+    return wireAddendums(overlay, prefix, type, id, user);
+  }, 'Не удалось загрузить дополнительные соглашения');
+  cmSidePanel(overlay, '#' + prefix + '-contacts-list', function() {
+    return wireContacts(overlay, prefix, type, id, canEdit);
+  }, 'Не удалось загрузить контакты');
+  const prices = cmSidePanel(overlay, '#' + prefix + '-price-list', function() {
+    return wirePrices(overlay, prefix, type, id, canEdit, r);
+  }, 'Не удалось загрузить дополнительные расчёты');
+  overlay.__cmInitialPrices = prices;
+  prices.then(function(ready) {
+    if (!cmCardLive(overlay)) return;
+    overlay.__cmPricesSettled = ready === true;
+    overlay.querySelectorAll('[data-cm-price-wait]').forEach(function(btn) {
+      if (!ready) { btn.setAttribute('title', 'Не удалось проверить условия оплаты. Откройте карточку заново.'); return; }
+      btn.disabled = false;
+      btn.removeAttribute('data-cm-price-wait');
+      btn.removeAttribute('title');
+    });
+  });
+}
+
 function closeContractModal() {
   const root = document.getElementById('contract-modal-root');
   if (!root) return;
+  root.__cmClosing = true;
+  if (cmLatestCard === root) cmLatestCard = null;
   root.classList.remove('cm-open');
   setTimeout(function() { if (root && root.parentNode) root.remove(); }, 220);
   document.removeEventListener('keydown', onModalEscape);
@@ -1857,9 +1906,10 @@ function totalUpdate(collection, oldRec, values) {
   if (t === cur || (t !== null && cur !== null && Math.abs(t - cur) < 0.005)) return null;
   return { total_amount: t };
 }
-function syncDerivedDom(derived) {
+function syncDerivedDom(derived, root) {
   Object.keys(derived || {}).forEach(function(name) {
-    document.querySelectorAll('#contract-modal-root [data-field="' + name + '"], #forming-modal-root [data-field="' + name + '"]').forEach(function(el) {
+    const field = '[data-field="' + name + '"]';
+    (root || document).querySelectorAll(root ? field : '#contract-modal-root ' + field + ', #forming-modal-root ' + field).forEach(function(el) {
       if (document.activeElement === el) return;
       const txt = fixed2Input(derived[name]);
       el.value = txt;
@@ -2140,6 +2190,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   const saveBtn = q('-price-save'), cancelBtn = q('-price-cancel'), statusEl = q('-price-status');
   const coll = type === 'forming' ? 'forming_contracts' : (type === 'completed' ? 'completed_contracts' : 'rental_contracts');
   canEdit = canEdit && await crmCanRequest(coll, 'update');
+  if (!cmCardLive(overlay)) return;
   const compEl = function(key, what) { return formEl.querySelector('[data-comp-' + what + '="' + key + '"]'); };
   let items = [];
   let editId = null;
@@ -2220,17 +2271,20 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
   }
   async function refresh() {
     try { items = await loadPricePeriods(type, id); }
-    catch (e) { listEl.innerHTML = '<span style="color:#c23b3b;font-size:12px;">Не удалось загрузить дополнительные расчёты</span>'; return; }
+    catch (e) { if (cmCardLive(overlay)) listEl.textContent = 'Не удалось загрузить дополнительные расчёты'; return; }
+    if (!cmCardLive(overlay)) return;
     renderList(); renderSummary();
     if (overlay.__cmRefreshStatus) overlay.__cmRefreshStatus();
     return true;
   }
   overlay.__cmPricePeriods = function() { return items; };
-  overlay.__cmAfterPriceChange = async function() { await applySchedule(); renderSummary(); };
   const loaded = await refresh();
-  if (loaded && type === 'active') await applySchedule();   // карточку открыли в день смены периода раньше ночного скрипта
+  if (!loaded || !cmCardLive(overlay)) return;
+  if (type === 'active') await applySchedule();   // карточку открыли в день смены периода раньше ночного скрипта
+  if (!cmCardLive(overlay)) return;
+  overlay.__cmAfterPriceChange = async function() { await applySchedule(); if (cmCardLive(overlay)) renderSummary(); };
   overlay.addEventListener('input', function(e) { if (items.length && !(e.target && e.target.closest && e.target.closest('.cm-price-form'))) { renderList(); renderSummary(); } });
-  if (!canEdit || !addBtn) return;
+  if (!canEdit || !addBtn) return true;
   addBtn.style.display = '';
 
   // три галочки: какие цены меняет период; поля появляются только у отмеченных
@@ -2382,14 +2436,15 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     const resp = await updateWithHistory(coll, id, updates, opts);
     const all = Object.assign({}, updates, (resp && resp.__cmDerived) || {});
     if (r) Object.assign(r, all);
-    syncDerivedDom(all);
+    if (!cmCardLive(overlay)) return all;
+    syncDerivedDom(all, overlay);
     if (type === 'active' && r) renderAllActiveReadonly(overlay, r);
     return all;
   }
   // Текущие цены договора = периоды на сегодня, иначе основные значения (та же логика, что у ночного scripts/apply_price_schedule.py).
   // При смене — запись в историю и уведомление прикреплённой бухгалтерии (кроме того, кто сменил).
   async function applySchedule(previousPeriod) {
-    if (type !== 'active' || !r || !canEdit) return;
+    if (type !== 'active' || !r || !canEdit || !cmCardLive(overlay)) return;
     const tgt = scheduleTarget(items, Object.assign({}, r, { area_sqm: recVal('area_sqm'), area_lines: recVal('area_lines') }), todayIsoLocal(), previousPeriod);
     const upd = {}, changed = [];
     // несколько площадей: площадь договора — на сегодня (по периоду аренды или основным площадям)
@@ -2415,6 +2470,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
     const text = changed.map(function(c) { const p = tgt.active[c.key]; return p ? c.title + ' по периоду ' + periodRange(p) + ': ' + compLabel(c, p) : c.title + ': основное значение ' + baseLabel(c, r); }).join('; ');
     try {
       await applyToContract(upd, { schedule: true });
+      if (!cmCardLive(overlay)) return;
       logHistory(type, id, [{ action: 'price', text: text }]);
       const me = await getCurrentUser();
       const title = 'Договор ' + (r.contract_number || r.object_name || ('#' + id));
@@ -2426,6 +2482,7 @@ async function wirePrices(overlay, prefix, type, id, canEdit, r) {
       renderSummary();
     } catch (e) { cmToast('Не удалось обновить цены договора'); }
   }
+  return true;
 }
 
 // ---------- статусы-светофоры (только активные договоры) ----------
@@ -2858,7 +2915,8 @@ async function wireContacts(overlay, prefix, contractType, contractId, canEdit) 
 
   async function refresh(changed) {
     try { items = await loadContacts(contractType, contractId); }
-    catch (e) { listEl.innerHTML = '<span style="color:#c23b3b;font-size:12px;">Не удалось загрузить контакты</span>'; return; }
+    catch (e) { if (cmCardLive(overlay)) listEl.textContent = 'Не удалось загрузить контакты'; return; }
+    if (!cmCardLive(overlay)) return;
     if (changed) syncMainContact(contractType, contractId, items);
     listEl.innerHTML = renderContactsList(items, canEdit);
     if (!canEdit) return;
@@ -2879,7 +2937,7 @@ async function wireContacts(overlay, prefix, contractType, contractId, canEdit) 
     });
   }
   await refresh();
-  if (!canEdit || !addBtn) return;
+  if (!cmCardLive(overlay) || !canEdit || !addBtn) return;
 
   addBtn.style.display = '';
   phoneEl.addEventListener('input', function() { formatPhoneInput(phoneEl); });
@@ -3286,6 +3344,7 @@ async function openCompletedContractModal(id) {
     </div>
   `;
   document.body.appendChild(overlay);
+  cmStartCard(overlay);
   markContractNotificationsRead('completed', id);
   overlay.querySelector('.ant-modal-mask').addEventListener('click', closeContractModal);
   overlay.querySelector('#cm-close-btn').addEventListener('click', closeContractModal);
@@ -3298,6 +3357,7 @@ async function openCompletedContractModal(id) {
       getCurrentUser(),
       ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members', 'closing_files'] })
     ]);
+    if (!cmCardLive(overlay)) return;
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     const pending = r.closure_state === 'pending';
     const canManage = !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser)));
@@ -3361,15 +3421,13 @@ async function openCompletedContractModal(id) {
     body.style.color = '';
     body.innerHTML = html;
     wireContractPdf(overlay, 'completed_contracts', id, pending ? 'Закрытие документов' : 'Договор в архиве');
-    await wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
+    cmSidePanel(overlay, '[data-closing-list]', function() {
+      return wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
+    }, 'Не удалось загрузить документы о завершении');
     paintInnStatus(overlay, r);
     const addAddBtn = overlay.querySelector('#cm-completed-addendum-add-btn');
     if (addAddBtn && !canManage) addAddBtn.style.display = 'none';
-    await Promise.all([
-      wireAddendums(overlay, 'cm-completed', 'completed', id, currentUser),
-      wireContacts(overlay, 'cm-completed', 'completed', id, canManage),
-      wirePrices(overlay, 'cm-completed', 'completed', id, canManage, r)
-    ]);
+    cmLoadCardPanels(overlay, 'cm-completed', 'completed', id, currentUser, canManage, r);
     wireHistory(overlay, 'cm-completed', 'completed', id);
     wireActiveBlockEdits(overlay, id, r, currentUser, 'completed_contracts');
     if (canManage) {
@@ -3437,6 +3495,7 @@ async function openContractModal(id) {
     </div>
   `;
   document.body.appendChild(overlay);
+  cmStartCard(overlay);
   markContractNotificationsRead('active', id);
   overlay.querySelector('.ant-modal-mask').addEventListener('click', closeContractModal);
   overlay.querySelector('#cm-close-btn').addEventListener('click', closeContractModal);
@@ -3449,6 +3508,7 @@ async function openContractModal(id) {
       getCurrentUser(),
       ctx.api.resource('rental_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] })
     ]);
+    if (!cmCardLive(overlay)) return;
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     r.__kind = 'active';
     const members = r.contract_members || [];
@@ -3504,11 +3564,7 @@ async function openContractModal(id) {
     body.innerHTML = html;
     wireContractPdf(overlay, 'rental_contracts', id, 'Активный договор');
     paintInnStatus(overlay, r);
-    await Promise.all([
-      wireAddendums(overlay, 'cm-active', 'active', id, currentUser),
-      wireContacts(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser)),
-      wirePrices(overlay, 'cm-active', 'active', id, canEditActiveBlocks(currentUser), r)
-    ]);
+    cmLoadCardPanels(overlay, 'cm-active', 'active', id, currentUser, canEditActiveBlocks(currentUser), r);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-active', 'active', id);
     wireActiveBlockEdits(overlay, id, r, currentUser);
@@ -4082,12 +4138,20 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
   root.__cmActiveRec = r;
   root.__cmActiveColl = coll;
   if (coll === 'completed_contracts' ? !(currentUser && (currentUser.__isAdmin || canEditContracts(currentUser))) : !canEditActiveBlocks(currentUser)) return;
-  root.querySelectorAll('[data-active-edit-toggle]').forEach(function(btn) { btn.style.display = ''; });
+  root.querySelectorAll('[data-active-edit-toggle]').forEach(function(btn) {
+    btn.style.display = '';
+    if (root.__cmInitialPrices && !root.__cmPricesSettled && ['areas', 'pay'].includes(btn.getAttribute('data-active-edit-toggle'))) {
+      btn.disabled = true;
+      btn.setAttribute('data-cm-price-wait', '');
+      btn.setAttribute('title', 'Загружаем действующие условия оплаты');
+    }
+  });
 
   root.querySelectorAll('[data-active-edit-toggle]').forEach(function(btn) {
     if (btn.__cmBound) return;
     btn.__cmBound = true;
     btn.addEventListener('click', function() {
+      if (!cmCardLive(root)) return;
       const key = btn.getAttribute('data-active-edit-toggle');
       const readonly = root.querySelector('[data-active-readonly="' + key + '"]');
       const form = root.querySelector('[data-active-form="' + key + '"]');
@@ -4108,6 +4172,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
     if (btn.__cmBound) return;
     btn.__cmBound = true;
     btn.addEventListener('click', function() {
+      if (!cmCardLive(root)) return;
       const key = btn.getAttribute('data-active-cancel');
       const readonly = root.querySelector('[data-active-readonly="' + key + '"]');
       const form = root.querySelector('[data-active-form="' + key + '"]');
@@ -4122,6 +4187,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
     if (btn.__cmBound) return;
     btn.__cmBound = true;
     btn.addEventListener('click', async function() {
+      if (!cmCardLive(root)) return;
       const key = btn.getAttribute('data-active-save');
       const block = ACTIVE_BLOCK_DEFS.find(function(b) { return b.key === key; });
       const form = root.querySelector('[data-active-form="' + key + '"]');
@@ -4175,7 +4241,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
           });
         }
         Object.assign(r, values, (upResp && upResp.__cmDerived) || {});
-        if (root.__cmAfterPriceChange) await root.__cmAfterPriceChange();
+        if (root.__cmPricesSettled && root.__cmAfterPriceChange) await root.__cmAfterPriceChange();
         if (root.__cmRefreshStatus) await root.__cmRefreshStatus();
         renderAllActiveReadonly(root, r);
         readonly.innerHTML = block.readonlyRenderer
@@ -4557,6 +4623,7 @@ async function wireAddendums(overlay, prefix, contractType, contractId, currentU
   }
   async function refresh() {
     items = await loadAddendums(contractType, contractId);
+    if (!cmCardLive(overlay)) return;
     listEl.innerHTML = renderAddendumsList(items, canEdit);
     if (overlay.__cmRefreshStatus) overlay.__cmRefreshStatus();
     bindFileOpenLinks(listEl);
@@ -4589,6 +4656,7 @@ async function wireAddendums(overlay, prefix, contractType, contractId, currentU
     });
   }
   await refresh();
+  if (!cmCardLive(overlay)) return;
 
   addBtn.addEventListener('click', function() {
     if (formEl.style.display !== 'none' && !editId) { formEl.style.display = 'none'; return; }
@@ -4982,6 +5050,8 @@ async function finalizeContract(id, members, contractNumber, fromDraft) {
 function closeFormingModal(immediate) {
   const root = document.getElementById('forming-modal-root');
   if (!root) return;
+  root.__cmClosing = true;
+  if (cmLatestCard === root) cmLatestCard = null;
   const flushes = [];
   root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
   document.removeEventListener('keydown', onFormingModalEscape);
@@ -5052,6 +5122,8 @@ async function purgeIfEmptyDraftRecord(id) {
 function closeDraftModal(immediate) {
   const root = document.getElementById('draft-modal-root');
   if (!root) return;
+  root.__cmClosing = true;
+  if (cmLatestCard === root) cmLatestCard = null;
   const flushes = [];
   root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
   document.removeEventListener('keydown', onDraftModalEscape);
@@ -5274,6 +5346,7 @@ async function openDraftModal(id, isQuickHint) {
     </div>
   `;
   document.body.appendChild(overlay);
+  cmStartCard(overlay);
   overlay.__cmContractId = id || null;
   overlay.querySelector('.ant-modal-mask').addEventListener('click', closeDraftModal);
   overlay.querySelector('#cm-close-btn').addEventListener('click', closeDraftModal);
@@ -5282,18 +5355,16 @@ async function openDraftModal(id, isQuickHint) {
 
   const body = overlay.querySelector('#cm-body');
   const currentUser = await getCurrentUser();
+  if (!cmCardLive(overlay)) return;
 
   async function wireLoadedDraft(r, realId) {
+    if (!cmCardLive(overlay)) return;
     overlay.__cmContractId = realId;
     body.style.color = '';
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
     wireContractPdf(overlay, 'draft_contracts', realId, 'Черновик договора');
     paintInnStatus(overlay, r);
-    await Promise.all([
-      wireAddendums(overlay, 'cm-forming', 'draft', realId, currentUser),
-      wireContacts(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser)),
-      wirePrices(overlay, 'cm-forming', 'draft', realId, canEditActiveBlocks(currentUser), r)
-    ]);
+    cmLoadCardPanels(overlay, 'cm-forming', 'draft', realId, currentUser, canEditActiveBlocks(currentUser), r);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-forming', 'draft', realId);
     if (r.is_quick || (r.current_stage || 0) === 0) {
@@ -5709,6 +5780,7 @@ async function openFormingContractModal(id) {
     </div>
   `;
   document.body.appendChild(overlay);
+  cmStartCard(overlay);
   overlay.__cmContractId = id;
   markContractNotificationsRead('forming', id);
   overlay.querySelector('.ant-modal-mask').addEventListener('click', closeFormingModal);
@@ -5722,6 +5794,7 @@ async function openFormingContractModal(id) {
       getCurrentUser(),
       ctx.api.resource('forming_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] })
     ]);
+    if (!cmCardLive(overlay)) return;
     const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
     const members = r.contract_members || [];
     const isMember = !!(currentUser && members.some(function(m) { return m.id === currentUser.id; }));
@@ -5758,11 +5831,7 @@ async function openFormingContractModal(id) {
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
     wireContractPdf(overlay, 'forming_contracts', id, 'Договор в оформлении');
     paintInnStatus(overlay, r);
-    await Promise.all([
-      wireAddendums(overlay, 'cm-forming', 'forming', id, currentUser),
-      wireContacts(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser)),
-      wirePrices(overlay, 'cm-forming', 'forming', id, canEditActiveBlocks(currentUser), r)
-    ]);
+    cmLoadCardPanels(overlay, 'cm-forming', 'forming', id, currentUser, canEditActiveBlocks(currentUser), r);
     wireDerivedHints(overlay);
     wireHistory(overlay, 'cm-forming', 'forming', id);
 

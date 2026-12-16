@@ -251,7 +251,12 @@ function paymentStatsDashboard() {
       return `<div class="tk-view${key === 'late' && result.rows.length ? ' bad' : ''}"><span class="l">${escape(label)}</span><b class="n">${money(result.cents)}</b><span class="l">${result.rows.length} заявок · ${['all','completed'].includes(key) ? 'За период' : 'Сейчас'}</span></div>`;
     };
 
+    const charts = [];
     function chart(series, emptyText) {
+      const index = charts.push({series, emptyText}) - 1;
+      return '<div data-pay-chart="' + index + '">' + chartRows(series, emptyText) + '</div>';
+    }
+    function chartRows(series, emptyText) {
       if (!series.length) return '<div class="tk-empty">' + emptyText + '</div>';
       const value = (item) => showMoney ? Number(item.cents) : item.rows.length;
       const scale = series.reduce((max, [, item]) => Math.max(max, Math.abs(value(item))), 1);
@@ -351,9 +356,15 @@ function paymentStatsDashboard() {
       panel.querySelector('[data-pay-period]').focus();
     };
     panel.querySelector('[data-pay-metric]').onchange = (event) => {
-      showMoney = event.target.value === 'sum';
-      mount(panel, model);
-      panel.querySelector('[data-pay-metric]').focus();
+      const next = event.target.value === 'sum';
+      if (next === showMoney) return;
+      showMoney = next;
+      // Changing chart units does not change the scoped rows or report period.
+      // Keep native controls, focus and table scroll positions intact.
+      panel.querySelectorAll('[data-pay-chart]').forEach((chart, index) => {
+        const {series, emptyText} = charts[index];
+        chart.innerHTML = chartRows(series, emptyText);
+      });
     };
   };
 }

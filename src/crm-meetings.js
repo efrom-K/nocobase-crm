@@ -39,40 +39,86 @@ function mtInstallStyles() {
   const style = document.createElement('style');
   style.id = 'crm-meeting-style';
   style.textContent = `
+#crm-meetings{--mt-ink:#1c2d58;--mt-muted:#505d74;--mt-line:#dfe3ec;--mt-surface:#f5f7fb;--mt-danger:#a83232;min-width:0}
 #crm-meetings [hidden]{display:none!important}
-#crm-meetings .mt-event{text-align:left;width:100%}
+#crm-meetings .cal-title{font-size:clamp(22px,3vw,30px)}
+#crm-meetings .cal-tools{justify-content:space-between}
+#crm-meetings .mt-actions,#crm-meetings .mt-tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#crm-meetings .mt-actions{margin-left:auto}
+#crm-meetings .cal-chip[data-create]{background:var(--mt-ink);color:#fff;border-color:var(--mt-ink)}
+#crm-meetings .cal-chip[data-create]:hover{background:#304779}
+#crm-meetings .mt-event{text-align:left;width:100%;padding:10px 12px;gap:6px 16px;flex-wrap:wrap;align-items:baseline}
 #crm-meetings .mt-event[data-status=cancelled]{--c:#68748a!important}
-#crm-meetings dialog{border:0;padding:0;width:min(760px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);margin:24px auto auto;overflow:auto;border-radius:12px}
+#crm-meetings .mt-event .cal-copy{flex:1 1 11rem}
+#crm-meetings .mt-time{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--mt-ink)}
+#crm-meetings .mt-tags{gap:4px 6px}
+#crm-meetings .mt-tag{display:inline-block;padding:2px 6px;border-radius:4px;background:#e8edf7;color:#364873;font-size:12px;line-height:1.4}
+#crm-meetings .mt-tag[data-tone=done]{background:#e5f1ea;color:#285d40}
+#crm-meetings .mt-tag:is([data-tone=cancelled],[data-tone=no]){background:#faeeee;color:#892f2f}
+#crm-meetings .mt-tag[data-tone=yes]{background:#e5f1ea;color:#285d40}
+#crm-meetings .mt-tag[data-tone=maybe]{background:#fbf0d7;color:#6b4611}
+#crm-meetings .mt-state{text-align:left;padding:14px 16px;border:1px dashed var(--mt-line);border-radius:8px;background:var(--mt-surface);color:var(--mt-muted)}
+#crm-meetings .mt-state[role=alert]{border-color:#edc4c4;background:#faeeee;color:var(--mt-danger);overflow-wrap:anywhere}
+#crm-meetings .st{min-width:0}
+#crm-meetings .st-tiles{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr))}
+#crm-meetings .st-bar .cal-seg{flex-wrap:wrap}
+#crm-meetings .st-card .st-ch{flex-wrap:wrap;gap:4px 12px}
+#crm-meetings .st-scroll .st-t:not(.st-wk){min-width:320px}
+#crm-meetings dialog{box-sizing:border-box;border:1px solid var(--mt-line);padding:0;width:min(760px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);margin:auto;overflow:auto;border-radius:12px;color:inherit}
 #crm-meetings dialog::backdrop{background:rgba(20,28,40,.5)}
-#crm-meetings dialog[data-card]{width:calc(100% - 16px);height:calc(100dvh - 16px);max-height:none;margin:auto;overflow:hidden}
+#crm-meetings dialog[data-card]{width:min(1240px,calc(100% - 24px));height:min(820px,calc(100dvh - 24px));overflow:hidden}
 #crm-meetings .mt-modal{max-width:none;min-width:0;min-height:0}
-#crm-meetings [data-card] .mt-modal{height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
-#crm-meetings [data-card] .tk-card-body{grid-row:3}
+#crm-meetings [data-card] .mt-modal{height:100%;display:flex;flex-direction:column}
+#crm-meetings [data-card] .tk-card-body{flex:1;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"details thread"}
+#crm-meetings .tk-card-body .tk-tl{border-right:0;border-left:1px solid var(--mt-line)}
 #crm-meetings .tk-box-t{margin:0;overflow-wrap:anywhere}
+#crm-meetings .tk-box-h{align-items:flex-start}
+#crm-meetings .tk-box-h .tk-x{flex-shrink:0}
+#crm-meetings .tk-card-data .tk-card-section:first-child{margin-top:0}
+#crm-meetings .tk-card-section,#crm-meetings fieldset{min-width:0}
+#crm-meetings .tk-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+#crm-meetings .mt-place{grid-column:1/-1}
+#crm-meetings .mt-place a{overflow-wrap:anywhere}
 #crm-meetings .tk-form .mt-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px}
 #crm-meetings dialog :is(input:not([type=checkbox]),textarea,select){border:1px solid #c3cad8;border-radius:6px;padding:7px 10px;font:inherit;font-size:13.5px;background:#fff;color:#1f2433;box-sizing:border-box;min-width:0}
 #crm-meetings dialog :is(input,textarea,select):focus-visible{outline:2px solid #2f4a8a;outline-offset:1px}
-#crm-meetings .tk-comment textarea{background:#f3f5f9;border-radius:14px}
+#crm-meetings .tk-comment textarea{background:var(--mt-surface);border-radius:8px}
 #crm-meetings .tk-pill.st-ok{color:#2f7d4f;background:#e5f1ea;border-color:#bdd9c8}
 #crm-meetings .tk-pill.st-badt{color:#a83232;background:#faeeee;border-color:#edc4c4}
 #crm-meetings .tk-f input[type=checkbox]{width:auto;margin:0}
 #crm-meetings .mt-checks{max-height:144px;overflow:auto;margin-top:8px;display:grid;gap:4px}
-#crm-meetings .mt-checks label{display:flex;align-items:center;gap:8px;padding:5px 8px;margin:0;overflow-wrap:anywhere}
+#crm-meetings .mt-checks label{display:flex;align-items:center;gap:8px;padding:6px 8px;margin:0;overflow-wrap:anywhere}
 #crm-meetings .mt-checks label:hover{background:#eef2f9}
-#crm-meetings .mt-error{color:#a83232;margin:0;padding:10px 20px;grid-row:2}
+#crm-meetings .mt-error{color:var(--mt-danger);background:#faeeee;margin:0;padding:10px 20px;overflow-wrap:anywhere}
 #crm-meetings .mt-text{white-space:pre-wrap;overflow-wrap:anywhere}
 #crm-meetings .mt-section-form{margin-top:12px}
-#crm-meetings .mt-thread{padding:12px;background:#f3f5f9}
-#crm-meetings .mt-msg{background:#fff;border:1px solid #dfe3ec;border-radius:8px;padding:8px 12px;margin-bottom:8px}
+#crm-meetings .mt-section-form + .mt-section-form,#crm-meetings .mt-cancel{border-top:1px solid var(--mt-line);padding-top:12px}
+#crm-meetings .mt-thread{padding:12px;background:var(--mt-surface);min-height:0}
+#crm-meetings .mt-msg{background:#fff;border:1px solid var(--mt-line);border-radius:8px;padding:8px 12px;margin-bottom:8px;overflow-wrap:anywhere}
+#crm-meetings .mt-msg small{color:var(--mt-muted)}
 #crm-meetings .mt-msg p{margin:4px 0}
-#crm-meetings .mt-selected-people{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-#crm-meetings .mt-person-row{display:flex;align-items:flex-start;gap:8px}
+#crm-meetings .mt-selected-people{display:flex;flex-wrap:wrap;gap:6px}
+#crm-meetings .mt-selected-people:not(:empty){margin-top:8px}
+#crm-meetings .mt-selected-people button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;background:var(--mt-surface)}
+#crm-meetings .mt-person-row{display:flex;align-items:center;gap:8px}
 #crm-meetings .mt-person-row .tk-person{flex:1;min-width:0}
-#crm-meetings .mt-people{display:grid;gap:6px;margin:0;padding:0;list-style:none}
-#crm-meetings .mt-people li{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-@media(min-width:851px){#crm-meetings [data-card] .mt-modal{grid-template-rows:auto minmax(0,1fr)}#crm-meetings [data-card] .tk-card-body{grid-row:auto}#crm-meetings [data-card] .mt-error:not([hidden]){grid-row:auto}#crm-meetings [data-card] .mt-modal:has(.mt-error:not([hidden])){grid-template-rows:auto auto minmax(0,1fr)}}
-@media(max-width:850px){#crm-meetings dialog[data-card]{width:100%;height:100dvh;border-radius:0}#crm-meetings [data-card] .mt-modal:has(.mt-error:not([hidden])){grid-template-rows:auto auto auto minmax(0,1fr)}#crm-meetings [data-card] .mt-modal:has(.mt-error:not([hidden])) .tk-card-body{grid-row:4}}
-@media(max-width:600px){#crm-meetings dialog:not([data-card]){width:100%;max-height:100dvh;margin:0 auto;border-radius:0}#crm-meetings .tk-form,#crm-meetings .tk-form .mt-fields{grid-template-columns:minmax(0,1fr)}#crm-meetings .tk-f :is(input,textarea,select){font-size:16px}}
+#crm-meetings .mt-people{display:grid;margin:0;padding:0;list-style:none}
+#crm-meetings .mt-people li{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:6px 0}
+#crm-meetings .mt-people li+li{border-top:1px solid var(--mt-line)}
+#crm-meetings .mt-controls{margin-top:12px}
+@media(max-width:850px){
+  #crm-meetings dialog[data-card]{width:100%;height:100dvh;max-height:none;border:0;border-radius:0}
+  #crm-meetings [data-card] .tk-card-body{grid-template-columns:minmax(0,1fr);grid-template-areas:"details"}
+  #crm-meetings [data-card] [data-task-pane=chat] .tk-card-body{grid-template-areas:"thread"}
+  #crm-meetings .tk-card-body .tk-tl{border-left:0}
+}
+@media(max-width:600px){
+  #crm-meetings .cal-seg button,#crm-meetings .cal-chip,#crm-meetings dialog .tk-x{min-height:44px}
+  #crm-meetings dialog:not([data-card]){width:100%;max-height:100dvh;border-radius:0}
+  #crm-meetings .tk-box-h,#crm-meetings .tk-box-b{padding-left:12px;padding-right:12px}
+  #crm-meetings .tk-form,#crm-meetings .tk-form .mt-fields{grid-template-columns:minmax(0,1fr)}
+  #crm-meetings dialog :is(input:not([type=checkbox]),textarea,select){font-size:16px}
+}
 `;
   document.head.appendChild(style);
 }
@@ -80,29 +126,35 @@ mtInstallStyles();
 ctx.render(`<section class="cal" id="crm-meetings"><div class="cal-head"><h2 class="cal-title">Совещания</h2>
 <div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button></div></div>
 <div class="cal-tools"><div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
-<button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
-<button type="button" class="cal-chip on" data-create hidden>Назначить</button></div>
+<div class="mt-actions"><button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
+<button type="button" class="cal-chip on" data-create hidden>Назначить</button></div></div>
 <div data-meeting-content aria-live="polite"></div><dialog aria-labelledby="mt-dialog-title"><div class="mt-modal tk-box"></div></dialog></section>`);
 
 const mt = (ctx.element && ctx.element.querySelector('#crm-meetings')) || document.getElementById('crm-meetings');
 const mtDialog = mt.querySelector('dialog');
 const mtModal = mt.querySelector('.mt-modal');
+function mtTag(label, tone = '') {
+  return label ? '<span class="mt-tag" data-tone="' + mtEsc(tone) + '">' + mtEsc(label) + '</span>' : '';
+}
+function mtNotice(text, kind = '') {
+  return '<div class="cal-empty mt-state"' + (kind ? ' role="' + kind + '"' : '') + '>' + mtEsc(text) + '</div>';
+}
 function mtEvent(meeting) {
-  const metadata = [meeting.start + '–' + meeting.end + ' МСК', mtStatuses[meeting.status],
-    meeting.response && mtResponses[meeting.response], meeting.series && 'Серия'].filter(Boolean).join(' · ');
   return '<button type="button" class="cal-it mt-event" data-meeting="' + Number(meeting.id) + '" data-status="' + mtEsc(meeting.status)
-    + '" style="--c:' + mtMeetingColor + '"><span class="cal-copy"><span class="cal-t">' + mtEsc(meeting.title)
-    + '</span><span class="cal-s">' + mtEsc(metadata) + '</span></span></button>';
+    + '" style="--c:' + mtMeetingColor + '"><span class="mt-time">' + mtEsc(meeting.start + '–' + meeting.end + ' МСК')
+    + '</span><span class="cal-copy"><span class="cal-t">' + mtEsc(meeting.title)
+    + '</span><span class="mt-tags">' + mtTag(mtStatuses[meeting.status], meeting.status)
+    + mtTag(mtResponses[meeting.response], meeting.response) + (meeting.series ? mtTag('Серия') : '') + '</span></span></button>';
 }
 function mtDay(day, entries, month) {
   return '<section class="cal-day' + (month ? ' cal-month-day' : '') + '"><h3 class="cal-day-h"><time datetime="' + day + '">'
     + mtEsc(mtLabel(day)) + '</time></h3><div class="cal-day-events">'
-    + (entries.map(mtEvent).join('') || '<div class="cal-empty">На этот день совещаний нет</div>') + '</div></section>';
+    + (entries.map(mtEvent).join('') || mtNotice('На этот день совещаний нет')) + '</div></section>';
 }
 function mtStatsRender(stats) {
-  if (!stats) return '<div class="cal-empty">Статистика пока не загружена</div>';
+  if (!stats) return mtNotice('Статистика пока не загружена');
   const periods = [[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Всё время']];
-  const period = 'за ' + periods.find(p => p[0] === mtState.statsDays)[1].toLowerCase();
+  const period = mtState.statsDays ? 'за ' + periods.find(p => p[0] === mtState.statsDays)[1].toLowerCase() : 'за всё время';
   const tiles = [
     ['Всего совещаний', stats.total, period], ['Запланировано', stats.planned, period],
     ['Предстоит', stats.upcoming, 'сегодня и позже'], ['Проведено', stats.done, period],
@@ -120,12 +172,12 @@ function mtStatsRender(stats) {
   const date = day => day.slice(8, 10) + '.' + day.slice(5, 7);
   const card = (title, hint, content) => '<section class="st-card"><div class="st-ch"><h3 class="st-ct">' + title
     + '</h3><span class="st-hint">' + hint + '</span></div>' + content + '</section>';
-  const answerTable = '<table class="st-t"><thead><tr>' + answers.map(([label]) => '<th class="n" scope="col">' + label + '</th>').join('')
-    + '</tr></thead><tbody><tr>' + answers.map(([, value]) => cell(value)).join('') + '</tr></tbody></table>';
-  const weekTable = weeks.length ? '<div class="st-scroll"><table class="st-t st-wk"><thead><tr><th scope="col">Неделя с</th>'
+  const answerTable = '<div class="st-scroll" tabindex="0" role="region" aria-label="Ответы участников"><table class="st-t"><thead><tr>' + answers.map(([label]) => '<th class="n" scope="col">' + label + '</th>').join('')
+    + '</tr></thead><tbody><tr>' + answers.map(([, value]) => cell(value)).join('') + '</tr></tbody></table></div>';
+  const weekTable = weeks.length ? '<div class="st-scroll" tabindex="0" role="region" aria-label="Сводка по неделям"><table class="st-t st-wk"><thead><tr><th scope="col">Неделя с</th>'
     + weeks.map(w => '<th class="n" scope="col">' + mtEsc(date(w.from)) + '</th>').join('') + '</tr></thead><tbody>'
     + rows.map(([label, count]) => '<tr><th scope="row">' + label + '</th>' + weeks.map(w => cell(count(w))).join('') + '</tr>').join('')
-    + '</tbody></table></div>' : '<div class="st-hint">Данных за период нет</div>';
+    + '</tbody></table></div>' : mtNotice('Данных за период нет');
   return '<div class="st"><div class="st-bar"><span class="st-lbl">Период</span><div class="cal-seg" aria-label="Период">'
     + periods.map(([days, label]) => '<button type="button" class="' + (mtState.statsDays === days ? 'on' : '')
       + '" data-period="' + days + '" aria-pressed="' + (mtState.statsDays === days) + '">' + label + '</button>').join('') + '</div></div>'
@@ -149,13 +201,14 @@ function mtRender() {
     button.setAttribute('aria-pressed', String(current));
   }
   const content = mt.querySelector('[data-meeting-content]');
-  if (mtState.tab === 'stats') {
-    if (mtState.loading || mtState.error) { content.innerHTML = '<div class="cal-empty">' + mtEsc(mtState.error || 'Загрузка статистики…') + '</div>'; return; }
-    content.innerHTML = mtStatsRender(mtState.stats);
+  if (mtState.loading || mtState.error) {
+    content.innerHTML = mtState.error
+      ? mtNotice(mtState.error, 'alert')
+      : mtNotice(mtState.tab === 'stats' ? 'Загрузка статистики…' : 'Загрузка совещаний…', 'status');
     return;
   }
-  if (mtState.loading || mtState.error) {
-    content.innerHTML = '<div class="cal-empty">' + mtEsc(mtState.error || 'Загрузка совещаний…') + '</div>';
+  if (mtState.tab === 'stats') {
+    content.innerHTML = mtStatsRender(mtState.stats);
     return;
   }
   const byDate = {};
@@ -164,7 +217,7 @@ function mtRender() {
     const days = Object.entries(byDate).filter(([, entries]) => entries.some(meeting => meeting.status !== 'cancelled'));
     content.innerHTML = days.length ? '<div class="cal-days">' + days.map(([day, entries]) =>
       mtDay(day, entries.filter(meeting => meeting.status !== 'cancelled'), false)).join('') + '</div>'
-      : '<div class="cal-empty">В ближайшие 30 дней совещаний нет</div>';
+      : mtNotice('В ближайшие 30 дней совещаний нет');
     return;
   }
   content.innerHTML = crmCalendarMonthHeading(mtState.month, mtToday) + crmCalendarMonthGrid({
@@ -220,7 +273,7 @@ function mtChecklist(people, key, selected) {
     + (selected && person.present ? ' checked' : '') + '> ' + mtEsc(person.name) + '</label>').join('') + '</div>';
 }
 async function mtCreate() {
-  mtShow('Назначить совещание', '<p>Загрузка участников…</p>');
+  mtShow('Назначить совещание', mtNotice('Загрузка участников…', 'status'));
   try {
     const result = await mtApi('people=1');
     if (!mtDialog.open) return;
@@ -292,18 +345,18 @@ function mtCard(data) {
   const textBlock = (label, text) => text ? '<div><strong>' + label + '</strong><p class="mt-text">' + mtEsc(text) + '</p></div>' : '';
   const statusClass = meeting.status === 'done' ? 'st-ok' : meeting.status === 'cancelled' ? 'st-badt' : '';
   const status = '<small><span class="tk-pill ' + statusClass + '">' + mtEsc(mtStatuses[meeting.status]) + '</span> · №' + Number(meeting.id) + '</small>';
-  const meta = (label, value) => '<div><div class="l">' + label + '</div>' + value + '</div>';
+  const meta = (label, value, extra = '') => '<div class="' + extra + '"><div class="l">' + label + '</div>' + value + '</div>';
   let content = '<div class="tk-card-body"><div class="tk-card-data"><section class="tk-card-section"><h3>Сведения о совещании</h3><div class="tk-meta">'
     + meta('Дата', mtEsc(mtLabel(meeting.day))) + meta('Время, МСК', mtEsc(meeting.start + '–' + meeting.end))
     + meta('Организатор', mtEsc(meeting.organizer_name)) + (meeting.series ? meta('Тип', 'Серия встреч') : '')
-    + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place)) : '') + '</div></section>'
+    + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place), 'mt-place') : '') + '</div></section>'
     + (meeting.agenda ? '<section class="tk-card-section"><h3>Повестка</h3><div class="tk-desc mt-text">' + mtEsc(meeting.agenda) + '</div></section>' : '')
     + '<section class="tk-card-section"><h3>Участники <small class="tk-hint">' + people.length + '</small></h3>'
-    + (people.length ? '<ul class="mt-people">' + people.map(person => '<li>' + mtEsc(person.name) + '<span class="tk-pill">'
-      + mtEsc(person.present ? 'Присутствовал' : mtResponses[person.response]) + '</span></li>').join('') + '</ul>'
+    + (people.length ? '<ul class="mt-people">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
+      + mtTag(person.present ? 'Присутствовал' : mtResponses[person.response], person.present ? 'done' : person.response) + '</li>').join('') + '</ul>'
       : '<div class="tk-hint">Участники не добавлены</div>');
   if (canWrite && !canManage && meeting.status === 'planned') {
-    content += '<div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div>';
+    content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
   }
   content += '</section><section class="tk-card-section"><h3>Протокол</h3>';
   if (!canManage || meeting.status === 'cancelled') content += textBlock('Что сделано', meeting.progress) + textBlock('Решения', meeting.decisions);
@@ -319,20 +372,23 @@ function mtCard(data) {
         + '<div class="tk-f"><label>Исполнитель<select name="person">' + present.map(person => '<option value="' + Number(person.user_id) + '">' + mtEsc(person.name) + '</option>').join('')
         + '</select></label></div><div class="tk-f"><label>Срок<input type="date" name="due"></label></div><div class="tk-actions full"><button class="tk-btn pri">Поставить задачу</button></div></form>';
     }
-    if (meeting.status === 'planned') content += '<div class="tk-actions"><button type="button" class="tk-btn warn" data-cancel="one">Отменить встречу</button>'
+    if (meeting.status === 'planned') content += '<div class="tk-actions mt-cancel"><button type="button" class="tk-btn warn" data-cancel="one">Отменить встречу</button>'
       + (meeting.series ? '<button type="button" class="tk-btn warn" data-cancel="series">Отменить эту и следующие</button>' : '') + '</div>';
   }
-  content += '</section></div><section class="tk-tl"><div class="tk-tl-h"><b>Обсуждение</b></div><div class="tk-thread mt-thread" tabindex="0" role="region" aria-label="Переписка по совещанию">' + (entries.map(entry =>
+  content += '</section></div><section class="tk-tl"><div class="tk-tl-h"><b>Переписка</b></div><div class="tk-thread mt-thread" tabindex="0" role="region" aria-label="Переписка по совещанию">' + (entries.map(entry =>
     '<div class="mt-msg"><small>' + mtEsc(entry.author + ' · ' + new Date(entry.created).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'}))
     + '</small><p class="mt-text">' + mtEsc(entry.body) + '</p>' + (entry.task_id ? '<a href="/admin/tskpage01?open=task:' + Number(entry.task_id) + '">Задача №' + Number(entry.task_id) + '</a>' : '') + '</div>').join('')
-    || '<small>Сообщений пока нет</small>') + '</div>';
+    || mtNotice('Сообщений пока нет')) + '</div>';
   if (canWrite) content += '<form data-form="comment" class="tk-comment"><textarea name="body" maxlength="8000" required aria-label="Сообщение" placeholder="Написать сообщение…"></textarea><button type="submit" class="tk-btn pri" aria-label="Отправить">➤</button></form>';
   mtShow(meeting.title, content + '</section></div>', status);
+  mtScrollThread();
+}
+function mtScrollThread() {
   const thread = mtModal.querySelector('.mt-thread');
-  thread.scrollTop = thread.scrollHeight;
+  if (thread) thread.scrollTop = thread.scrollHeight;
 }
 async function mtOpen(id) {
-  mtShow('Совещание', '<p>Загрузка…</p>');
+  mtShow('Совещание', mtNotice('Загрузка сведений о совещании…', 'status'));
   try {
     const result = await mtApi('id=' + Number(id));
     if (mtDialog.open) mtCard(result);
@@ -376,6 +432,7 @@ mt.addEventListener('click', event => {
   if (button.dataset.mtPane) {
     mtModal.setAttribute('data-task-pane', button.dataset.mtPane);
     for (const pane of mtModal.querySelectorAll('[data-mt-pane]')) pane.setAttribute('aria-pressed', String(pane === button));
+    if (button.dataset.mtPane === 'chat') mtScrollThread();
   }
   if (button.dataset.meeting) mtOpen(button.dataset.meeting);
   if (button.dataset.response) mtSave(button, {action: 'response', id: mtState.card.meeting.id, response: button.dataset.response});

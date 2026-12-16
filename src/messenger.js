@@ -243,7 +243,7 @@ function injectStyle() {
     .msgr-folder-pill.active { background:#1c2d58; color:#fff; box-shadow:0 3px 8px rgba(28,45,88,.3); }
     .msgr-folder-pill.add { background:transparent; border:1px dashed #c3cad8; color:#8a92a3; }
     .msgr-conv-list { max-height:560px; overflow-y:auto; padding:2px 8px 10px; }
-    .msgr-conv-item { display:flex; align-items:center; gap:11px; padding:10px 10px; cursor:pointer; border-radius:12px; position:relative; transition:background .12s; }
+    .msgr-conv-item { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; border-radius:8px; position:relative; transition:background .12s; }
     .msgr-conv-item:hover { background:#f3f5f9; }
     .msgr-conv-item:hover .msgr-kebab { opacity:1; }
     .msgr-avatar { width:46px; height:46px; border-radius:50%; flex-shrink:0; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:700; font-size:16px; box-shadow: inset 0 -6px 10px rgba(0,0,0,.08); }
@@ -256,7 +256,7 @@ function injectStyle() {
     .msgr-badge { background:#1c2d58; color:#fff; font-size:11px; font-weight:700; min-width:19px; height:19px; border-radius:10px; display:flex; align-items:center; justify-content:center; padding:0 5px; flex-shrink:0; }
     .msgr-kebab { opacity:0; transition:opacity .12s; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#8a92a3; font-size:15px; cursor:pointer; flex-shrink:0; }
     .msgr-kebab:hover { background:#dfe3ec; color:#3a4256; }
-    .msgr-empty { padding:36px 18px; color:#8a92a3; font-size:13px; text-align:center; }
+    .msgr-root .msgr-empty, .msgr-modal-mask .msgr-empty { margin:12px; padding:12px 16px; color:#505d74; font-size:13px; text-align:left; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
 
     .msgr-folder-menu { position:absolute; background:#fff; border-radius:10px; box-shadow:0 8px 28px rgba(20,30,60,.18); border:1px solid #dfe3ec; z-index:2500; min-width:200px; padding:6px; }
     .msgr-folder-menu-item { padding:8px 10px; border-radius:7px; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; }
@@ -777,7 +777,7 @@ async function openChatWindow(rootPage, convId) {
         crmCallButtons(conv.others.map(function (m) { return m.user_id; }), conv.is_group ? conv.title : '', conv.others.reduce(function (o, m) { o[m.user_id] = userLabel(m.user); return o; }, {}), conv.id) +
         '<span class="msgr-chat-close" id="msgr-chat-close">&times;</span>' +
       '</div>' +
-      '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty">Загрузка…</div></div>' +
+      '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
       '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
       '<div class="msgr-composer">' +
         '<input type="file" id="msgr-file-input" style="display:none">' +
@@ -1780,7 +1780,7 @@ async function renderInfoPanel(win, convId, tab) {
 
   const body = panel.querySelector('#msgr-info-body');
   if (tab === 'members') {
-    body.innerHTML = '<div class="msgr-empty">Загрузка…</div>';
+    body.innerHTML = '<div class="msgr-empty" role="status">Загрузка…</div>';
     const presence = await loadPresenceMap(convId);
     body.innerHTML = '<button class="msgr-add-member-btn" id="msgr-add-member-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Добавить участника</button>' +
       conv.members.map(function (m) {
@@ -1807,7 +1807,7 @@ async function renderInfoPanel(win, convId, tab) {
     body.innerHTML =
       '<div class="msgr-media-search"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>' +
       '<input id="msgr-media-search-input" placeholder="Поиск по файлам"></div>' +
-      '<div id="msgr-media-list"><div class="msgr-empty">Загрузка…</div></div>';
+      '<div id="msgr-media-list"><div class="msgr-empty" role="status">Загрузка…</div></div>';
     const { messages } = await messengerRequest('read', { conversationId: convId, media: true, limit: 300 });
     const withMedia = messages.filter(function (m) { return m.attachment; });
     function draw(filterText) {
@@ -1873,7 +1873,7 @@ const shellHtml =
     '<div id="msgr-stories"></div>' +
     '<div class="msgr-search-wrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg><input id="msgr-search-input" placeholder="Поиск"></div>' +
     '<div class="msgr-folders" id="msgr-folders"></div>' +
-    '<div class="msgr-conv-list" id="msgr-conv-list"><div class="msgr-empty">Загрузка…</div></div>' +
+    '<div class="msgr-conv-list" id="msgr-conv-list"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
   '</div>';
 
 ctx.render(shellHtml);
@@ -1973,3 +1973,4 @@ function openLinkedConversation(rootPage) {
 openLinkedConversation(root);
 
 })();
+// @include src/_crm-workspace-ui.js

@@ -248,7 +248,7 @@ function cMonth(list) {
   }) + sel;
 }
 function cRender(slot) {
-  if (!cal.items) { slot.innerHTML = '<div class="cal"><div class="cal-empty">Загрузка календаря…</div></div>'; return; }
+  if (!cal.items) { slot.innerHTML = '<div class="cal"><div class="cal-empty" role="status">Загрузка календаря…</div></div>'; return; }
   const list = cVisible(), avail = Object.keys(CAL_GROUPS).filter(function(g) { return cal.avail[g]; });
   slot.innerHTML = '<div class="cal"><div class="cal-head"><div class="cal-heading"><h2 class="cal-title">' + (cal.mine ? 'Мои события' : 'Все доступные события') + '</h2>' + crmSettingsGear('Календарь') + '</div>'
     + '<div class="cal-seg" aria-label="Вид календаря">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) {
@@ -259,7 +259,7 @@ function cRender(slot) {
       }).join('') + '</div>'
     + (avail.length ? '<label class="cal-mine"><input type="checkbox" data-act="mine"' + (cal.mine ? '' : ' checked') + '> Все доступные события</label>' : '')
     + '<button type="button" class="cal-chip cal-refresh" data-act="refresh"' + (cal.refreshing ? ' disabled' : '') + '>Обновить</button></div>'
-    + (cal.failed ? '<div class="cal-empty" role="status">Не удалось обновить календарь.</div>' : '')
+    + (cal.failed ? '<div class="cal-empty" role="alert">Не удалось обновить календарь.</div>' : '')
     + (cal.unavailable.length ? '<div class="cal-empty" role="status">Не удалось полностью обновить: ' + cEsc(cal.unavailable.join(', ')) + '.</div>' : '')
     + (cal.view === 'month' ? cMonth(list) : cAgenda(list)) + '</div>';
 }
@@ -332,3 +332,4 @@ async function cRefresh() {
   }
 }
 cRefresh();
+// @include src/_crm-workspace-ui.js

@@ -51,7 +51,7 @@ if (!document.getElementById('crm-it-dashboard-style')) {
 
 ctx.render(`<section data-it-work aria-label="Работа ИТ">
   <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add hidden>+ Записать работу</button></div>
-  <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>Загрузка…</div>
+  <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content><div class="it-empty" role="status">Загрузка журнала…</div></div>
 </section>`);
 
 const root = ctx.element.querySelector('[data-it-work]');
@@ -86,7 +86,7 @@ function filtered() {
 
 function table(items, empty) {
   if (!items.length) return '<div class="it-empty">' + empty + '</div>';
-  return `<div class="it-table"><table><thead><tr>
+  return `<div class="it-table" tabindex="0" role="region" aria-label="Журнал работ"><table><thead><tr>
     <th scope="col">Дата</th><th scope="col">Работа</th><th scope="col">Тип</th><th scope="col">Статус</th><th scope="col">Кого затронуло</th>${canEdit ? '<th scope="col">Действие</th>' : ''}
   </tr></thead><tbody>${items.map((item) => `<tr>
     <td>${escape(item.work_on)}</td><td><strong>${escape(item.title)}</strong><span class="it-note">${escape(item.summary)}</span></td>
@@ -231,4 +231,5 @@ async function start() {
   add.hidden = !canEdit;
   await load();
 }
-start().catch(() => { content.textContent = 'Не удалось загрузить журнал ИТ.'; });
+start().catch(() => { content.innerHTML = '<div class="it-empty" role="alert">Не удалось загрузить журнал ИТ.</div>'; });
+// @include src/_crm-workspace-ui.js

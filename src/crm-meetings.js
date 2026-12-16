@@ -65,6 +65,9 @@ function mtInstallStyles() {
 #crm-meetings .mt-thread{padding:12px;background:#f3f5f9}
 #crm-meetings .mt-msg{background:#fff;border:1px solid #dfe3ec;border-radius:8px;padding:8px 12px;margin-bottom:8px}
 #crm-meetings .mt-msg p{margin:4px 0}
+#crm-meetings .mt-selected-people{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#crm-meetings .mt-person-row{display:flex;align-items:flex-start;gap:8px}
+#crm-meetings .mt-person-row .tk-person{flex:1;min-width:0}
 #crm-meetings .mt-people{display:grid;gap:6px;margin:0;padding:0;list-style:none}
 #crm-meetings .mt-people li{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 @media(min-width:851px){#crm-meetings [data-card] .mt-modal{grid-template-rows:auto minmax(0,1fr)}#crm-meetings [data-card] .tk-card-body{grid-row:auto}#crm-meetings [data-card] .mt-error:not([hidden]){grid-row:auto}#crm-meetings [data-card] .mt-modal:has(.mt-error:not([hidden])){grid-template-rows:auto auto minmax(0,1fr)}}
@@ -86,7 +89,7 @@ const mtDialog = mt.querySelector('dialog');
 const mtModal = mt.querySelector('.mt-modal');
 function mtEvent(meeting) {
   const metadata = [meeting.start + '–' + meeting.end + ' МСК', mtStatuses[meeting.status],
-    meeting.response && mtResponses[meeting.response], meeting.series && 'Ежемесячно'].filter(Boolean).join(' · ');
+    meeting.response && mtResponses[meeting.response], meeting.series && 'Серия'].filter(Boolean).join(' · ');
   return '<button type="button" class="cal-it mt-event" data-meeting="' + Number(meeting.id) + '" data-status="' + mtEsc(meeting.status)
     + '" style="--c:' + mtMeetingColor + '"><span class="cal-copy"><span class="cal-t">' + mtEsc(meeting.title)
     + '</span><span class="cal-s">' + mtEsc(metadata) + '</span></span></button>';
@@ -233,10 +236,16 @@ async function mtCreate() {
       + mtField('Повтор', '<select name="repeat"><option value="no">Разово</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option><option value="biweekly">Раз в две недели</option><option value="monthly">Каждый месяц</option><option value="quarterly">Каждый квартал</option></select>')
       + mtField('Количество встреч', '<input name="months" type="number" min="2" max="24" value="6">', false, ' data-repeat-count hidden')
       + '<fieldset class="tk-card-section full"><legend>Участники <span data-mt-count class="tk-hint">0 выбрано</span></legend>'
-      + mtField('Добавить участника', window.crmTaskPersonPicker(people.map(p => ['u' + Number(p.id), p.name, '']), 'data-meeting-person', 'Участник', '', 'Выберите сотрудника'), true)
-      + '<button type="button" class="tk-btn" data-add-person>Добавить</button><div class="mt-selected-people" data-selected-people aria-live="polite"></div><input type="hidden" name="people" value=""></fieldset></div>'
+      + '<div class="mt-person-row">' + window.crmTaskPersonPicker(people.map(p => ['u' + Number(p.id), p.name, '']), 'data-meeting-person', 'Участник', '', 'Выберите сотрудника')
+      + '<button type="button" class="tk-btn" data-add-person>Добавить</button></div><div class="mt-selected-people" data-selected-people aria-live="polite"></div><input type="hidden" name="people" value=""></fieldset></div>'
       + '<div class="tk-actions"><button class="tk-btn pri" type="submit">Назначить</button><button class="tk-btn link" type="button" data-close>Отмена</button></div></form>');
-    window.crmBindTaskPeople(mtModal);
+    window.crmBindTaskPeople(mtModal, (input, menu) => {
+      const field = input.getBoundingClientRect();
+      const bounds = mtDialog.getBoundingClientRect();
+      const up = bounds.bottom - field.bottom < 180 && field.top - bounds.top > 180;
+      menu.style.top = up ? 'auto' : 'calc(100% + 4px)';
+      menu.style.bottom = up ? 'calc(100% + 4px)' : 'auto';
+    });
     mtBindMeetingPeople(mtModal);
   } catch (error) { mtShow('Назначить совещание', ''); mtError(error); }
 }
@@ -245,15 +254,32 @@ function mtBindMeetingPeople(root) {
   const list = root.querySelector('[data-selected-people]'), hidden = root.querySelector('input[name=people]');
   if (!picker || !add) return;
   const selected = new Map();
-  function sync() { hidden.value = [...selected.keys()].join(','); }
+  function sync() {
+    hidden.value = [...selected.keys()].join(',');
+    root.querySelector('[data-mt-count]').textContent = selected.size + ' выбрано';
+  }
   add.addEventListener('click', () => {
     const key = window.crmTaskPersonKey(picker);
     if (!key || selected.has(Number(key.slice(1)))) { picker.focus(); return; }
+    if (selected.size >= 50) { mtError(new Error('Можно выбрать до 50 участников')); return; }
     const id = Number(key.slice(1)), name = picker.value;
     selected.set(id, name);
-    const chip = document.createElement('button'); chip.type='button'; chip.className='tk-btn'; chip.textContent=name+' ×';
-    chip.setAttribute('aria-label','Убрать: '+name); chip.addEventListener('click',()=>{selected.delete(id);chip.remove();sync();picker.focus();});
-    list.appendChild(chip); picker.value=''; picker.setAttribute('data-person-key',''); sync(); picker.focus();
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'tk-btn';
+    chip.textContent = name + ' ×';
+    chip.setAttribute('aria-label', 'Убрать: ' + name);
+    chip.addEventListener('click', () => {
+      selected.delete(id);
+      chip.remove();
+      sync();
+      picker.focus();
+    });
+    list.appendChild(chip);
+    picker.value = '';
+    picker.setAttribute('data-person-key', '');
+    sync();
+    picker.focus();
   });
 }
 function mtPlace(value) {
@@ -269,7 +295,7 @@ function mtCard(data) {
   const meta = (label, value) => '<div><div class="l">' + label + '</div>' + value + '</div>';
   let content = '<div class="tk-card-body"><div class="tk-card-data"><section class="tk-card-section"><h3>Сведения о совещании</h3><div class="tk-meta">'
     + meta('Дата', mtEsc(mtLabel(meeting.day))) + meta('Время, МСК', mtEsc(meeting.start + '–' + meeting.end))
-    + meta('Организатор', mtEsc(meeting.organizer_name)) + (meeting.series ? meta('Повтор', 'Каждый месяц') : '')
+    + meta('Организатор', mtEsc(meeting.organizer_name)) + (meeting.series ? meta('Тип', 'Серия встреч') : '')
     + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place)) : '') + '</div></section>'
     + (meeting.agenda ? '<section class="tk-card-section"><h3>Повестка</h3><div class="tk-desc mt-text">' + mtEsc(meeting.agenda) + '</div></section>' : '')
     + '<section class="tk-card-section"><h3>Участники <small class="tk-hint">' + people.length + '</small></h3>'
@@ -358,20 +384,7 @@ mt.addEventListener('click', event => {
   }
 });
 mt.addEventListener('change', event => {
-  if (event.target.name === 'people') {
-    mtModal.querySelector('[data-mt-count]').textContent = mtModal.querySelectorAll('input[name=people]:checked').length + ' выбрано';
-  }
   if (event.target.name === 'repeat') mtModal.querySelector('[data-repeat-count]').hidden = event.target.value === 'no';
-});
-mt.addEventListener('input', event => {
-  if (!event.target.hasAttribute('data-person-search')) return;
-  const search = event.target.value.trim().toLowerCase();
-  let matches = 0;
-  for (const label of mtModal.querySelectorAll('.mt-checks label')) {
-    label.hidden = !label.textContent.toLowerCase().includes(search);
-    if (!label.hidden) matches++;
-  }
-  mtModal.querySelector('[data-mt-empty]').hidden = matches > 0;
 });
 mt.addEventListener('submit', event => {
   const form = event.target, action = form.dataset.form;

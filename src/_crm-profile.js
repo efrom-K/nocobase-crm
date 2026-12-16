@@ -1116,7 +1116,7 @@
     let layout = 'list', filter = '', rows = [], statuses = {};
     let showDashboard = false, canViewDashboard = false;
     try { if (localStorage.getItem(layoutKey) === 'board') layout = 'board'; } catch (error) { /* список по умолчанию */ }
-    function renderList(items, empty = filter ? 'Под фильтр ничего не попало' : 'Заявок пока нет') {
+    function renderList(items, empty = filter ? 'Нет заявок с этим статусом' : 'Заявок пока нет') {
       return '<div class="tk-list">' + (items.length ? items.map(x => {
         const color = paymentColors[x.status] || '#5b6478';
         return '<a class="tk-row" style="--c:' + color + '" draggable="false" data-pay-id="' + Number(x.id) + '" href="/admin/payreqpage1?payments='
@@ -1153,7 +1153,7 @@
       panel.innerHTML = '<div class="tk-filters"><select aria-label="Статус" data-pay-filter><option value="">Все статусы</option>'
         + stages.map(([id,name]) => '<option value="' + id + '"' + (id === filter ? ' selected' : '') + '>' + e(name) + '</option>').join('')
         + '</select><button type="button" class="tk-btn" data-pay-refresh>Обновить</button>'
-        + (canViewDashboard ? '<button type="button" class="tk-btn pri" data-pay-dashboard>Сводка</button>' : '')
+        + (canViewDashboard ? '<button type="button" class="tk-btn" data-pay-dashboard>Сводка</button>' : '')
         + window.crmTaskLayoutSwitch(layout) + '</div>'
         + (layout === 'list' ? renderList(items) : '<div class="kb" style="--n:'+columns.length+'" tabindex="0" role="region" aria-label="Канбан заявок">'
         + columns.map(([status,name]) => {
@@ -1249,10 +1249,11 @@
       } catch (error) {
         if (settings) settings.hidden = true;
         if (submit) submit.hidden = true;
-        panel.textContent = error.message;
+        panel.innerHTML = '<div class="tk-empty" role="alert"></div>';
+        panel.firstElementChild.textContent = error.message || 'Не удалось загрузить заявки на оплату.';
       }
     }
-    panel.textContent = 'Загрузка заявок…';
+    panel.innerHTML = '<div class="tk-empty" role="status">Загрузка заявок…</div>';
     return refresh();
   }
   function fitPaymentBoards() {

@@ -39,7 +39,7 @@ if (!document.getElementById('crm-req-style')) {
     [aria-label="Открыть ИИ-чат"] { display:none !important; }
     #crm-req .rq-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
     #crm-req .rq-title { font-size:18px; font-weight:700; margin-right:6px; }
-    #crm-req .rq-tabs { display:flex; gap:4px; background:#f3f5f9; border-radius:8px; padding:3px; }
+    #crm-req .rq-tabs { display:flex; gap:4px; flex-wrap:wrap; background:#f3f5f9; border-radius:8px; padding:4px; margin-bottom:12px; width:fit-content; max-width:100%; box-sizing:border-box; }
     #crm-req .rq-tab { border:none; background:transparent; padding:5px 12px; border-radius:6px; font:inherit; font-size:13px; cursor:pointer; color:#3a4256; }
     #crm-req .rq-tab.on { background:#fff; color:#1f2433; font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
     #crm-req .rq-new { margin-left:auto; border:none; background:#1c2d58; color:#fff; border-radius:6px; padding:8px 16px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; }
@@ -336,7 +336,7 @@ function rqToast(t) {
 }
 
 // ---------- страница ----------
-ctx.render('<div id="crm-req"><div class="rq-empty">Загрузка…</div></div>');
+ctx.render('<div id="crm-req"><div class="rq-empty" role="status">Загрузка…</div></div>');
 function rqRoot() { return (ctx.element && ctx.element.querySelector('#crm-req')) || document.getElementById('crm-req'); }
 async function rqStart() {
   try {
@@ -350,21 +350,23 @@ async function rqStart() {
     const m = location.search.match(/[?&]open=req:(\d+)/);
     if (m) { rqOpenCard(Number(m[1])); try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ } }
   } catch (e) {
-    rqRoot().innerHTML = '<div class="rq-empty" style="color:#c23b3b;">Не удалось загрузить заявки</div>';
+    rqRoot().innerHTML = '<div class="rq-empty" role="alert">Не удалось загрузить заявки</div>';
   }
 }
 let rqLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
 async function rqReload() { await rqLoad(); rqRender(); rqLive(); }
 rqRoot().addEventListener('click', rqOnClick);
+rqRoot().addEventListener('keydown', crmWorkspaceRowKey);
 rqRoot().addEventListener('change', rqOnChange);
 rqRoot().addEventListener('input', function(e) { if (e.target.getAttribute('data-f') === 'q') { rq.q = e.target.value; rqRenderList(); } });
 rqStart();
 
 function rqRender() {
   const tabs = [['list', 'Заявки'], ['stats', 'Статистика']].concat(rqIsBoss() ? [['kpi', 'KPI управляющих'], ['objects', 'Управляющие объектов']] : []);
-  rqRoot().innerHTML = '<div class="rq-head"><div class="rq-title">Заявки по объектам</div>' + crmSettingsGear('Заявки') + '<div class="rq-tabs">'
-    + tabs.map(function(t) { return '<button class="rq-tab' + (rq.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('')
-    + '</div>' + (rq.data && rq.data.svcDown ? '<div class="rq-hint" style="color:#c23b3b;font-weight:600;">Сервис заявок недоступен — заявки видны, но менять их сейчас нельзя</div>' : '') + '<button class="rq-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Новая заявка</button></div><div id="rq-body"></div>';
+  rqRoot().innerHTML = '<div class="rq-head"><h2 class="rq-title">Заявки по объектам</h2>' + crmSettingsGear('Заявки') + '<button class="rq-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Новая заявка</button></div>'
+    + '<div class="rq-tabs" role="group" aria-label="Разделы заявок">'
+    + tabs.map(function(t) { return '<button type="button" class="rq-tab' + (rq.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '" aria-pressed="' + (rq.tab === t[0]) + '">' + t[1] + '</button>'; }).join('')
+    + '</div>' + (rq.data && rq.data.svcDown ? '<div class="rq-empty" role="alert">Сервис заявок недоступен. Заявки видны, но менять их сейчас нельзя.</div>' : '') + '<div id="rq-body"></div>';
   if (rq.tab === 'list') rqRenderListShell();
   else if (rq.tab === 'stats') rqRenderStats();
   else if (rq.tab === 'kpi') rqRenderKpi();
@@ -424,7 +426,7 @@ function rqRenderList() {
     return w(a) - w(b) || String(a.due_date || '9').localeCompare(String(b.due_date || '9')) || b.id - a.id;
   });
   document.getElementById('rq-list').innerHTML = rows.length ? rows.map(rqRowHtml).join('')
-    : '<div class="rq-empty">' + (rq.data.reqs.length ? 'Под фильтр ничего не попало' : 'Заявок пока нет — нажмите «+ Новая заявка»') + '</div>';
+    : '<div class="rq-empty">' + (rq.data.reqs.length ? 'Нет заявок по этим фильтрам' : 'Заявок пока нет — нажмите «+ Новая заявка»') + '</div>';
 }
 function rqRowHtml(r) {
   return crmRequestRowHtml(r, { rqLate, RQ_OPEN, RQ_URG, rqDays, rqToday, rqDate, RQ_ST, rqEsc, rqFromTag, rqPill, rqUser });
@@ -443,7 +445,7 @@ function rqOnChange(e) {
 function rqOnClick(e) {
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   const tab = c('[data-tab]');
-  if (tab) { rq.tab = tab.getAttribute('data-tab'); rqRender(); return; }
+  if (tab) { rq.tab = tab.getAttribute('data-tab'); rqRender(); rqRoot().querySelector('[data-tab="' + rq.tab + '"]')?.focus(); return; }
   if (c('[data-act="new"]')) { rqOpenNew(); return; }
   const qk = c('[data-quick]');
   if (qk) { rq.quick = qk.getAttribute('data-quick'); rqRenderList(); return; }
@@ -492,7 +494,7 @@ function rqRenderBoard() {
   document.getElementById('rq-chips').innerHTML = '';
   const rows = rqFiltered(true), d = new Date(); d.setDate(d.getDate() - RQ_CLOSED_DAYS);
   const since = rqIso(d), pd = rq.drop;
-  document.getElementById('rq-list').innerHTML = '<div class="kb" data-kb style="--n:' + RQ_COLS.length + ';">' + RQ_COLS.map(function(col) {
+  document.getElementById('rq-list').innerHTML = '<div class="kb" data-kb tabindex="0" role="region" aria-label="Доска заявок" style="--n:' + RQ_COLS.length + ';">' + RQ_COLS.map(function(col) {
     let items = rows.filter(function(r) { return pd && r.id === pd.id ? col[0] === pd.col : col[1].indexOf(r.status) !== -1; });
     const all = items.length;
     if (col[0] === 'closed') items = items.filter(function(r) { return String(r.closed_at || r.updatedAt || '').slice(0, 10) >= since; }).sort(function(a, b) { return String(b.closed_at || '').localeCompare(String(a.closed_at || '')); });
@@ -510,7 +512,7 @@ function rqRenderBoard() {
 }
 function rqCardHtml(r) {
   const late = rqLate(r), open = RQ_OPEN.indexOf(r.status) !== -1, u = RQ_URG[r.urgency] || RQ_URG.normal, pd = rq.drop && rq.drop.id === r.id ? rq.drop : null;
-  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" data-open="' + r.id + '"') + ' data-id="' + r.id + '" style="--c:' + (r.urgency === 'emergency' && open ? '#c23b3b' : (RQ_ST[r.status] || {}).c || '#c3cad8') + ';">'
+  return '<div class="kb-card' + (pd ? ' pending' : '') + '"' + (pd ? '' : ' draggable="true" role="button" tabindex="0" data-open="' + r.id + '"') + ' data-id="' + r.id + '" style="--c:' + (r.urgency === 'emergency' && open ? '#c23b3b' : (RQ_ST[r.status] || {}).c || '#c3cad8') + ';">'
     + '<div class="kb-t">' + (r.urgency !== 'normal' && open && RQ_URG[r.urgency] ? '<span style="color:' + u.c + ';">' + (r.urgency === 'emergency' ? '⚠ ' : '') + rqEsc(u.l) + ' · </span>' : '') + rqEsc(r.title || 'Без названия') + '</div>'
     + '<div class="kb-s">' + rqFromTag(r, true) + '№' + r.id + ' · ' + rqEsc(r.object_name || '') + '</div>'
     + '<div class="kb-s">' + rqEsc(rqUser(r.responsible_id))
@@ -959,7 +961,7 @@ function rqProblems(x) {
 async function rqRenderStats() {
   const body = document.getElementById('rq-body');
   if (!rq.data.marks) {
-    body.innerHTML = '<div class="rq-empty">Считаю…</div>';
+    body.innerHTML = '<div class="rq-empty" role="status">Загрузка отчёта…</div>';
     await rqLoadMarks();
     if (rq.tab !== 'stats') return;
   }
@@ -1110,7 +1112,7 @@ function rqKpiCell(x, k) {
 async function rqRenderKpi() {
   const body = document.getElementById('rq-body');
   if (!rq.data.approvals || !rq.data.marks) {
-    body.innerHTML = '<div class="rq-empty">Считаю…</div>';
+    body.innerHTML = '<div class="rq-empty" role="status">Загрузка отчёта…</div>';
     await rqLoadMarks();
     try { rq.data.approvals = rqRows(await ctx.api.resource('request_approvals').list({ fields: ['author_id', 'kind', 'status', 'createdAt'], paginate: false })); }
     catch (e) { rq.data.approvals = []; }
@@ -1160,3 +1162,4 @@ async function rqSaveObjectPerson(el, field) {
     rqToast('Сохранено');
   } catch (e) { rqToast('Не удалось сохранить'); }
 }
+// @include src/_crm-workspace-ui.js

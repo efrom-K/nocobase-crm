@@ -43,11 +43,13 @@ function crmMountFloor(mount) {
     }).join('\n') + `
       .crm-dfloor { color:#1f2433; font-variant-numeric:tabular-nums; }
       .crm-dfloor-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 20px; }
-      .crm-dfloor-header h2 { font:650 clamp(22px,2.3vw,30px)/1.2 system-ui,sans-serif; color:#1c2d58; margin:0; }
+      .crm-dfloor-header h2 { font:650 20px/1.25 var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); overflow-wrap:anywhere; color:#1c2d58; margin:0; }
       .crm-dfloor-header p { margin:5px 0 0; color:#515c70; }
       .crm-dfloor-header label { display:grid; gap:3px; font-size:12px; color:#515c70; }
       .crm-dfloor-nav { display:flex; flex-wrap:wrap; gap:6px 18px; margin:12px 0 16px; border-bottom:1px solid #dfe3ec; padding-bottom:12px; }
-      .crm-dfloor-nav button { background:none; color:#294779; border:0; padding:4px 0; text-decoration:underline; text-underline-offset:3px; }
+      .crm-dfloor-nav button { min-height:36px; border:1px solid #c3cad8; border-radius:6px; padding:6px 12px; background:#fff; color:#1c2d58; }
+      .crm-dfloor-nav button:hover { background:#eef2f9; border-color:#1c2d58; }
+      @media(max-width:700px) { .crm-dfloor-nav button { min-height:44px; } }
       .crm-dfloor-attention h4 { margin:16px 0 6px; color:#515c70; font-size:13px; }
       .crm-dfloor-attention h4 span { margin-left:4px; font-variant-numeric:tabular-nums; }
       .crm-dfloor summary { cursor:pointer; padding:5px 0; }
@@ -255,7 +257,7 @@ function crmMountFloor(mount) {
     const opts = function(items,current) { return items.map(function(x) { return '<option value="' + Number(x.id) + '"' + (Number(x.id) === current ? ' selected' : '') + '>' + esc(x.name || [x.building,x.title].filter(Boolean).join(' · ')) + '</option>'; }).join(''); };
     const contract = room && data.contracts.get(Number(room.contract_id));
     const areaText = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(area);
-    const overview = data.objects.length > 1 && data.requestsAvailable ? '<div class="crm-dfloor-table"><table><thead><tr><th>Объект</th><th>Управляющий</th><th>Открыто</th><th>Просрочено</th><th>Аварии</th></tr></thead><tbody>' +
+    const overview = data.objects.length > 1 && data.requestsAvailable ? '<div class="crm-dfloor-table" tabindex="0" role="region" aria-label="Объекты в управлении"><table><thead><tr><th>Объект</th><th>Управляющий</th><th>Открыто</th><th>Просрочено</th><th>Аварии</th></tr></thead><tbody>' +
       data.objects.map(function(o) {
         const own = data.requests.filter(function(r) { return r.object_name === o.name; });
         const late = own.filter(isLate).length;

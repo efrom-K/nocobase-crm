@@ -71,7 +71,7 @@ if (!document.getElementById('crm-hr-style')) {
     .hr-tile-n { font-size:12px; color:#5b6478; margin-top:2px; }
     .hr-cols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; align-items:start; }
     .hr-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px 14px; background:#fff; min-width:0; overflow-x:auto; margin-bottom:12px; }
-    .hr-card-t { font-weight:600; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+    .hr-card-t { font-weight:600; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .hr-card-t .hr-btn { margin-left:auto; }
     .hr-card-t small { font-weight:400; color:#5b6478; }
     .hr-al { display:flex; gap:10px; align-items:flex-start; padding:8px 4px; border-bottom:1px solid #f3f5f9; cursor:pointer; font-size:13.5px; }
@@ -1033,7 +1033,7 @@ function hAlerts() {
 }
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-hr" class="hr"><div class="hr-empty">Загрузка…</div></div>');
+ctx.render('<div id="crm-hr" class="hr"><div class="hr-empty" role="status">Загрузка…</div></div>');
 function hRoot() { return (ctx.element && ctx.element.querySelector('#crm-hr')) || document.getElementById('crm-hr'); }
 function hBody() { return hRoot().querySelector('[data-hr-body]'); }
 async function hStart() {
@@ -1056,7 +1056,7 @@ async function hStart() {
       try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ }
     }
   } catch (e) {
-    hRoot().innerHTML = '<div class="hr-empty" style="color:#c23b3b;">Не удалось загрузить данные. Обновите страницу.</div>';
+    hRoot().innerHTML = '<div class="hr-empty" role="alert">Не удалось загрузить данные. Обновите страницу.</div>';
   }
 }
 let hLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
@@ -1076,12 +1076,12 @@ function hRender() {
   let head;
   if (HR_MODE === 'staff') {   // общий раздел: три вкладки
     const t = [['staff', 'Список', '<b>' + hActive().length + '</b>'], ['org', 'Структура', ''], ['vac', 'Отпуска', '']];
-    head = '<div class="hr-head"><div class="hr-title">Сотрудники</div>' + crmSettingsGear('Компания') + '' + (hHasHr() ? '<a class="hr-btn" href="' + HR_DASH_PAGE + '" style="margin-left:auto;">Дашборд HR →</a>' : '') + '</div>'
-      + '<div class="hr-tabs">' + t.map(function(x) { return '<button class="hr-tab' + (hr.tab === x[0] ? ' on' : '') + '" data-tab="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>';
+    head = '<div class="hr-head"><h2 class="hr-title">Сотрудники</h2>' + crmSettingsGear('Компания') + '' + (hHasHr() ? '<a class="hr-btn" href="' + HR_DASH_PAGE + '" style="margin-left:auto;">Дашборд HR →</a>' : '') + '</div>'
+      + '<div class="hr-tabs" role="group" aria-label="Разделы справочника">' + t.map(function(x) { return '<button class="hr-tab' + (hr.tab === x[0] ? ' on' : '') + '" data-tab="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>';
     hr.staffView = hr.tab === 'org' ? 'org' : 'list';
   } else {                     // дашборд HR: без вкладок, раздел открывается с главного экрана
     head = hr.tab === 'home'
-      ? '<div class="hr-head"><div class="hr-title">Кадры</div>' + crmSettingsGear('HR') + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button></div>'
+      ? '<div class="hr-head"><h2 class="hr-title">Кадры</h2>' + crmSettingsGear('HR') + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button></div>'
       : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу Кадры">← Кадры</button><div class="hr-title">' + HR_SECTIONS[hr.tab] + '</div>'
         + (hr.tab === 'staff' ? '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button>' : '') + '</div>';
   }
@@ -1675,7 +1675,7 @@ function hRenderDirectorOverview() {
   const overdue = d.safety.filter(function(r) {
     return r.next_on && hDue(r.next_on) === 'late' && hSafetyLast(r.employee_id, r.kind)?.id === r.id;
   });
-  hRoot().innerHTML = '<div class="hr-head"><div class="hr-title">Кадры</div><a class="hr-btn" href="' + HR_STAFF_PAGE
+  hRoot().innerHTML = '<div class="hr-head"><h2 class="hr-title">Кадры</h2><a class="hr-btn" href="' + HR_STAFF_PAGE
     + '">Справочник сотрудников · ' + staff.length + '</a></div><div class="hr-cols"><div>'
     + group('Отпуска на ближайший месяц', vacations.map(function(v) {
       return line(hEmp(v.employee_id).full_name, hDate(v.start_date) + ' – ' + hDate(v.end_date));
@@ -1809,7 +1809,7 @@ function hRenderOwn() {
     const n = function(x) { return x.list.filter(hOwnNow).length; };
     return n(b) - n(a) || String(a.name).localeCompare(String(b.name), 'ru');
   });
-  hBody().innerHTML = head + (people.length ? '<div class="hr-card"><table><thead><tr><th>Учредитель</th><th class="n">Компаний</th><th>Доли</th><th>Руководитель в</th></tr></thead><tbody>' + people.map(function(p) {
+  hBody().innerHTML = head + (people.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Учредители"><table><thead><tr><th>Учредитель</th><th class="n">Компаний</th><th>Доли</th><th>Руководитель в</th></tr></thead><tbody>' + people.map(function(p) {
       const now = p.list.filter(hOwnNow);
       const dirIn = p.emp ? d.les.filter(function(l) { return hIsDirector(l, { owner_kind: 'emp', employee_id: p.emp.id }); }) : [];
       return '<tr><td>' + (p.emp ? '<a data-emp="' + p.emp.id + '" class="hr-link"><b>' + hEsc(p.name) + '</b></a>' : '<b>' + hEsc(p.name) + '</b>') + '<div class="hr-hint">' + hEsc(HR_OWN_KIND[p.kind] || '') + '</div></td>'
@@ -1888,7 +1888,7 @@ function hRenderHrTable(box) {
     const need = e.employment_type === 'self' ? HR_FILE_DOCS_SELF.length : (e.employment_type || 'staff') === 'staff' ? HR_FILE_DOCS.length : 4, n = ((hPriv(e.id) || {}).file_docs || []).length;
     return '<span class="' + (n >= need ? 'hr-ok' : n ? 'hr-soon' : 'hr-none') + '">' + n + ' / ' + need + '</span>';
   };
-  box.innerHTML = list.length ? '<div class="hr-card"><table><thead><tr><th>Сотрудник</th><th>Юрлицо</th><th>Тип</th><th class="n">Отпуск, осталось</th><th>ОТ и ПБ</th><th>Воинский учёт</th><th>Личное дело</th><th>СОУТ</th></tr></thead><tbody>'
+  box.innerHTML = list.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Сотрудники"><table><thead><tr><th>Сотрудник</th><th>Юрлицо</th><th>Тип</th><th class="n">Отпуск, осталось</th><th>ОТ и ПБ</th><th>Воинский учёт</th><th>Личное дело</th><th>СОУТ</th></tr></thead><tbody>'
     + list.map(function(e) {
         const so = hSout(e.sout_id), v = hVacNow(e), st = e.employment_type || 'staff';
         return '<tr data-emp="' + e.id + '"' + (e.status === 'fired' ? ' style="opacity:.55;"' : '') + '><td><b style="font-weight:600;">' + hEsc(e.full_name) + '</b><div class="hr-hint" style="margin:0;">' + hEsc([e.position, e.department].filter(Boolean).join(' · ')) + '</div></td>'
@@ -2393,7 +2393,7 @@ function hOpenVac(v, preset, after) {
 function hRenderVac() {
   const box = hBody();
   if (!hCan()) { hRenderVacCalendar(box); return; }
-  box.innerHTML = '<div class="hr-tabs">' + [['calendar', 'Календарь'], ['files', 'PDF по отделам']].map(function(v) {
+  box.innerHTML = '<div class="hr-tabs" role="group" aria-label="Разделы справочника">' + [['calendar', 'Календарь'], ['files', 'PDF по отделам']].map(function(v) {
     return '<button type="button" class="hr-tab' + (hr.vacView === v[0] ? ' on' : '') + '" data-vac-view="' + v[0] + '">' + v[1] + '</button>';
   }).join('') + '</div><div data-vac-body></div>';
   const panel = box.querySelector('[data-vac-body]');
@@ -2983,3 +2983,4 @@ function hOfferDoc(c) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
 }
+// @include src/_crm-workspace-ui.js

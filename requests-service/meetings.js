@@ -51,9 +51,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
   const query = sql => db.prepare(sql);
   const fail = (status, message) => { throw new ApiError(status, message); };
   const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
-  const canCreate = user => user.isDirector && !user.readOnly && !user.crmReadOnly;
+  const canCreate = user => (user.isDirector || user.isAdmin) && !user.readOnly && !user.crmReadOnly;
   const canWrite = user => !user.readOnly && !user.crmReadOnly;
-  const canManage = (user, meeting) => canCreate(user) && Number(user.id) === meeting.organizer;
+  const canManage = (user, meeting) => canCreate(user) && (user.isAdmin || Number(user.id) === meeting.organizer);
   function text(value, max, required = false) {
     if (typeof value !== 'string' || value.length > max || (required && !value.trim())) fail(400, 'Проверьте заполнение полей');
     return value.trim();
@@ -71,8 +71,8 @@ function createMeetings({file, nb, list, q, ApiError}) {
   }
   const people = meetingId => query('SELECT user_id,name,response,present FROM meeting_person WHERE meeting_id=? ORDER BY name').all(meetingId);
   function visible(user, meetingId) {
-    const meeting = query(`SELECT m.* FROM meeting m WHERE m.id=? AND (m.organizer=? OR EXISTS
-      (SELECT 1 FROM meeting_person p WHERE p.meeting_id=m.id AND p.user_id=?))`).get(id(meetingId), Number(user.id), Number(user.id));
+    const meeting = query(`SELECT m.* FROM meeting m WHERE m.id=? AND (?=1 OR m.organizer=? OR EXISTS
+      (SELECT 1 FROM meeting_person p WHERE p.meeting_id=m.id AND p.user_id=?))`).get(id(meetingId), Number(user.isAdmin), Number(user.id), Number(user.id));
     if (!meeting) fail(404, 'Совещание не найдено');
     return meeting;
   }
@@ -89,7 +89,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     };
   }
   async function create(user, input) {
-    if (!canCreate(user)) fail(403, 'Назначать совещания может директор');
+    if (!canCreate(user)) fail(403, 'Назначать совещания может директор или администратор');
     const title = text(input.title, 180, true), place = text(input.place || '', 500), agenda = text(input.agenda || '', 8000);
     const {day, start, end} = input;
     const count = input.months == null ? 1 : Number(input.months);
@@ -145,7 +145,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
         fail(403, 'Ответить могут приглашённые');
       }
     } else {
-      if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор');
+      if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор или администратор');
       if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
       if (input.action === 'protocol') {
         const progress = text(input.progress || '', 8000), decisions = text(input.decisions || '', 8000);
@@ -165,12 +165,12 @@ function createMeetings({file, nb, list, q, ApiError}) {
         if (meeting.status !== 'planned') fail(409, 'Совещание уже проведено');
         transaction(() => {
           const occurrences = input.series === true && meeting.series ? query(`SELECT id FROM meeting WHERE series=? AND organizer=?
-            AND day>=? AND status='planned'`).all(meeting.series, actor, meeting.day) : [meeting];
+            AND day>=? AND status='planned'`).all(meeting.series, meeting.organizer, meeting.day) : [meeting];
           for (const occurrence of occurrences) {
             query("UPDATE meeting SET status='cancelled' WHERE id=?").run(occurrence.id);
             query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(occurrence.id);
           }
-          enqueue(meeting, roster.map(person => person.user_id), 'Совещание отменено',
+          enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor), 'Совещание отменено',
             meeting.title + (input.series === true && meeting.series ? ' · вся серия с ' : ' · ') + meeting.day);
         });
       } else if (input.action === 'task') {
@@ -202,19 +202,60 @@ function createMeetings({file, nb, list, q, ApiError}) {
   async function read(user, params) {
     if (params.get('id')) return detail(user, params.get('id'));
     if (params.has('people')) {
-      if (!canCreate(user)) fail(403, 'Список участников доступен директору');
+      if (!canCreate(user)) fail(403, 'Список участников доступен директору или администратору');
       const users = await list('users', '&fields=id,nickname,username');
       return {people: users.filter(person => Number(person.id) !== Number(user.id)).map(person => ({
         id: person.id, name: person.nickname || person.username || '#' + person.id
       })).sort((a, b) => a.name.localeCompare(b.name, 'ru'))};
+    }
+    if (params.has('stats')) {
+      const from = params.get('from') || '', to = params.get('to');
+      if (!Number.isFinite(dateValue(to)) || (from && (!Number.isFinite(dateValue(from)) || from > to))) fail(400, 'Некорректный период');
+      const visibility = `( ?=1 OR m.organizer=? OR EXISTS (SELECT 1 FROM meeting_person p WHERE p.meeting_id=m.id AND p.user_id=?) )`;
+      const range = `m.day<=?${from ? ' AND m.day>=?' : ''}`;
+      const args = [Number(user.isAdmin), Number(user.id), Number(user.id), to];
+      if (from) args.push(from);
+      const counts = query(`SELECT COUNT(*) AS total,
+        SUM(CASE WHEN m.status='planned' THEN 1 ELSE 0 END) AS planned,
+        SUM(CASE WHEN m.status='done' THEN 1 ELSE 0 END) AS done,
+        SUM(CASE WHEN m.status='cancelled' THEN 1 ELSE 0 END) AS cancelled
+        FROM meeting m WHERE ${visibility} AND ${range}`).get(...args);
+      const upcoming = query(`SELECT COUNT(*) AS count FROM meeting m WHERE ${visibility} AND m.status='planned' AND m.day>=?`)
+        .get(Number(user.isAdmin), Number(user.id), Number(user.id), to);
+      const responses = query(`SELECT p.response,COUNT(*) AS count FROM meeting m JOIN meeting_person p ON p.meeting_id=m.id
+        WHERE ${visibility} AND ${range} GROUP BY p.response`).all(...args);
+      const days = query(`SELECT m.day,COUNT(*) AS total,
+        SUM(CASE WHEN m.status='done' THEN 1 ELSE 0 END) AS done,
+        SUM(CASE WHEN m.status='cancelled' THEN 1 ELSE 0 END) AS cancelled
+        FROM meeting m WHERE ${visibility} AND ${range} GROUP BY m.day`).all(...args);
+      const byDay = Object.fromEntries(days.map(row => [row.day, row]));
+      const end = dateValue(to), monday = new Date(end);
+      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+      const weeks = [];
+      for (let i = 7; i >= 0; i--) {
+        const start = new Date(monday); start.setUTCDate(start.getUTCDate() - i * 7);
+        const weekFrom = start.toISOString().slice(0, 10), weekTo = new Date(start.getTime() + 6 * DAY_MS).toISOString().slice(0, 10);
+        const totals = {total: 0, done: 0, cancelled: 0};
+        for (let offset = 0; offset < 7; offset++) {
+          const row = byDay[new Date(start.getTime() + offset * DAY_MS).toISOString().slice(0, 10)];
+          if (row) for (const key of Object.keys(totals)) totals[key] += Number(row[key]) || 0;
+        }
+        weeks.push({from: weekFrom, to: weekTo, ...totals});
+      }
+      return {stats: {
+        total: Number(counts.total) || 0, planned: Number(counts.planned) || 0, upcoming: Number(upcoming.count) || 0,
+        done: Number(counts.done) || 0, cancelled: Number(counts.cancelled) || 0,
+        responses: Object.fromEntries(['pending', 'yes', 'maybe', 'no'].map(key => [key, Number(responses.find(row => row.response === key)?.count) || 0])),
+        weeks
+      }};
     }
     const from = params.get('from'), to = params.get('to');
     const span = dateValue(to) - dateValue(from);
     if (!Number.isFinite(span) || span < 0 || span > 760 * DAY_MS) fail(400, 'Некорректный период');
     const rows = query(`SELECT m.id,m.series,m.day,m.start,m.end,m.title,m.place,m.status,p.response,m.organizer=?
       AS organized FROM meeting m LEFT JOIN meeting_person p ON p.meeting_id=m.id AND p.user_id=?
-      WHERE m.day BETWEEN ? AND ? AND (m.organizer=? OR p.user_id IS NOT NULL) ORDER BY m.day,m.start,m.id`)
-      .all(Number(user.id), Number(user.id), from, to, Number(user.id));
+      WHERE m.day BETWEEN ? AND ? AND (?=1 OR m.organizer=? OR p.user_id IS NOT NULL) ORDER BY m.day,m.start,m.id`)
+      .all(Number(user.id), Number(user.id), from, to, Number(user.isAdmin), Number(user.id));
     return {meetings: rows, canCreate: canCreate(user)};
   }
   let sending = false;

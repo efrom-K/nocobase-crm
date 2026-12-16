@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Дашборд АХО» — вкладка «АХО» на «Главной» (/admin/dashpage01/tab/hometabaho1, блок crmblock008; старая /admin/ahodash01, crmblock005, оставлена для ссылок) — рабочее место офис-менеджера (административно-хозяйственный отдел).
 // Устроен как дашборд HR: главный экран = плитки разделов + лента «Требует внимания»; клик по плитке открывает раздел, «← Дашборд АХО» возвращает.
@@ -634,12 +635,29 @@ async function aStart() {
 }
 let aLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
 async function aReload() { await aLoad(); aRender(); aLive(); }
+function aPdfSessionToken() {
+  try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+}
+const aPdfToken = aPdfSessionToken(), aPdfRole = ctx.api.auth?.role;
+function aPdfCurrent() {
+  return Boolean(aPdfToken && aPdfToken === aPdfSessionToken() && aPdfRole === ctx.api.auth?.role);
+}
 function aRender() {
   const head = ah.tab === 'home'
-    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button>' + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
+    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button><button type="button" class="hr-btn" data-aho-pdf>Скачать PDF</button>' + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
     : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу АХО">← АХО</button><div class="hr-title">' + A_SECTIONS[ah.tab] + '</div></div>';
   aRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: aRenderHome, routines: aRenderRoutines, money: aRenderMoney, poa: aRenderPoa, fire: aRenderFire, mail: aRenderMail, cars: aRenderCars, mailing: aRenderMailing, att: aRenderAtt })[ah.tab]();
+  const button = ah.tab === 'home' && aRoot().querySelector('[data-aho-pdf]');
+  if (button) {
+    button.disabled = !aPdfCurrent();
+    button.addEventListener('click', function() {
+      if (aPdfCurrent()) crmDashboardPdf(button, 'aho', 'Административно-хозяйственный отдел', aBody(), {
+        sectionSelectors: '.hr-tiles-home, .hr-cols .hr-card',
+        meta: ['На дату: ' + hDate(hToday()), 'Оплата: текущий месяц · Регламент: ближайшая неделя']
+      });
+    });
+  }
 }
 function aFind(list, id) { return list.find(function(x) { return x.id === Number(id); }); }
 function aGo(go) {

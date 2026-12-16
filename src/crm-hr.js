@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // Один код — две страницы (режим по адресу):
 //  • «Сотрудники (тест)» (/admin/hrpage01, блок crmblock003) — общий раздел для всех: справочник, структура, отпуска; только просмотр.
@@ -1072,6 +1073,21 @@ hRoot().addEventListener('input', function(e) {
 hStart();
 
 const HR_SECTIONS = { staff: 'Сотрудники', hire: 'Подбор и штат', vac: 'Отпуска', sick: 'Больничные', safety: 'Охрана труда и СОУТ', mil: 'Воинский учёт', docs: 'Документы и мероприятия', own: 'Юрлица и учредители' };
+function hPdfSessionToken() {
+  try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+}
+const hPdfToken = hPdfSessionToken(), hPdfRole = ctx.api.auth?.role;
+function hPdfCurrent() {
+  return Boolean(hPdfToken && hPdfToken === hPdfSessionToken() && hPdfRole === ctx.api.auth?.role);
+}
+function hWirePdf(report, meta, selectors) {
+  const button = hRoot().querySelector('[data-hr-pdf]');
+  if (!button || !report) return;
+  button.disabled = !hPdfCurrent();
+  button.addEventListener('click', function() {
+    if (hPdfCurrent()) crmDashboardPdf(button, 'hr', 'Кадры', report, { sectionSelectors: selectors, meta: meta });
+  });
+}
 function hRender() {
   let head;
   if (HR_MODE === 'staff') {   // общий раздел: три вкладки
@@ -1081,12 +1097,15 @@ function hRender() {
     hr.staffView = hr.tab === 'org' ? 'org' : 'list';
   } else {                     // дашборд HR: без вкладок, раздел открывается с главного экрана
     head = hr.tab === 'home'
-      ? '<div class="hr-head"><h2 class="hr-title">Кадры</h2>' + crmSettingsGear('HR') + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button></div>'
+      ? '<div class="hr-head"><h2 class="hr-title">Кадры</h2>' + crmSettingsGear('HR') + '<button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button>' + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button></div>'
       : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу Кадры">← Кадры</button><div class="hr-title">' + HR_SECTIONS[hr.tab] + '</div>'
         + (hr.tab === 'staff' ? '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button>' : '') + '</div>';
   }
   hRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: hRenderHome, staff: hRenderStaff, org: hRenderStaff, vac: hRenderVac, sick: function() { hRenderVacCalendar(hBody(), true); }, safety: hRenderSafety, mil: hRenderMil, docs: hRenderDocs, hire: hRenderHire, own: hRenderOwn })[hr.tab]();
+  if (HR_MODE === 'hr' && hr.tab === 'home') {
+    hWirePdf(hBody(), ['На дату: ' + hDate(hToday()), 'Отпуска: ближайший месяц'], '.hr-home-groups > section, .hr-cols .hr-card');
+  }
 }
 function hGo(go) {
   if (go.emp) return hOpenEmp(go.emp);
@@ -1675,7 +1694,7 @@ function hRenderDirectorOverview() {
   const overdue = d.safety.filter(function(r) {
     return r.next_on && hDue(r.next_on) === 'late' && hSafetyLast(r.employee_id, r.kind)?.id === r.id;
   });
-  hRoot().innerHTML = '<div class="hr-head"><h2 class="hr-title">Кадры</h2><a class="hr-btn" href="' + HR_STAFF_PAGE
+  hRoot().innerHTML = '<div class="hr-head"><h2 class="hr-title">Кадры</h2><button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button><a class="hr-btn" href="' + HR_STAFF_PAGE
     + '">Справочник сотрудников · ' + staff.length + '</a></div><div class="hr-cols"><div>'
     + group('Отпуска на ближайший месяц', vacations.map(function(v) {
       return line(hEmp(v.employee_id).full_name, hDate(v.start_date) + ' – ' + hDate(v.end_date));
@@ -1687,6 +1706,7 @@ function hRenderDirectorOverview() {
     + group('Открытые вакансии', d.vacancies.filter(function(v) { return v.status === 'open'; }).map(function(v) { return line(v.title, hDate(v.due_on)); }))
     + group('Ближайшие мероприятия', d.events.filter(function(r) { return hD(r.event_date) >= today; }).map(function(r) { return line(r.title, hDate(r.event_date)); }))
     + '</div></div>';
+  hWirePdf(hRoot().querySelector('.hr-cols'), ['На дату: ' + hDate(today), 'Отпуска: ближайшие 30 дней'], '.hr-card');
 }
 function hRenderHome() {
   const d = hr.d, act = hActive(), t = hToday(), al = hAlerts();

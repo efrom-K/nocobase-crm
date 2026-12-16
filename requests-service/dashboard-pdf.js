@@ -27,16 +27,17 @@ function validDiagram(d) {
 function validDashboardPdf(input) {
   if (!fixedKeys(input, ['template','title','meta','sections']) || !TEMPLATES.has(input.template) || !single(input.title, 120, false) || !Array.isArray(input.meta) || input.meta.length > 10
     || !input.meta.every(s => single(s, 350)) || !Array.isArray(input.sections)
-    || !input.sections.length || input.sections.length > 30) return false;
+    || !input.sections.length || input.sections.length > (input.template === 'company' ? 250 : 30)) return false;
   let total = 0;
   return input.sections.every(s => {
-    if (!fixedKeys(s, ['title','headers','rows','diagram','kind']) || !single(s.title, 140, false) || !Array.isArray(s.rows) || (total += s.rows.length) > 1600) return false;
+    if (!fixedKeys(s, ['title','headers','rows','diagram','kind','object']) || !single(s.title, 140, false) || !Array.isArray(s.rows) || (total += s.rows.length) > 1600) return false;
+    if (s.object !== undefined && (input.template !== 'company' || !single(s.object,120,false))) return false;
     if (s.diagram !== undefined && (input.template !== 'manager' || !validDiagram(s.diagram))) return false;
     if (s.kind !== undefined) {
       if (s.headers !== undefined || s.diagram !== undefined || !s.rows.length) return false;
       if (s.kind === 'cards') return s.rows.every(r => Array.isArray(r) && r.length === 3 && r.every(v=>text(v,800)));
       if (s.kind === 'notes') return s.rows.every(r => Array.isArray(r) && r.length === 1 && text(r[0],4000));
-      if (s.kind === 'bars' && input.template === 'payments') return s.rows.every(r => Array.isArray(r) && r.length === 3
+      if (s.kind === 'bars' && (input.template === 'payments' || (input.template === 'company' && s.object !== undefined))) return s.rows.every(r => Array.isArray(r) && r.length === 3
         && single(r[0],200,false) && single(r[1],120,false) && single(r[2],24,false)
         && /^\d+(?:\.\d+)?%$/.test(r[2]) && Number.parseFloat(r[2]) <= 100);
       return false;
@@ -64,7 +65,7 @@ async function dashboardPdf(input) {
     doc.once('error', reject);
   });
   const x = 40, w = doc.page.width - x*2, floor = doc.page.height - 67;
-  let y, pageCount = 1;
+  let y, pageCount = 1, object = '';
   doc.registerFont('Regular', brand.regular).registerFont('Bold', brand.bold);
   function paint(value, left, top, width, size = 10, font = 'Regular', color = C.ink, extra = {}) {
     doc.font(font).fontSize(size).fillColor(color).text(value, left, top, {width, lineGap: 1.5, ...extra});
@@ -81,7 +82,7 @@ async function dashboardPdf(input) {
     }
     doc.save().translate(x,35).scale(.30).rect(0,0,100,100).fill(C.navy).path(brand.mark).fill('#fff').restore();
     paint('КОНСАЛТ НЕДВИЖИМОСТЬ', x+41, 38, w-41, 12, 'Bold');
-    paint(first ? 'ПЕЧАТНАЯ ФОРМА · CRM' : input.title.replace(/\s+/g,' '), x+41, 54, w-41, 9, 'Regular', C.muted, {lineBreak:false, ellipsis:true});
+    paint(first ? 'ПЕЧАТНАЯ ФОРМА · CRM' : object ? 'Объект · ' + object : input.title.replace(/\s+/g,' '), x+41, 54, w-41, 9, 'Regular', C.muted, {lineBreak:false, ellipsis:true});
     rule(77);
     y = 93;
   }
@@ -126,8 +127,25 @@ async function dashboardPdf(input) {
   function box(left, top, width, height, fill = '#f6f8fc') {
     doc.roundedRect(left,top,width,height,7).lineWidth(.65).fillAndStroke(fill,C.line);
   }
+  function blockColumns(length) { return length === 2 || length === 4 ? 2 : 3; }
+  function cardHeight(row, inner) {
+    return high(row[0],inner,9,'Bold')+high(row[1],inner,19,'Bold')+(row[2] ? high(row[2],inner,8.5) : 0)+32;
+  }
+  function estimateSection(section) {
+    const band = high(section.title,w-18,12,'Bold') + 23;
+    if (section.kind === 'cards') {
+      const n=blockColumns(section.rows.length), width=(w-9*(n-1))/n-24;
+      let height=0;
+      for(let i=0;i<section.rows.length;i+=n) height+=Math.max(...section.rows.slice(i,i+n).map(row=>cardHeight(row,width)),79)+9;
+      return band+height;
+    }
+    if(section.kind === 'notes') return band+28+section.rows.reduce((sum,row)=>sum+high(row[0],w-37,9.5)+5,0);
+    if(section.kind === 'bars') return band+section.rows.reduce((sum,row)=>sum+Math.max(high(row[0],(w-24)*.60,9.5,'Bold'),high(row[1],(w-24)*.37,9.5,'Bold'))+36,0);
+    const cols=widths(section.headers?.length ?? section.rows[0]?.length ?? 1);
+    return band+(section.headers ? lineHeight(section.headers,cols,true) : 0)+section.rows.reduce((sum,row)=>sum+lineHeight(row,cols,false),0)+10;
+  }
   function blockSection(section) {
-    const cols = section.kind === 'cards' ? (section.rows.length === 2 || section.rows.length === 4 ? 2 : 3) : 1;
+    const cols = section.kind === 'cards' ? blockColumns(section.rows.length) : 1;
     const gap = 9, cw = (w-gap*(cols-1))/cols, inner=cw-24;
     let first = true;
     const start = () => {
@@ -171,8 +189,7 @@ async function dashboardPdf(input) {
     }
     for(let i=0;i<section.rows.length;i+=cols) {
       const row = section.rows.slice(i,i+cols);
-        const cardH = (r) => high(r[0],inner,9,'Bold')+high(r[1],inner,19,'Bold')+(r[2] ? high(r[2],inner,8.5) : 0)+32;
-        const height = section.kind==='cards' ? Math.max(...row.map(cardH),79)
+        const height = section.kind==='cards' ? Math.max(...row.map(r=>cardHeight(r,inner)),79)
           : Math.max(high(row[0][0],inner*.60,9.5,'Bold'),high(row[0][1],inner*.37,9.5,'Bold'))+27;
         const lead=first ? high(section.title,w-18,12,'Bold')+19 : 0;
         if(first && y+height+lead>floor) page(false);
@@ -220,7 +237,20 @@ async function dashboardPdf(input) {
       y = paint(meta,x,y,w,10,'Regular',C.muted)+3;
     }
     y += 14;
-    for (const section of input.sections) {
+    for (const [index, section] of input.sections.entries()) {
+      if (section.object !== object && section.object) {
+        const previousObject = object;
+        object = section.object;
+        const name = 'Объект · ' + object;
+        const titleH = high(name,w-20,15,'Bold')+25;
+        let need=titleH;
+        for(let i=index;i<input.sections.length && input.sections[i].object===object && need<floor-93;i++) need+=estimateSection(input.sections[i]);
+        if ((!previousObject && index>0) || y+Math.min(need,floor-93)>floor) page(false);
+        doc.roundedRect(x,y,w,titleH,7).fill(C.navy);
+        paint(name,x+10,y+9,w-20,15,'Bold','#ffffff');
+        y+=titleH+9;
+      } else if (!section.object) object='';
+
       if(section.kind) { blockSection(section); continue; }
       const colWidths=widths(section.headers?.length ?? section.rows[0]?.length ?? 1);
       const headings=section.headers || null;

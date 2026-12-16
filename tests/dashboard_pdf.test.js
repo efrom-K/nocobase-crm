@@ -32,6 +32,18 @@ test('accepts fixed report blocks and rejects foreign or unbounded vector charts
     assert.equal(validDashboardPdf({...block,sections:[{title:'Проверка',kind:'bars',rows:[['Сумма','15 ₽',width]]}]}),false);
   assert.equal((await dashboardPdf(block)).subarray(0,5).toString(),'%PDF-');
 });
+test('only Company accepts object groups and scoped occupancy charts', async () => {
+  const section={object:'Синтетический объект',title:'Заполнение площади',kind:'bars',rows:[['Занятость','55%','55%']]};
+  const company={template:'company',title:'Компания',meta:[],sections:[section]};
+  assert.equal(validDashboardPdf(company),true);
+  assert.equal(validDashboardPdf({...company,sections:Array(250).fill(section)}),true);
+  assert.equal(validDashboardPdf({...company,sections:Array(251).fill(section)}),false);
+  assert.equal(validDashboardPdf({...company,template:'ceo',sections:Array(31).fill({title:'Контроль',rows:[['Значение']]})}),false);
+  assert.equal(validDashboardPdf({...company,template:'ceo'}),false);
+  assert.equal(validDashboardPdf({...company,sections:[{...section,object:''}]}),false);
+  assert.equal(validDashboardPdf({...company,sections:[{...section,object:undefined}]}),false);
+  assert.equal((await dashboardPdf(company)).subarray(0,5).toString(),'%PDF-');
+});
 test('Cyrillic, repeated headers, long records, A4 floor and empty states render as real PDF',async()=>{
   const output=process.env.DASHBOARD_PDF_TEST_OUTPUT || fs.mkdtempSync(path.join(os.tmpdir(),'dashboard-pdf-'));
   const floor={template:'manager',title:'Управляющие',meta:['Объект: синтетический'],sections:[{title:'План этажа',headers:['№','Помещение','Статус'],rows:[['1','Комната А','Свободно'],['2','Комната Б','Сдано']],diagram:{width:200,height:100,rooms:[

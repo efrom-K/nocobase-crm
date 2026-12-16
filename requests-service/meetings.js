@@ -17,6 +17,12 @@ function monthlyDate(start, offset) {
   const end = new Date(Date.UTC(year, month + offset, 0)).getUTCDate();
   return new Date(Date.UTC(year, month - 1 + offset, Math.min(day, end))).toISOString().slice(0, 10);
 }
+function occurrenceDate(start, offset, repeat) {
+  if (repeat === 'daily') return new Date(dateValue(start) + offset * DAY_MS).toISOString().slice(0, 10);
+  if (repeat === 'weekly' || repeat === 'biweekly') return new Date(dateValue(start) + offset * (repeat === 'weekly' ? 7 : 14) * DAY_MS).toISOString().slice(0, 10);
+  const months = repeat === 'quarterly' ? offset * 3 : offset;
+  return monthlyDate(start, months);
+}
 
 function createMeetings({file, nb, list, q, ApiError}) {
   const db = new DatabaseSync(file);
@@ -93,8 +99,10 @@ function createMeetings({file, nb, list, q, ApiError}) {
     const title = text(input.title, 180, true), place = text(input.place || '', 500), agenda = text(input.agenda || '', 8000);
     const {day, start, end} = input;
     const count = input.months == null ? 1 : Number(input.months);
+    const repeat = input.repeat || (count > 1 ? 'monthly' : 'no');
+    const repeats = ['no', 'daily', 'weekly', 'biweekly', 'monthly', 'quarterly'];
     if (!Number.isFinite(dateValue(day)) || !TIME.test(start || '') || !TIME.test(end || '') || start >= end ||
-        !Number.isInteger(count) || count < 1 || count > 24) fail(400, 'Проверьте дату, время и число повторений');
+        !Number.isInteger(count) || count < 1 || count > 24 || !repeats.includes(repeat) || (repeat === 'no' && count !== 1)) fail(400, 'Проверьте дату, время и число повторений');
     if (Date.parse(day + 'T' + start + ':00+03:00') <= Date.now()) fail(400, 'Выберите время в будущем');
     if (!Array.isArray(input.people) || !input.people.length || input.people.length > 50 || input.people.some(value => !id(value))) {
       fail(400, 'Выберите от одного до 50 участников');
@@ -106,7 +114,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     return transaction(() => {
       let first;
       for (let offset = 0; offset < count; offset++) {
-        const occurrence = monthlyDate(day, offset);
+        const occurrence = occurrenceDate(day, offset, repeat);
         const result = query(`INSERT INTO meeting(series,organizer,organizer_name,day,start,end,title,place,agenda)
           VALUES (?,?,?,?,?,?,?,?,?)`).run(count > 1 ? first || null : null, Number(user.id), user.name, occurrence, start, end, title, place, agenda);
         const meeting = {id: Number(result.lastInsertRowid)};
@@ -281,4 +289,4 @@ function createMeetings({file, nb, list, q, ApiError}) {
   }
   return {read, action, deliver};
 }
-module.exports = {createMeetings, monthlyDate};
+module.exports = {createMeetings, monthlyDate, occurrenceDate};

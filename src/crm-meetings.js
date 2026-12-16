@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-calendar-view.js
 // @include src/_crm-permissions.js
 // @include src/_crm-config.js
@@ -151,6 +152,13 @@ function mtDay(day, entries, month) {
     + mtEsc(mtLabel(day)) + '</time></h3><div class="cal-day-events">'
     + (entries.map(mtEvent).join('') || mtNotice('На этот день совещаний нет')) + '</div></section>';
 }
+function mtPdfSessionToken() {
+  try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+}
+const mtPdfToken = mtPdfSessionToken(), mtPdfRole = ctx?.api?.auth?.role;
+function mtPdfCurrent() {
+  return Boolean(mtPdfToken && mtPdfToken === mtPdfSessionToken() && mtPdfRole === ctx?.api?.auth?.role);
+}
 function mtStatsRender(stats) {
   if (!stats) return mtNotice('Статистика пока не загружена');
   const periods = [[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Всё время']];
@@ -180,7 +188,7 @@ function mtStatsRender(stats) {
     + '</tbody></table></div>' : mtNotice('Данных за период нет');
   return '<div class="st"><div class="st-bar"><span class="st-lbl">Период</span><div class="cal-seg" aria-label="Период">'
     + periods.map(([days, label]) => '<button type="button" class="' + (mtState.statsDays === days ? 'on' : '')
-      + '" data-period="' + days + '" aria-pressed="' + (mtState.statsDays === days) + '">' + label + '</button>').join('') + '</div></div>'
+      + '" data-period="' + days + '" aria-pressed="' + (mtState.statsDays === days) + '">' + label + '</button>').join('') + '</div><button type="button" class="tk-btn" data-mt-pdf>Скачать PDF</button></div>'
     + '<div class="st-tiles">' + tiles.map(([label, value, note]) => '<div class="st-tile"><div class="st-tl">' + label
       + '</div><div class="st-tv">' + Number(value || 0) + '</div><div class="st-tn">' + note + '</div></div>').join('') + '</div>'
     + card('Ответы участников', period, answerTable)
@@ -209,6 +217,17 @@ function mtRender() {
   }
   if (mtState.tab === 'stats') {
     content.innerHTML = mtStatsRender(mtState.stats);
+    const button = mtPdfCurrent() ? content.querySelector('[data-mt-pdf]') : null;
+    if (button) {
+      button.disabled = !mtPdfCurrent();
+      button.addEventListener('click', function() {
+        const period = content.querySelector('[data-period][aria-pressed="true"]');
+        if (mtPdfCurrent()) crmDashboardPdf(button, 'meetings', 'Статистика совещаний', content, {
+          sectionSelectors: '.st-tiles, .st-card',
+          meta: ['Период: ' + (period ? period.textContent : '—'), 'По дату: ' + mtLabel(mtToday) + ' (МСК)']
+        });
+      });
+    }
     return;
   }
   const byDate = {};

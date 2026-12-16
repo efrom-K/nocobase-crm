@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // Страница «Задачи (тест)» (/admin/tskpage01, блок crmblock002) — тестовый контур CRM.
 // Коллекции — scripts/setup_crm_tasks.py, начальные данные — scripts/import_pyrus.py.
@@ -958,6 +959,13 @@ function tkSCell(x, k) {
   if (k === 'med') return Math.round(v * 10) / 10;
   return v === 0 ? '<span class="st-mute">0</span>' : v;
 }
+function tkPdfSessionToken() {
+  try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+}
+const tkPdfToken = tkPdfSessionToken(), tkPdfRole = ctx?.api?.auth?.role;
+function tkPdfCurrent() {
+  return Boolean(tkPdfToken && tkPdfToken === tkPdfSessionToken() && tkPdfRole === ctx?.api?.auth?.role);
+}
 function tkRenderStats() {
   const st = tkStats(), a = st.all;
   const per = (TK_PERIODS.find(function(p) { return p[0] === tk.statsDays; }) || [0, ''])[1];
@@ -992,7 +1000,7 @@ function tkRenderStats() {
   const f = W[0].openEnd, l = W[W.length - 1].openEnd;
   const trend = l > f ? '<span class="st-badt">открытых задач стало больше: ' + f + ' → ' + l + '</span>' : l < f ? '<span class="st-ok">открытых задач стало меньше: ' + f + ' → ' + l + '</span>' : 'открытых задач столько же: ' + l;
   tkBody().innerHTML = '<div class="st">'
-    + '<div class="st-bar"><span class="st-lbl">Период</span>' + seg(TK_PERIODS, 'data-period', tk.statsDays) + '</div>'
+    + '<div class="st-bar"><span class="st-lbl">Период</span>' + seg(TK_PERIODS, 'data-period', tk.statsDays) + '<button type="button" class="tk-btn" data-tk-pdf>Скачать PDF</button></div>'
     + '<div class="st-tiles">' + tiles.map(function(t) {
         return '<div class="st-tile" data-go="' + tkEsc(JSON.stringify(t[3])) + '"><div class="st-tl">' + t[0] + '</div><div class="st-tv">' + t[1] + '</div><div class="st-tn">' + t[2] + '</div></div>';
       }).join('') + '</div>'
@@ -1000,5 +1008,13 @@ function tkRenderStats() {
     + '<span class="st-hint">открыто, просрочено, горит и в срок — на ' + tkDate(tkToday()) + '; остальное — за ' + per + '. Клик по строке — список этих задач</span></div>' + table + '</div>'
     + '<div class="st-card"><div class="st-ch"><div class="st-ct">Неделя за неделей</div><span class="st-hint">за 8 недель ' + trend + '</span></div>' + weeks + '</div>'
     + '</div>';
+  const report = tkBody().querySelector('.st'), button = report.querySelector('[data-tk-pdf]');
+  button.disabled = !tkPdfCurrent();
+  button.addEventListener('click', function() {
+    if (tkPdfCurrent()) crmDashboardPdf(button, 'tasks', 'Отчёт по задачам', report, {
+      sectionSelectors: '.st-tiles, .st-card',
+      meta: ['Период: ' + per, 'Группировка: ' + by[1], 'Текущие показатели на ' + tkDate(tkToday())]
+    });
+  });
 }
 // @include src/_crm-workspace-ui.js

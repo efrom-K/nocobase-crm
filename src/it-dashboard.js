@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-bell.js
 // @include src/_crm-xlsx.js
 const resource = ctx.api.resource('crm_it_work');
@@ -50,7 +51,7 @@ if (!document.getElementById('crm-it-dashboard-style')) {
 }
 
 ctx.render(`<section data-it-work aria-label="Работа ИТ">
-  <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button class="it-primary" type="button" data-it-add hidden>+ Записать работу</button></div>
+  <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button type="button" data-it-pdf disabled>Скачать PDF</button><button class="it-primary" type="button" data-it-add hidden>+ Записать работу</button></div>
   <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content><div class="it-empty" role="status">Загрузка журнала…</div></div>
 </section>`);
 
@@ -65,6 +66,8 @@ const options = (values, selected) => Object.entries(values).map(([key, label]) 
 const back = root.querySelector('[data-it-back]');
 const heading = root.querySelector('[data-it-title]');
 const exportButton = root.querySelector('[data-it-export]');
+const itPdf = root.querySelector('[data-it-pdf]');
+const itReportScope = crmPdfScope();
 const sections = { open: 'В работе', waiting: 'Требует решения', recent: 'Завершено за 7 дней', all: 'Журнал работ' };
 let entries = [];
 let section = '';
@@ -110,6 +113,7 @@ function paintTable() {
 }
 
 function render() {
+  itPdf.disabled = !crmPdfScopeMatches(itReportScope, crmPdfScope());
   back.hidden = !section;
   heading.textContent = sections[section] || 'Работа ИТ';
   if (!section) {
@@ -221,6 +225,17 @@ function edit(item = {}) {
 
 back.addEventListener('click', () => go(''));
 exportButton.addEventListener('click', exportJournal);
+itPdf.addEventListener('click', () => {
+  const view = section, type = kind, query = search;
+  const meta = ['Раздел: ' + (sections[view] || 'Сводка ИТ')];
+  if (view === 'recent') meta.push('Период: ' + from + ' — ' + today);
+  if (view) meta.push('Тип: ' + (kinds[type] || 'Все'));
+  if (query) meta.push('Поиск: ' + query);
+  crmDashboardPdf(itPdf, 'it', 'Работа ИТ · ' + (sections[view] || 'Сводка'), content, {
+    sectionSelectors: '.it-metrics,.it-card', meta: meta,
+    isCurrent: () => crmPdfScopeMatches(itReportScope, crmPdfScope()) && section === view && kind === type && search === query
+  });
+});
 add.addEventListener('click', () => edit());
 async function start() {
   const role = ctx.api.auth && ctx.api.auth.role;

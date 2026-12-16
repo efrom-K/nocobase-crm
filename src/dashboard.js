@@ -1,3 +1,4 @@
+// @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Главная» (/admin/dashpage01), вкладка «Компания» (блок dashblock001): сводка по объектам аренды. Вкладки «Кадры» и «АХО» — crm-hr.js / crm-aho.js, scripts/setup_home_page.py.
 // Главный экран — общие цифры и карточки объектов; клик по карточке — экран объекта (статусы, оформление, договоры, сроки, пробелы в данных).
@@ -517,7 +518,7 @@ function showDashPlan() {
   const read = dashState.read, entry = dashDetail('periods', dashState.data.active, read);
   if (entry.state === 'ready') { renderPlan(entry.rows); return; }
   function showStatus() {
-    dashMount.innerHTML = headHtml('Планирование', { before: '<button class="dash-link" data-act="planback">← Объекты</button>', after: '' })
+    dashMount.innerHTML = headHtml('Планирование', { before: '<button class="dash-link" data-act="planback">← Объекты</button>', after: '', pdf: false })
       + dashDetailNote(entry, 'Загружаем периоды цен…', 'Не удалось загрузить периоды цен. Расчёт недоступен. Обновите сводку и повторите.');
   }
   showStatus();
@@ -539,6 +540,7 @@ function headHtml(title, extra) {
   const upd = dashState.loadedAt ? new Date(dashState.loadedAt) : null;
   return '<div class="dash-head">' + extra.before + '<div class="dash-title">' + dEsc(title) + '</div>' + crmSettingsGear('Договоры') + kindSelect() + extra.after
     + '<div class="dash-sub">обновлено ' + (upd ? ('0' + upd.getHours()).slice(-2) + ':' + ('0' + upd.getMinutes()).slice(-2) : '') + '</div>'
+    + (extra.pdf === false ? '' : '<button type="button" class="dash-link" data-act="pdf">Скачать PDF</button>')
     + '<button class="dash-link" data-act="refresh">↻ Обновить</button></div>';
 }
 
@@ -758,6 +760,17 @@ function onDashClick(e) {
     if (a === 'contracts') dashOpenRegistry('obj=' + encodeURIComponent(dashState.obj) + kindParam());
     if (a === 'kind') { dashState.kind = act.getAttribute('data-kind') || ''; renderDashboard(); }
     if (a === 'csv') dashExportWithPeriods(act);
+    if (a === 'pdf' && dashState.data && dashReadLive(dashState.read)) {
+      const read = dashState.read, view = dashState.view, object = dashState.obj, kind = dashState.kind;
+      const title = view === 'plan' ? 'Планирование аренды' : object ? 'Компания · ' + object : 'Компания · Объекты аренды';
+      const meta = ['Вид объектов: ' + (dashMount.querySelector('[data-act="kindsel"]')?.selectedOptions[0]?.textContent || 'Все виды')];
+      if (object && !view) meta.push('Объект: ' + object);
+      if (view === 'plan') meta.push('Период: ' + planMonths().map(m => m.name).join(' · '));
+      crmDashboardPdf(act, 'company', title, dashMount, {
+        sectionSelectors: '.dash-tiles,.dash-objs,.dash-card,.dash-rest,:scope > .dash-table-wrap,:scope > .dash-empty',
+        meta: meta, isCurrent: function() { return dashReadLive(read) && view === dashState.view && object === dashState.obj && kind === dashState.kind; }
+      });
+    }
     if (a === 'plan') { dashState.view = 'plan'; renderDashboard(); }
     if (a === 'planback') { dashState.view = ''; renderDashboard(); }
     if (a === 'planxlsx') { try { planExportXlsx(dashDetail('periods', dashState.data.active, dashState.read).rows); } catch (err) { console.error(err); } }

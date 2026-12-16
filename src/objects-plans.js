@@ -268,7 +268,7 @@ if (!document.getElementById('crm-objplan-style')) {
       #crm-objplan .op-head .op-title { flex-basis:100%; order:-1; overflow-wrap:anywhere; }
       #crm-objplan .op-head .op-title small, #crm-objplan .op-head .op-grow { display:none; }
       #crm-objplan .op-seg, #crm-objplan .op-status [data-st="hint"], #crm-objplan .op-side { min-width:0; }
-      #crm-objplan .op-seg button, #crm-objplan .op-btn { min-height:40px; height:auto; white-space:normal; overflow-wrap:anywhere; }
+      #crm-objplan .op-seg button, #crm-objplan .op-btn { min-height:44px; height:auto; white-space:normal; overflow-wrap:anywhere; }
       #crm-objplan .op-btn { max-width:100%; padding:6px 10px; }
       #crm-objplan .op-menu-w { position:static; }
       #crm-objplan .op-menu { min-width:0; width:auto; left:0; right:0; top:100%; }
@@ -327,7 +327,7 @@ try { op.objId = Number(localStorage.getItem('crm-objplan-obj')) || null; } catc
 try { Object.assign(op.def, JSON.parse(localStorage.getItem('crm-objplan-def') || '{}')); op.ghost = localStorage.getItem('crm-objplan-ghost') === '1'; } catch (e) { /* нет хранилища */ }
 if (!OP_WT[op.def.wt]) op.def.wt = opWtByT(op.def.wall);
 
-ctx.render('<div id="crm-objplan"><div style="color:#5b6478;padding:12px;">Загрузка…</div></div>');
+ctx.render('<div id="crm-objplan"><div class="ws-empty" role="status">Загрузка объектов…</div></div>');
 function opRoot() { return (ctx.element && ctx.element.querySelector('#crm-objplan')) || document.getElementById('crm-objplan'); }
 function opRows(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : []; return Array.isArray(d) ? d : (d ? [d] : []); }
 function opEsc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -2221,3 +2221,4 @@ document.addEventListener('click', function(e) { const m = opRoot() && opRoot().
     opRoot().innerHTML = '<div style="color:#c23b3b;padding:12px;">Не удалось загрузить планы. Обновите страницу.</div>';
   }
 })();
+// @include src/_crm-workspace-ui.js

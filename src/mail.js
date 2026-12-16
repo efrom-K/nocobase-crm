@@ -145,8 +145,8 @@ async function api(path, opts) {
     .ml-date { width: 64px; text-align: right; font-size: 13px; color: var(--ml-gray); flex-shrink: 0; }
     .ml-row.unread .ml-date { color: var(--ml-text); font-weight: 600; }
     .ml-more { display: block; margin: 14px auto; }
-    .ml-empty { padding: 60px 20px; text-align: center; color: var(--ml-gray); font-size: 15px; }
-    .ml-empty b { display: block; color: var(--ml-text); font-size: 17px; margin-bottom: 6px; }
+    .ml-empty { margin: 12px 16px; padding: 16px; text-align: left; color: #505d74; font-size: 14px; background: #f3f5f9; border: 1px solid #dfe3ec; border-radius: 8px; }
+    .ml-empty b { display: block; color: var(--ml-text); font-size: 15px; margin-bottom: 4px; }
     .ml-read { flex: 1; overflow-y: auto; padding: 20px 28px 32px; }
     .ml-read h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; line-height: 1.3; word-break: break-word; }
     .ml-read-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
@@ -778,7 +778,7 @@ function renderList() {
   const main = root.querySelector('#ml-main');
   if (!main) return;
   let body;
-  if (S.loading && !S.items.length) body = '<div class="ml-loading">Загружаем письма…</div>';
+  if (S.loading && !S.items.length) body = '<div class="ml-loading" role="status">Загружаем письма…</div>';
   else if (!S.items.length) body = '<div class="ml-empty"><b>' + (S.q ? 'Ничего не нашлось' : S.filter ? 'Таких писем нет' : 'Писем нет') + '</b>' + (S.q ? 'Попробуйте другой запрос' : S.filter ? 'Попробуйте показать все письма' : 'В этой папке пока пусто') + '</div>';
   else body = S.items.map(rowHtml).join('') + (S.items.length < S.total ? '<button class="ml-btn ml-more" id="ml-more">Показать ещё</button>' : '');
   const scroll = main.querySelector('#ml-list') ? main.querySelector('#ml-list').scrollTop : 0;
@@ -969,7 +969,7 @@ function markItemSeen(uid) {
 async function openMessage(uid) {
   S.open = { uid: uid, loading: true };
   const main = root.querySelector('#ml-main');
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading">Открываем письмо…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем письмо…</div></div>';
   wireReadToolbar();
   const m = await fetchMessage(uid);
   if (!m) { S.open = null; renderList(); return; }
@@ -982,7 +982,7 @@ async function openMessage(uid) {
 async function openThread(item) {
   S.open = { uid: item.uid, loading: true, thread: true, item: item };
   const main = root.querySelector('#ml-main');
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading">Открываем переписку…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем переписку…</div></div>';
   wireReadToolbar();
   let members;
   try { members = (await api('/thread?' + qs({ folder: S.folder, uid: item.uid }))).members || []; }
@@ -1196,12 +1196,12 @@ async function downloadZip(m) {
   catch (e) { toast(e.message); }
 }
 async function previewAtt(m, a) {
-  const w = modal(a.filename, '<div class="ml-viewer"><div class="ml-loading">Загружаем…</div></div>', { wide: true, flushBody: true,
+  const w = modal(a.filename, '<div class="ml-viewer"><div class="ml-loading" role="status">Загружаем…</div></div>', { wide: true, flushBody: true,
     headExtra: '<button class="ml-btn" data-dl style="height:32px;">' + IC.dl + ' Скачать</button>' });
   w.querySelector('[data-dl]').addEventListener('click', function() { downloadAtt(m, a.idx); });
   const blob = await attBlob(m, a.idx);
   const box = w.querySelector('.ml-viewer');
-  if (!blob) { box.innerHTML = '<div class="ml-loading">Не удалось загрузить вложение</div>'; return; }
+  if (!blob) { box.innerHTML = '<div class="ml-empty" role="alert">Не удалось загрузить вложение</div>'; return; }
   const isPdf = /pdf$/i.test(a.contentType || '') || /\.pdf$/i.test(a.filename || '');
   const url = URL.createObjectURL(isPdf ? new Blob([blob], { type: 'application/pdf' }) : blob);
   box.innerHTML = isPdf ? '<iframe src="' + url + '"></iframe>' : '<img src="' + url + '">';
@@ -1608,7 +1608,7 @@ window.__mlOpenTimer = setInterval(function() { if (!root.isConnected) { clearIn
 
 // ---------- запуск ----------
 async function start() {
-  root.innerHTML = '<div class="ml-loading">Открываем почту…</div>';
+  root.innerHTML = '<div class="ml-loading" role="status">Открываем почту…</div>';
   try {
     const availability = await api('/availability');
     if (!availability.enabled) {
@@ -1635,3 +1635,4 @@ window.__mlPoll = setInterval(function() {
 start();
 
 })();
+// @include src/_crm-workspace-ui.js

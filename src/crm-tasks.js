@@ -223,7 +223,7 @@ const TK_EMPTY = {
 };
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-tasks" class="tk"><div class="tk-empty">Загрузка…</div></div>');
+ctx.render('<div id="crm-tasks" class="tk"><div class="tk-empty" role="status">Загрузка…</div></div>');
 function tkRoot() { return (ctx.element && ctx.element.querySelector('#crm-tasks')) || document.getElementById('crm-tasks'); }
 function tkBody() { return tkRoot().querySelector('[data-tk-body]'); }
 async function tkStart() {
@@ -244,7 +244,7 @@ async function tkStart() {
       try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ }
     }
   } catch (e) {
-    tkRoot().innerHTML = '<div class="tk-empty" style="color:#c23b3b;">Не удалось загрузить задачи. Обновите страницу.</div>';
+    tkRoot().innerHTML = '<div class="tk-empty" role="alert">Не удалось загрузить задачи. Обновите страницу.</div>';
   }
 }
 let tkLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
@@ -260,9 +260,9 @@ tkStart();
 function tkRender() {
   const open = tk.data.tasks.filter(tkIsOpen).length;
   const tabs = [['list', 'Задачи', open], ['stats', 'Отчёты', '']];
-  tkRoot().innerHTML = '<div class="tk-head"><div class="tk-title">Задачи</div>' + crmSettingsGear('Задачи') + '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button></div>'
+  tkRoot().innerHTML = '<div class="tk-head"><h2 class="tk-title">Задачи</h2>' + crmSettingsGear('Задачи') + '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button></div>'
     + '<div class="tk-sub">Поставьте задачу → исполнитель получит уведомление → отметит «Выполнена» → вы проверите и закроете.</div>'
-    + '<div class="tk-tabs">' + tabs.map(function(t) { return '<button class="tk-tab' + (tk.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + (t[2] !== '' ? '<b>' + t[2] + '</b>' : '') + '</button>'; }).join('') + '</div>'
+    + '<div class="tk-tabs" role="group" aria-label="Разделы задач">' + tabs.map(function(t) { return '<button class="tk-tab' + (tk.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '" aria-pressed="' + (tk.tab === t[0]) + '">' + t[1] + (t[2] !== '' ? '<b>' + t[2] + '</b>' : '') + '</button>'; }).join('') + '</div>'
     + '<div data-tk-body></div>';
   if (tk.tab === 'list') tkRenderListShell();
   else tkRenderStats();
@@ -274,10 +274,10 @@ function tkRenderListShell() {
   d.tasks.forEach(function(t) { const k = tkExecKey(t); if (k) execs[k] = tkWho(t.executor_id, t.executor_name); });
   const ek = Object.keys(execs).sort(function(a, b) { return execs[a].localeCompare(execs[b], 'ru'); });
   tkBody().innerHTML = '<div class="tk-views" data-tk-views></div><div class="tk-filters">'
-    + '<input type="text" data-f="q" placeholder="Найти: текст задачи, номер, фамилия" value="' + tkEsc(tk.q) + '">'
-    + '<select data-f="exec"><option value="">Любой исполнитель</option>' + ek.map(function(k) { return '<option value="' + tkEsc(k) + '"' + (tk.exec === k ? ' selected' : '') + '>' + tkEsc(execs[k]) + '</option>'; }).join('') + '</select>'
-    + '<select data-f="kind"><option value="">Любой тип</option>' + TK_KINDS.map(function(k) { return '<option' + (tk.kind === k ? ' selected' : '') + '>' + tkEsc(k) + '</option>'; }).join('') + '</select>'
-    + '<select data-f="obj"><option value="">Любой объект</option><option value="-"' + (tk.obj === '-' ? ' selected' : '') + '>— без объекта —</option>' + d.objects.map(function(o) { return '<option' + (tk.obj === o.name ? ' selected' : '') + '>' + tkEsc(o.name) + '</option>'; }).join('') + '</select>'
+    + '<input type="text" data-f="q" aria-label="Поиск задач" placeholder="Найти: текст задачи, номер, фамилия" value="' + tkEsc(tk.q) + '">'
+    + '<select data-f="exec" aria-label="Исполнитель"><option value="">Любой исполнитель</option>' + ek.map(function(k) { return '<option value="' + tkEsc(k) + '"' + (tk.exec === k ? ' selected' : '') + '>' + tkEsc(execs[k]) + '</option>'; }).join('') + '</select>'
+    + '<select data-f="kind" aria-label="Тип задачи"><option value="">Любой тип</option>' + TK_KINDS.map(function(k) { return '<option' + (tk.kind === k ? ' selected' : '') + '>' + tkEsc(k) + '</option>'; }).join('') + '</select>'
+    + '<select data-f="obj" aria-label="Объект"><option value="">Любой объект</option><option value="-"' + (tk.obj === '-' ? ' selected' : '') + '>— без объекта —</option>' + d.objects.map(function(o) { return '<option' + (tk.obj === o.name ? ' selected' : '') + '>' + tkEsc(o.name) + '</option>'; }).join('') + '</select>'
     + '<button class="tk-reset" data-act="reset"' + (tkHasFilter() ? '' : ' style="display:none;"') + '>Сбросить фильтры</button>'
     + window.crmTaskLayoutSwitch(tk.layout)
     + '</div><div class="tk-list" data-tk-list></div>';
@@ -948,7 +948,7 @@ function tkRenderStats() {
   ];
   const by = TK_BY.find(function(b) { return b[0] === tk.statsBy; }) || TK_BY[0];
   const rows = st[by[0]];
-  const table = rows.length ? '<div class="st-scroll"><table class="st-t"><thead><tr><th class="st-name">' + by[2] + '</th>'
+  const table = rows.length ? '<div class="st-scroll" tabindex="0" role="region" aria-label="Сводка по группам задач"><table class="st-t"><thead><tr><th class="st-name">' + by[2] + '</th>'
       + TK_SCOLS.map(function(c, n) { return '<th class="n' + (n === 3 ? ' st-sep' : '') + (n < 3 || c[0] === 'ontime' ? ' st-now' : '') + '" title="' + c[2] + '">' + c[1] + '</th>'; }).join('') + '</tr></thead><tbody>'
       + rows.map(function(x) {
           const go = { view: 'open' }; go[by[0]] = x.k;
@@ -958,7 +958,7 @@ function tkRenderStats() {
     : '<div class="tk-hint">Данных пока нет</div>';
   const W = st.weeks;
   const wrow = function(title, fn, hint) { return '<tr><th title="' + (hint || '') + '">' + title + '</th>' + W.map(function(w) { return '<td class="n">' + fn(w) + '</td>'; }).join('') + '</tr>'; };
-  const weeks = '<div class="st-scroll"><table class="st-t st-wk"><thead><tr><th>Неделя с</th>' + W.map(function(w, i) { return '<th class="n">' + (i === W.length - 1 ? 'эта' : tkDate(w.from).slice(0, 5)) + '</th>'; }).join('') + '</tr></thead><tbody>'
+  const weeks = '<div class="st-scroll" tabindex="0" role="region" aria-label="Задачи по неделям"><table class="st-t st-wk"><thead><tr><th>Неделя с</th>' + W.map(function(w, i) { return '<th class="n">' + (i === W.length - 1 ? 'эта' : tkDate(w.from).slice(0, 5)) + '</th>'; }).join('') + '</tr></thead><tbody>'
     + wrow('Поставлено', function(w) { return w.created || '<span class="st-mute">0</span>'; })
     + wrow('Закрыто', function(w) { return w.closed || '<span class="st-mute">0</span>'; })
     + wrow('Очередь за неделю', function(w) { const dd = w.created - w.closed; return dd > 0 ? '<span class="st-badt">+' + dd + '</span>' : dd < 0 ? '<span class="st-ok">−' + (-dd) + '</span>' : '<span class="st-mute">0</span>'; }, 'Поставлено минус закрыто: плюс — задач копится больше, минус — разбираются')
@@ -977,3 +977,4 @@ function tkRenderStats() {
     + '<div class="st-card"><div class="st-ch"><div class="st-ct">Неделя за неделей</div><span class="st-hint">за 8 недель ' + trend + '</span></div>' + weeks + '</div>'
     + '</div>';
 }
+// @include src/_crm-workspace-ui.js

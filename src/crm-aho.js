@@ -70,7 +70,7 @@ if (!document.getElementById('crm-aho-style')) {
     .hr-tile-n { font-size:12px; color:#5b6478; margin-top:2px; }
     .hr-cols { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:12px; align-items:start; }
     .hr-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px 14px; background:#fff; min-width:0; overflow-x:auto; margin-bottom:12px; }
-    .hr-card-t { font-weight:600; margin-bottom:8px; display:flex; align-items:center; gap:8px; }
+    .hr-card-t { font-weight:600; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .hr-card-t .hr-btn { margin-left:auto; }
     .hr-card-t small { font-weight:400; color:#5b6478; }
     .hr-al { display:flex; gap:10px; align-items:flex-start; padding:8px 4px; border-bottom:1px solid #f3f5f9; cursor:pointer; font-size:13.5px; }
@@ -613,7 +613,7 @@ function aAlerts() {
 }
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-aho" class="hr"><div class="hr-empty">Загрузка…</div></div>');
+ctx.render('<div id="crm-aho" class="hr"><div class="hr-empty" role="status">Загрузка…</div></div>');
 function aRoot() { return (ctx.element && ctx.element.querySelector('#crm-aho')) || document.getElementById('crm-aho'); }
 function aBody() { return aRoot().querySelector('[data-hr-body]'); }
 const A_SECTIONS = { routines: 'Регулярные дела', money: 'Счета и расходы', poa: 'Доверенности', fire: 'Пожарная безопасность у арендаторов', mail: 'Корреспонденция и служебные записки', cars: 'Машины и штрафы', mailing: 'Рассылки арендаторам', att: 'Приходы сотрудников (СКУД)' };
@@ -629,14 +629,14 @@ async function aStart() {
     if (op) aGo(JSON.parse('{"' + op[1] + '":' + op[2] + '}'));
     if (sc || op) { try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ } }
   } catch (e) {
-    aRoot().innerHTML = '<div class="hr-empty" style="color:#c23b3b;">Не удалось загрузить данные. Обновите страницу.</div>';
+    aRoot().innerHTML = '<div class="hr-empty" role="alert">Не удалось загрузить данные. Обновите страницу.</div>';
   }
 }
 let aLive = function() {};   // crmLive: отметить своё изменение, чтобы блок не перерисовался второй раз
 async function aReload() { await aLoad(); aRender(); aLive(); }
 function aRender() {
   const head = ah.tab === 'home'
-    ? '<div class="hr-head"><div class="hr-title">Административно-хозяйственный отдел</div>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button>' + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
+    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button>' + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
     : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу АХО">← АХО</button><div class="hr-title">' + A_SECTIONS[ah.tab] + '</div></div>';
   aRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: aRenderHome, routines: aRenderRoutines, money: aRenderMoney, poa: aRenderPoa, fire: aRenderFire, mail: aRenderMail, cars: aRenderCars, mailing: aRenderMailing, att: aRenderAtt })[ah.tab]();
@@ -708,7 +708,7 @@ function aRenderRoutines() {
   const list = ah.d.routines.slice().sort(function(a, b) { return (a.active === false) - (b.active === false) || String(a.next_on || '9').localeCompare(String(b.next_on || '9')); });
   aBody().innerHTML = '<div class="hr-bar"><span class="hr-hint" style="margin:0;">Нажмите «✓ Сделано» — следующий срок посчитается сам по периоду. Сегодняшние — в «Сегодня по регламенту» на дашборде, просроченные — в ленте «Требует внимания», и те и другие — в колокольчике.</span>'
     + '<button class="hr-new" data-act="newroutine"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Дело</button></div>'
-    + (list.length ? '<div class="hr-card"><table><thead><tr><th>Что</th><th>Как часто</th><th>Следующий срок</th><th>Последний раз</th><th></th></tr></thead><tbody>'
+    + (list.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Что</th><th>Как часто</th><th>Следующий срок</th><th>Последний раз</th><th></th></tr></thead><tbody>'
       + list.map(function(r) {
         return '<tr data-rec="routine:' + r.id + '"' + (r.active === false ? ' style="opacity:.5;"' : '') + '><td>' + hEsc(r.title) + (r.link ? ' <a class="hr-flink" href="' + hEsc(r.link) + '" target="_blank">инструкция</a>' : '') + '</td>'
           + '<td>' + hEsc(aRoutineWhen(r)) + '</td><td>' + (r.active === false ? '<span class="hr-none">не действует</span>' : aDueChip(r.next_on, 1)) + '</td><td>' + hEsc(hDate(r.last_done_on)) + '</td>'
@@ -744,7 +744,7 @@ function aRenderMoney() {
     + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><div class="hr-flow" style="flex:1;">' + A_FLOW.map(function(s) { return '<span>' + A_EXP_ST[s] + '</span>'; }).join('<span style="background:none;padding:2px 0;">→</span>') + '</div>'
     + '<div class="hr-seg">' + [['list', 'Таблица'], ['board', 'Доска']].map(function(x) { return '<button data-act="explayout" data-v="' + x[0] + '"' + (ah.expLayout === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div></div>'
     + (ah.expLayout === 'board' ? aExpBoard() : '<div class="hr-st">' + Object.keys(gl).map(function(k) { return '<button data-act="expst" data-v="' + k + '"' + (ah.expSt === k ? ' class="on"' : '') + '>' + gl[k] + '<b>' + cnt(k) + '</b></button>'; }).join('') + '</div>'
-    + (list.length ? '<div class="hr-card"><table><thead><tr><th>Что</th><th>Поставщик</th><th>Статья</th><th>Юрлицо / объект</th><th class="n">Сумма</th><th>Оплатить до</th><th>Статус</th></tr></thead><tbody>'
+    + (list.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Что</th><th>Поставщик</th><th>Статья</th><th>Юрлицо / объект</th><th class="n">Сумма</th><th>Оплатить до</th><th>Статус</th></tr></thead><tbody>'
       + list.map(function(x) {
         const a = aArt(x.article_id);
         return '<tr data-rec="exp:' + x.id + '"><td>' + hEsc(x.title) + (aFilesOf('exp', x.id).length ? ' 📎' : '') + '</td><td>' + hEsc(x.supplier || '') + '</td><td>' + hEsc(a ? a.name : '') + '</td>'
@@ -901,7 +901,7 @@ function aRenderSubs(seg) {
   const monthly = list.filter(function(s) { return s.active !== false; }).reduce(function(n, s) { return n + (Number(s.amount) || 0) / (A_SUB_MONTHS[s.period] || 1); }, 0);
   aBody().innerHTML = '<div class="hr-bar">' + seg + '<span class="hr-hint" style="margin:0;">≈ ' + hMoney(monthly) + ' в месяц</span><button class="hr-new" data-act="newsub"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Платёж</button></div>'
     + '<div class="hr-hint" style="margin-bottom:10px;">«Оплачено» заводит счёт со статусом «Оплачен» (для плана/факта и закрывающих) и переносит следующую оплату на период вперёд.</div>'
-    + (list.length ? '<div class="hr-card"><table><thead><tr><th>Что</th><th>Статья</th><th>Юрлицо</th><th class="n">Сумма</th><th>Период</th><th>Следующая оплата</th><th></th></tr></thead><tbody>'
+    + (list.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Что</th><th>Статья</th><th>Юрлицо</th><th class="n">Сумма</th><th>Период</th><th>Следующая оплата</th><th></th></tr></thead><tbody>'
       + list.map(function(s) {
         const a = aArt(s.article_id);
         return '<tr data-rec="sub:' + s.id + '"' + (s.active === false ? ' style="opacity:.5;"' : '') + '><td>' + hEsc(s.title) + (s.pay_note ? '<div class="hr-hint" style="margin:0;">' + hEsc(s.pay_note) + '</div>' : '') + '</td><td>' + hEsc(a ? a.name : '') + '</td>'
@@ -969,7 +969,7 @@ function aRenderPoa() {
   aBody().innerHTML = '<div class="hr-bar"><select data-f="poaLe"><option value="">Все юрлица</option>' + ah.d.les.map(function(l) { return '<option value="' + l.id + '"' + (ah.poaLe === String(l.id) ? ' selected' : '') + '>' + hEsc(l.name) + '</option>'; }).join('') + '</select>'
     + '<button class="hr-new" data-act="newpoa"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Доверенность</button></div>'
     + (list.length ? Object.keys(byLe).map(function(k) {
-      return '<div class="hr-grp">' + hEsc(aLeName(k) || 'Юрлицо не указано') + '<span>' + byLe[k].length + '</span></div><div class="hr-card"><table><thead><tr><th>На кого</th><th>Для чего</th><th>Номер</th><th>Выдана</th><th>Срок</th></tr></thead><tbody>'
+      return '<div class="hr-grp">' + hEsc(aLeName(k) || 'Юрлицо не указано') + '<span>' + byLe[k].length + '</span></div><div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>На кого</th><th>Для чего</th><th>Номер</th><th>Выдана</th><th>Срок</th></tr></thead><tbody>'
         + byLe[k].map(function(p) {
           return '<tr data-rec="poa:' + p.id + '"' + (p.status === 'revoked' ? ' style="opacity:.5;"' : '') + '><td>' + hEsc(p.to_whom) + (aFilesOf('poa', p.id).length ? ' 📎' : '') + '</td><td>' + hEsc(p.purpose || '') + '</td><td>' + hEsc(p.number || '') + '</td><td>' + hEsc(hDate(p.issued_on)) + '</td><td>' + aPoaState(p) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
@@ -988,7 +988,7 @@ function aRenderFire() {
     + (list.length ? Object.keys(by).sort().map(function(o) {
       const open = by[o].filter(function(f) { return f.status !== 'fixed'; }).length;
       return '<div class="hr-grp">' + hEsc(o) + '<span>' + by[o].length + ' ' + hNoun(by[o].length, 'требование', 'требования', 'требований') + (open ? ', не устранено ' + open : '') + '</span></div>'
-        + '<div class="hr-card"><table><thead><tr><th>Арендатор</th><th>Вручено</th><th>Устранить до</th><th>Статус</th><th>Недочёты</th></tr></thead><tbody>'
+        + '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Арендатор</th><th>Вручено</th><th>Устранить до</th><th>Статус</th><th>Недочёты</th></tr></thead><tbody>'
         + by[o].map(function(f) {
           return '<tr data-rec="fire:' + f.id + '"><td>' + hEsc(f.tenant) + (aFilesOf('fire', f.id).length ? ' 📎' : '') + '</td><td>' + hEsc(hDate(f.issued_on)) + '</td>'
             + '<td>' + (f.status === 'fixed' ? hEsc(hDate(f.deadline_on)) : aDueChip(f.deadline_on, 5)) + '</td>'
@@ -1009,7 +1009,7 @@ function aRenderMail() {
   aBody().innerHTML = '<div class="hr-bar"><div class="hr-st" style="margin:0;">' + [['', 'Все']].concat(Object.keys(A_MAIL_KIND).map(function(k) { return [k, A_MAIL_KIND[k]]; })).map(function(x) {
       return '<button data-act="mailkind" data-v="' + x[0] + '"' + (ah.mailKind === x[0] ? ' class="on"' : '') + '>' + x[1] + '<b>' + cnt(x[0]) + '</b></button>'; }).join('') + '</div>'
     + '<button class="hr-new" data-act="newmail"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Запись</button></div>'
-    + (list.length ? '<div class="hr-card"><table><thead><tr><th>Дата</th><th>Вид</th><th>О чём</th><th>От кого / кому</th><th>Объект</th><th>Как</th><th>Статус</th><th>Срок</th></tr></thead><tbody>'
+    + (list.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Дата</th><th>Вид</th><th>О чём</th><th>От кого / кому</th><th>Объект</th><th>Как</th><th>Статус</th><th>Срок</th></tr></thead><tbody>'
       + list.map(function(x) {
         const open = x.status !== 'done' && x.status !== 'answered';
         return '<tr data-rec="mail:' + x.id + '"><td>' + hEsc(hDate(x.reg_on)) + '</td><td>' + hEsc(A_MAIL_KIND[x.kind] || '') + '</td><td>' + hEsc(x.subject) + (x.number ? ' <span class="hr-hint">№ ' + hEsc(x.number) + '</span>' : '') + (aFilesOf('mail', x.id).length ? ' 📎' : '') + '</td>'
@@ -1047,7 +1047,7 @@ function aOpenFine(f) {
 
 // ---------- рассылки арендаторам: адреса из контактов действующих договоров ----------
 async function aRenderMailing() {
-  aBody().innerHTML = '<div class="hr-empty">Загрузка адресов…</div>';
+  aBody().innerHTML = '<div class="hr-empty" role="status">Загрузка адресов…</div>';
   let cons = [], ctr = [];
   try {
     const r = await Promise.all([
@@ -1214,7 +1214,7 @@ const A_ATT_VAC_LEGEND = Array.from(A_ATT_VAC_CODES, function(entry) { return en
 async function aRenderAtt() {
   const a = ah.att;
   a.day = a.day || hToday();
-  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = '<div class="hr-empty">Загрузка проходов…</div>'; try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Не удалось загрузить проходы и отметки СКУД</div>'; return; } }
+  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = '<div class="hr-empty" role="status">Загрузка проходов…</div>'; try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Не удалось загрузить проходы и отметки СКУД</div>'; return; } }
   const seg = '<div class="hr-seg">' + [['day', 'День'], ['month', 'Месяц'], ['cards', 'Карты']].map(function(x) { return '<button data-act="attv" data-v="' + x[0] + '"' + (a.view === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
   const nav = a.view === 'cards' ? '' : '<button class="hr-btn" data-act="attd" data-d="-1">‹</button>'
     + (a.view === 'day' ? '<input type="date" data-f="attDay" value="' + a.day + '">' : '<b>' + ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'][Number(a.day.slice(5, 7)) - 1] + ' ' + a.day.slice(0, 4) + '</b>')
@@ -1237,7 +1237,7 @@ async function aRenderAtt() {
   aBody().innerHTML = head
     + '<div class="hr-tiles">' + [['came', 'Пришли вовремя'], ['late', 'Опоздали'], ['excused', 'Уважительная причина'], ['absent', 'Нет прохода'], ['vac', 'В отпуске'], ['sick', 'На больничном'], ['remote', 'Удалённо']].map(function(x) {
       return '<div class="hr-tile"><div class="hr-tile-l">' + x[1] + '</div><div class="hr-tile-v' + (x[0] === 'late' && cnt('late') ? ' red' : '') + '">' + cnt(x[0]) + '</div></div>'; }).join('') + '</div>'
-    + (rows.length ? '<div class="hr-card"><table><thead><tr><th>Сотрудник</th><th>Должность</th><th>Начало дня</th><th>Приход</th><th>Последний вход</th><th class="n">Проходов</th><th>Статус</th><th>Комментарий</th></tr></thead><tbody>'
+    + (rows.length ? '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>Сотрудник</th><th>Должность</th><th>Начало дня</th><th>Приход</th><th>Последний вход</th><th class="n">Проходов</th><th>Статус</th><th>Комментарий</th></tr></thead><tbody>'
       + rows.map(function(x, ri) {
         const s = x.s, st = A_ATT_ST[s.st];
         return aCoHead(rows, ri, function(r) { return r.p; }, 8) + '<tr><td>' + hEsc(x.p.name) + (x.p.emp ? (x.p.noCard ? ' <span class="hr-chip grey" title="Нет карты СКУД — приход можно отметить вручную">без карты</span> <button class="hr-btn sm" data-act="atthide" data-emp="' + x.p.emp.id + '" title="Не показывать в «Приходах» (сотрудник в CRM остаётся)">убрать</button>' : '') : ' <span class="hr-chip orange" title="Карта не сопоставлена с сотрудником CRM — вкладка «Карты»">не сопоставлен</span>') + '</td>'
@@ -1403,7 +1403,7 @@ function aRenderCards(head) {
   const opts = function(sel) { return '<option value="">— не сопоставлен —</option>' + (ah.d.emps || []).map(function(e) { return '<option value="' + e.id + '"' + (Number(sel) === e.id ? ' selected' : '') + '>' + hEsc(e.full_name) + '</option>'; }).join(''); };
   aBody().innerHTML = head + '<div class="hr-bar"><label style="display:flex;gap:6px;align-items:center;font-size:13.5px;"><input type="checkbox" data-f="cardsFree"' + (ah.att.cardsOnlyFree ? ' checked' : '') + '> только несопоставленные (' + free + ')</label>'
     + '<span class="hr-hint" style="margin:0;">Карты и ФИО приходят из программы СКУД. Сотрудник CRM подставляется по ФИО сам; если не нашёлся — выберите вручную. Гостевые и служебные карты отметьте «не учитывать».</span></div>'
-    + '<div class="hr-card"><table><thead><tr><th>ФИО в СКУД</th><th>Должность в СКУД</th><th>Карта</th><th>Сотрудник CRM</th><th>Не учитывать</th></tr></thead><tbody>'
+    + '<div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>ФИО в СКУД</th><th>Должность в СКУД</th><th>Карта</th><th>Сотрудник CRM</th><th>Не учитывать</th></tr></thead><tbody>'
     + cards.map(function(c) {
       return '<tr' + (c.ignore ? ' style="opacity:.5;"' : '') + '><td>' + hEsc(c.skud_name) + '</td><td>' + hEsc(c.skud_position || '') + '</td><td><span class="hr-hint" style="margin:0;">' + aCardNo(c.card) + '</span></td>'
         + '<td><select data-card-emp="' + c.id + '"' + (c.employee_id ? '' : ' style="border-color:#e8d3a6;"') + '>' + opts(c.employee_id) + '</select>' + (c.manual ? ' <span class="hr-hint">вручную</span>' : '') + '</td>'
@@ -1529,3 +1529,4 @@ aRoot().addEventListener('change', function(e) {
   if (pl) aSavePlan(pl, e.target.value.trim());
 });
 aStart();
+// @include src/_crm-workspace-ui.js

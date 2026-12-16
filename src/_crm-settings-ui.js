@@ -74,10 +74,10 @@ if (!document.getElementById('crm-cfg-style')) {
       color:#1f2433; font-size:14px; animation:csIn .18s ease-out; }
     @keyframes csIn { from { transform:translateX(40px); opacity:.6; } to { transform:none; opacity:1; } }
     .cs-top { background:#fff; border-bottom:1px solid #dfe3ec; padding:14px 22px 0; flex:none; }
-    .cs-top-h { display:flex; align-items:center; gap:12px; }
-    .cs-title { font-size:19px; font-weight:700; color:#1f2433; }
+    .cs-top-h { display:flex; align-items:center; gap:8px 12px; }
+    .cs-title { font:650 20px/1.25 var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); color:#1c2d58; min-width:0; overflow-wrap:anywhere; }
     .cs-sub { color:#5b6478; font-size:12.5px; }
-    .cs-close { margin-left:auto; border:none; background:transparent; width:34px; height:34px; border-radius:8px; font-size:18px; color:#5b6478; cursor:pointer; }
+    .cs-close { flex:none; margin-left:auto; border:none; background:transparent; width:34px; height:34px; border-radius:8px; font-size:18px; color:#5b6478; cursor:pointer; }
     .cs-close:hover { background:#f3f5f9; color:#1f2433; }
     .cs-tabs { display:flex; gap:4px; margin-top:10px; flex-wrap:wrap; }
     .cs-tab { border:none; background:none; padding:9px 14px; font:inherit; font-size:14px; color:#3a4256; cursor:pointer; border-bottom:2px solid transparent; }
@@ -85,7 +85,7 @@ if (!document.getElementById('crm-cfg-style')) {
     .cs-tab.on { color:#1c2d58; border-bottom-color:#1c2d58; font-weight:600; }
     .cs-tab b { display:inline-block; min-width:18px; padding:0 5px; margin-left:6px; border-radius:9px; background:#f9e6e6; color:#c23b3b; font-size:11.5px; font-weight:600; }
     .cs-scroll { flex:1; overflow:auto; padding:18px 22px 40px; }
-    .cs-card { border:1px solid #dfe3ec; border-radius:12px; padding:16px 18px; background:#fff; margin-bottom:14px; overflow-x:auto; }
+    .cs-card { border:1px solid #dfe3ec; border-radius:8px; padding:16px 18px; background:#fff; margin-bottom:14px; overflow-x:auto; }
     .cs-card-t { font-size:15px; font-weight:700; color:#1f2433; margin-bottom:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .cs-card-t small { font-weight:400; color:#5b6478; font-size:12.5px; }
     .cs-hint { font-size:12.5px; color:#5b6478; margin:2px 0 10px; line-height:1.45; }
@@ -155,7 +155,8 @@ if (!document.getElementById('crm-cfg-style')) {
     .cs-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; align-items:center; }
     .cs-danger { margin-top:18px; padding-top:14px; border-top:1px solid #dfe3ec; }
     .cs-danger-t { font-size:12.5px; font-weight:600; color:#5b6478; text-transform:uppercase; letter-spacing:.04em; margin-bottom:8px; }
-    .cs-empty { padding:28px; text-align:center; color:#5b6478; }
+    .cs-empty { padding:12px 16px; text-align:left; color:#505d74; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
+    .cs-empty[role=alert] { color:#a83232; background:#faeeee; border-color:#edc4c4; }
     .cs-acc { border:1px solid #dfe3ec; border-radius:10px; padding:10px 12px; margin:10px 0; background:#f3f5f9; }
     .cs-acc-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13.5px; }
     .cs-acc-h .cs-btn { margin-left:auto; }
@@ -257,7 +258,7 @@ async function crmSettingsOpen(opts) {
   if (opts.mod) { crmS.tab = 'dict'; crmS.mod = opts.mod; }
   const old = document.querySelector('.cs-drawer'); if (old) old.remove();
   const dr = document.createElement('div'); dr.className = 'cs-drawer';
-  dr.innerHTML = '<div class="cs-panel"><div class="cs-empty">Загрузка…</div></div>';
+  dr.innerHTML = '<div class="cs-panel"><div class="cs-empty" role="status">Загрузка…</div></div>';
   document.body.appendChild(dr);
   crmS.el = dr.querySelector('.cs-panel');
   const close = function() { dr.remove(); document.removeEventListener('keydown', esc); };
@@ -273,7 +274,7 @@ async function crmSettingsOpen(opts) {
     if (ml) csSetMail(ml, e.target.checked).then(function() { csToast(e.target.checked ? 'Почта в CRM включена (в течение минуты)' : 'Почта в CRM выключена'); }).catch(function(err) { e.target.checked = !e.target.checked; csToast(csErr(err)); });
   });
   try { await csLoad(); csRender(); }
-  catch (e) { crmS.el.innerHTML = '<div class="cs-empty" style="color:#c23b3b;">Не удалось загрузить настройки. Обновите страницу.</div>'; }
+  catch (e) { crmS.el.innerHTML = '<div class="cs-empty" role="alert">Не удалось загрузить настройки. Обновите страницу.</div>'; }
 }
 function csRender() {
   if (crmS.only) {   // сотрудник отдела: только справочники своего модуля

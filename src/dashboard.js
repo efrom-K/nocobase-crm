@@ -767,7 +767,7 @@ function onDashClick(e) {
       if (object && !view) meta.push('Объект: ' + object);
       if (view === 'plan') meta.push('Период: ' + planMonths().map(m => m.name).join(' · '));
       crmDashboardPdf(act, 'company', title, dashMount, {
-        sectionSelectors: '.dash-tiles,.dash-objs,.dash-card,.dash-rest,:scope > .dash-table-wrap,:scope > .dash-empty',
+        sections: dashPdfSections(dashMount, view, object, kind),
         meta: meta, isCurrent: function() { return dashReadLive(read) && view === dashState.view && object === dashState.obj && kind === dashState.kind; }
       });
     }
@@ -784,6 +784,76 @@ function onDashClick(e) {
   if (oc) { dashSetObject(oc.getAttribute('data-obj-card')); return; }
   const op = c('[data-open]');
   if (op) dashOpenRegistry('open=' + op.getAttribute('data-open'));   // карточка открывается на странице реестра
+}
+// Capture only the current Company panel; opening extra objects never fetches data for the PDF.
+function dashPdfSections(root, view, object, kind) {
+  const clean = crmPdfOneLine;
+  const visible = node => !!node && crmPdfVisible(node, root);
+  const ownText = node => visible(node) ? clean(Array.from(node.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' ')) : '';
+  const shown = node => visible(node) ? crmPdfText(node) : '';
+  const groupName = value => clean(value).slice(0,120);
+  const label = object ? 'Показатели объекта' : 'Общие итоги';
+  const collected = selectors => crmPdfCapture(root,{sectionSelectors:selectors,sectionTitle:label});
+  if (object && !view) return collected('.dash-tiles,.dash-card,:scope > .dash-empty').map(section => ({...section,object:groupName(object)}));
+  const top = collected(':scope > .dash-tiles,:scope > .dash-empty');
+  if (!view && !kind) top.push(...collected(':scope > .dash-rest').map(section=>({...section,title:'Объекты без договоров'})));
+  const compare = [], groups = [];
+  if (view === 'plan') {
+    const table = root.querySelector(':scope > .dash-table-wrap table');
+    if (!visible(table)) return top;
+    const columns = Array.from(table.querySelectorAll('thead th')).map(shown);
+    if (columns.length !== 4 || columns.some(x => !x)) return top;
+    let active = null;
+    const finish = () => {
+      if (active?.rows.length) groups.push({object:active.name,title:'Начисления по договорам', headers:['Договор',...columns.slice(1)],rows:active.rows});
+    };
+    for (const row of table.querySelectorAll('tbody tr')) {
+      if (!visible(row)) continue;
+      const cells = Array.from(row.cells);
+      if (cells.length !== 4 || cells.some(cell=>!visible(cell))) continue;
+      const values = cells.slice(1).map(shown);
+      if (row.matches('[data-act="planobj"]')) {
+        finish();
+        active = null;
+        const name = groupName(ownText(cells[0]).replace(/^[▾▸]\s*/, ''));
+        if (!name) continue;
+        const count = shown(cells[0].querySelector('span:not(.dash-chip)')).replace(/^·\s*/, '');
+        const extra = shown(cells[0].querySelector('.dash-chip'));
+        compare.push([name,...values]);
+        groups.push({object:name,title:'Начисления по месяцам',kind:'cards',rows:values.map((value,i)=>[columns[i+1],value,count])});
+        if (extra) groups.push({object:name,title:'Дополнительные расчёты',kind:'notes',rows:[[extra]]});
+        if (ownText(cells[0]).startsWith('▾')) active={name,rows:[]};
+      } else if (active && row.matches('[data-open]')) {
+        active.rows.push([shown(cells[0]),...values]);
+      } else if (!row.matches('[data-open]')) {
+        finish();
+        active = null;
+      }
+    }
+    finish();
+    if (compare.length) top.push({title:'Сравнение объектов · начисления',headers:columns,rows:compare});
+  } else {
+    for (const card of root.querySelectorAll(':scope > .dash-objs > .dash-obj')) {
+      if (!visible(card)) continue;
+      const heading = card.querySelector('.dash-obj-name');
+      const name = groupName(ownText(heading));
+      if (!name) continue;
+      const count = shown(heading.querySelector('span'));
+      const income = shown(card.querySelector('.dash-obj-money')).replace(/\s*в месяц\s*$/i,'');
+      const areas = Array.from(card.querySelectorAll('.dash-obj-area')).map(shown).filter(Boolean);
+      compare.push([name,income,count,areas[0] || '']);
+      const metrics = [['В месяц',income,''],['Действующие договоры',count,'']].filter(row=>row[1]);
+      if (metrics.length) groups.push({object:name,title:'Показатели объекта',kind:'cards',rows:metrics});
+      const chips = Array.from(card.querySelectorAll('.dash-chips .dash-chip')).map(shown).filter(Boolean);
+      const details = areas.concat(chips);
+      if (details.length) groups.push({object:name,title:'Площадь и статус',kind:'notes',rows:details.map(value=>[value])});
+      const fill=card.querySelector('.dash-fill'), width=fill?.style.width || '';
+      if(visible(fill?.parentElement) && /^\d{1,3}%$/.test(width) && Number.parseFloat(width)<=100)
+        groups.push({object:name,title:'Заполнение площади',kind:'bars',rows:[['Занятость · шкала до 100%',width,width]]});
+    }
+    if (compare.length) top.push({title:'Сравнение объектов',headers:['Объект','В месяц','Договоры','Площадь'],rows:compare});
+  }
+  return top.concat(groups);
 }
 function kindParam() { return dashState.kind ? '&kind=' + encodeURIComponent(dashState.kind) : ''; }
 function dashSetObject(name) { dashState.obj = name || ''; renderDashboard(); try { window.scrollTo(0, 0); } catch (e) { /* ignore */ } }

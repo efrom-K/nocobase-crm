@@ -70,7 +70,7 @@ async function api(path, opts) {
   st.textContent = `
     /* окно письма, меню и окна живут в body — переменные нужны и им */
     #ml-root, .ml-compose, .ml-menu, .ml-toast, .ml-modal-wrap { --ml-blue: #2f4a8a; --ml-blue-h: #2f4a8a; --ml-bg: #f3f5f9; --ml-line: #dfe3ec; --ml-text: #1f2433; --ml-gray: #5b6478; font-family: inherit; }
-    .ml-app { display: flex; background: #fff; border-radius: 12px; overflow: hidden; border: 1px solid var(--ml-line); min-height: 520px; color: var(--ml-text); }
+    .ml-app { display: flex; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid var(--ml-line); min-height: 520px; color: var(--ml-text); }
     .ml-side { width: 232px; flex: 0 0 232px; background: var(--ml-bg); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
     .ml-compose-btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; margin: 0 2px 12px; border: none; border-radius: 12px; background: var(--ml-blue); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; box-shadow: 0 2px 6px rgba(0, 95, 249, .25); flex-shrink: 0; }
     .ml-compose-btn:hover { background: var(--ml-blue-h); }
@@ -105,7 +105,8 @@ async function api(path, opts) {
     .ml-tbtn svg { color: #5b6478; }
     .ml-tbtn.icon { width: 34px; padding: 0; justify-content: center; }
     .ml-title { font-family:var(--kn-tilda,"Tilda Sans","Segoe UI",sans-serif); font-size:18px; font-weight:650; color:#1c2d58; margin-left: 4px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; border-radius: 8px; padding: 4px 8px; }
-    .ml-title:hover { background: #e9edf5; }
+    .ml-title { background:transparent; border:1px solid transparent; max-width:100%; text-align:left; }
+    .ml-title:hover { background:#e9edf5; border-color:#dfe3ec; }
     .ml-title small { font-size: 13px; font-weight: 400; color: var(--ml-blue); }
     .ml-search { margin-left: auto; position: relative; width: min(340px, 36%); }
     .ml-search input { width: 100%; height: 36px; box-sizing: border-box; border: 1px solid transparent; border-radius: 10px; background: var(--ml-bg); padding: 0 30px 0 34px; font-size: 14px; outline: none; font-family: inherit; }
@@ -321,6 +322,9 @@ async function api(path, opts) {
       .ml-imgbar, .ml-atts-head, .ml-quick, .ml-member-actions { flex-wrap: wrap; }
       .ml-att { max-width: 100%; width: 100%; padding-right: 42px; }
       .ml-att-dl { display: flex; }
+      .ml-sched-row { flex-wrap:wrap; gap:4px 8px; padding:8px 12px; }
+      .ml-sched-when { width:auto; flex:1 1 100%; }
+      .ml-sched-main { white-space:normal; overflow-wrap:anywhere; }
       .ml-member.open { padding: 10px; }
       .ml-member-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .ml-cf { padding-inline: 8px; }
@@ -752,11 +756,11 @@ function listToolbar() {
       + '<button class="ml-tbtn" data-act="move">' + IC.move + 'В папку</button><span style="color:#5b6478;font-size:13px;margin-left:4px;">выбрано ' + n + '</span>';
   } else {
     h += '<button class="ml-tbtn icon" data-act="refresh" title="Проверить почту">' + IC.refresh + '</button>'
-      + '<span class="ml-title" id="ml-filter" title="Показать только…">' + esc(S.q ? 'Поиск: ' + S.q : f.name) + (S.filter ? ' <small>· ' + esc(FILTER_TITLES[S.filter]) + '</small>' : '') + IC.down + '</span>';
+      + '<button type="button" class="ml-title" id="ml-filter" title="Показать только…">' + esc(S.q ? 'Поиск: ' + S.q : f.name) + (S.filter ? ' <small>· ' + esc(FILTER_TITLES[S.filter]) + '</small>' : '') + IC.down + '</button>';
     if (f.unseen && !S.q) h += '<button class="ml-tbtn" data-act="markall">' + IC.read + 'Прочитать все</button>';
     if ((f.special === '\\Trash' || f.special === '\\Junk') && S.total) h += '<button class="ml-tbtn" data-act="empty">' + IC.trash + 'Очистить папку</button>';
   }
-  h += '<div class="ml-search">' + IC.search + '<input id="ml-q" placeholder="Поиск по почте" value="' + esc(S.q) + '">' + (S.q ? '<b id="ml-q-clear" title="Сбросить поиск">✕</b>' : '') + '</div></div>';
+  h += '<div class="ml-search">' + IC.search + '<input type="search" id="ml-q" aria-label="Поиск по почте" placeholder="Поиск по почте" value="' + esc(S.q) + '">' + (S.q ? '<b id="ml-q-clear" title="Сбросить поиск">✕</b>' : '') + '</div></div>';
   return h;
 }
 function rowHtml(m) {

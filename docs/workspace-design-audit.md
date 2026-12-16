@@ -40,3 +40,6 @@ The included tests and local browser smoke tests use synthetic or fixture data.
   table, search empty state, editor/cancel and read-only action visibility).
 - Unit tests cover shared stylesheet installation and focusable list/board card
   activation for keyboard without intercepting nested forms.
+- Chrome 320px and 1100px, synthetic communications: mail filter/search and
+  selection toolbar, messenger folder selection and focus restoration, empty
+  folder, and separate conversation/menu activation. No network actions.

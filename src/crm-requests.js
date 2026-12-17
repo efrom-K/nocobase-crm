@@ -284,6 +284,37 @@ async function rqMe() {
   if (u) { const n = (u.roles || []).map(function(r) { return r.name; }); u.__isAdmin = n.indexOf('admin') !== -1 || n.indexOf('root') !== -1; }
   return u;
 }
+function rqLookupScope() {
+  const token = rqToken(), role = ctx.api.auth?.role || '';
+  return token ? JSON.stringify([token, role]) : '';
+}
+const rqLookupReads = new Map();
+// Share only concurrent reads for the same selected value and authorization.
+// The next explicit open must be fresh; never cache the result across actions.
+function rqLookup(resource, params, scope) {
+  if (!scope || scope !== rqLookupScope()) return Promise.resolve([]);
+  const key = JSON.stringify([scope, resource, params]);
+  if (rqLookupReads.has(key)) return rqLookupReads.get(key);
+  const read = (async function() {
+    try {
+      if (!(await crmCanRequest(resource, 'list')) || scope !== rqLookupScope()) return [];
+      const res = await ctx.api.request({ url: resource + ':list', params: params, skipNotify: true });
+      return scope === rqLookupScope() ? rqRows(res) : [];
+    } catch (e) { return []; }
+  })().finally(function() { rqLookupReads.delete(key); });
+  rqLookupReads.set(key, read);
+  return read;
+}
+function rqContractsForObject(name, scope) {
+  if (!name) return Promise.resolve([]);
+  return rqLookup('rental_contracts', {
+    paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'], filter: { object_name: name }
+  }, scope).then(function(rows) { return rows.filter(function(c) { return c.object_name === name; }); });
+}
+function rqDepartments(scope) {
+  return rqLookup('crm_departments', { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, scope)
+    .then(function(rows) { return rows.map(function(d) { return d.name; }).filter(function(n) { return n && n !== 'Руководство компании'; }); });
+}
 async function rqLoad() {
   rq.me = rq.me || await rqMe();
   async function employeeUsers() {
@@ -302,15 +333,12 @@ async function rqLoad() {
       return employeeUsers();
     }),
     ctx.api.resource('contract_objects').list({ paginate: false, sort: ['name'] }),
-    (await crmCanRequest('rental_contracts', 'list')) ? ctx.api.request({ url: 'rental_contracts:list', params: { paginate: false, fields: ['id', 'contract_number', 'tenant_name', 'object_name'] }, skipNotify: true }).catch(function() { return null; }) : null,
-    rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; }),
-    (await crmCanRequest('crm_departments', 'list')) ? ctx.api.request({ url: 'crm_departments:list', params: { paginate: false, fields: ['name', 'sort'], sort: ['sort'] }, skipNotify: true }).catch(function() { return null; }) : null
+    rqSvc('/acts').catch(function() { return { acts: {}, pending: [], me: {}, down: true }; })
   ]);
   const users = {};
   all[1].forEach(function(u) { if (u.username !== 'mail-service' && u.username !== 'requests-service') users[u.id] = u; });
-  rq.data = { reqs: rqRows(all[0]), users: users, objects: rqRows(all[2]), contracts: rqRows(all[3]), acts: all[4].acts || {}, pending: all[4].pending || [], svcDown: !!all[4].down,
-    depts: rqRows(all[5]).map(function(d) { return d.name; }).filter(function(n) { return n && n !== 'Руководство компании'; }) };
-  rq.me.__isCtl = !!(all[4].me && all[4].me.isCtl); rq.me.__depts = (all[4].me && all[4].me.depts) || [];
+  rq.data = { reqs: rqRows(all[0]), users: users, objects: rqRows(all[2]), acts: all[3].acts || {}, pending: all[3].pending || [], svcDown: !!all[3].down };
+  rq.me.__isCtl = !!(all[3].me && all[3].me.isCtl); rq.me.__depts = (all[3].me && all[3].me.depts) || [];
   rq.data.reqs = rq.data.reqs.filter(r => crmObjectRequestVisible(r, rq.data.objects, {
     id: rq.me.id, isAdmin: rqIsAdmin(), isCtl: rq.me.__isCtl, depts: rq.me.__depts,
   }));
@@ -658,13 +686,26 @@ function rqOpenNew() {
   // срок ставит сервис по срочности — здесь только показываем, какой будет
   const dueHint = function() { m.querySelector('[data-due-hint]').innerHTML = 'Срок решения: <b>' + rqDate(rqAddWorkDays(RQ_URG[urg].d)) + '</b>, взять в работу — за ' + (RQ_URG[urg].r || 24) + ' ч. Срок считается по срочности; перенести его потом можно только с согласия руководителя.'; };
   dueHint();
-  function onObject() {   // договоры объекта и управляющий по умолчанию
-    const name = q('object_name').value;
-    q('contract_id').innerHTML = '<option value="">— не по договору —</option>' + d.contracts.filter(function(c) { return c.object_name === name; })
-      .map(function(c) { return '<option value="' + c.id + '">' + rqEsc([c.contract_number, c.tenant_name].filter(Boolean).join(' · ') || ('#' + c.id)) + '</option>'; }).join('');
+  const formScope = rqLookupScope();
+  let contractRequest = 0, contracts = [];
+  async function onObject() {
+    const name = q('object_name').value, key = ++contractRequest;
+    const select = q('contract_id');
+    const empty = '<option value="">— не по договору —</option>';
+    contracts = [];
+    select.innerHTML = name ? '<option value="">Загрузка…</option>' : empty;
+    select.disabled = !!name;
     const o = rqObj(name);
     const hint = m.querySelector('[data-resp-hint]');
     hint.textContent = o && (o.manager_name || o.manager_user_id) ? 'Управляющий объекта: ' + (o.manager_user_id ? rqUser(o.manager_user_id) : o.manager_name + ' (нет учётки в CRM — заявка уйдёт старшему)') : (name ? 'У объекта не указан управляющий' : '');
+    if (!name) return;
+    const rows = await rqContractsForObject(name, formScope);
+    if (!m.isConnected || key !== contractRequest || formScope !== rqLookupScope() || name !== q('object_name').value) return;
+    contracts = rows;
+    select.innerHTML = empty + rows.map(function(c) {
+      return '<option value="' + c.id + '">' + rqEsc([c.contract_number, c.tenant_name].filter(Boolean).join(' · ') || ('#' + c.id)) + '</option>';
+    }).join('');
+    select.disabled = false;
   }
   q('object_name').addEventListener('change', onObject);
   onObject();
@@ -681,7 +722,10 @@ function rqOpenNew() {
     if (!v.object_name) { rqToast('Выберите объект'); q('object_name').focus(); return; }
     if (!v.kind) { rqToast('Выберите тип'); q('kind').focus(); return; }
     if (!v.title) { rqToast('Опишите суть заявки'); q('title').focus(); return; }
-    const cid = q('contract_id').value, c = d.contracts.find(function(x) { return String(x.id) === cid; });
+    if (formScope !== rqLookupScope()) { rqToast('Обновите страницу для выбранной роли'); return; }
+    if (q('contract_id').disabled) { rqToast('Дождитесь загрузки договоров объекта'); return; }
+    const cid = q('contract_id').value;
+    const c = contracts.find(function(x) { return String(x.id) === cid && x.object_name === v.object_name; });
     e.target.disabled = true;
     try {
       const fileId = q('file').files[0] ? await rqUpload(q('file').files[0]) : null;
@@ -843,7 +887,7 @@ function rqAction(m, r, a) {
     ask_cancel: L('Почему отменить (обязательно) — решит руководитель') + T('rq-in', 50),
     dept_back: L('Что сделал отдел (обязательно — увидит управляющий)') + T('rq-in', 60),
     reply: L('Ответ арендатору — увидит на портале' + (r.contact_email ? ' и получит письмом на ' + rqEsc(r.contact_email) : '') + '. Внутренние комментарии арендатору не видны') + T('rq-in', 70),
-    to_dept: L('Отдел') + '<select id="rq-in" style="width:100%;margin-top:4px;"><option value="">Выберите отдел</option>' + rq.data.depts.map(function(d) { return '<option>' + rqEsc(d) + '</option>'; }).join('') + '</select>'
+    to_dept: L('Отдел') + '<select id="rq-in" disabled style="width:100%;margin-top:4px;"><option value="">Загрузка отделов…</option></select>'
       + L('Что нужно от отдела (обязательно)', 1) + T('rq-in2', 50),
     due: dueF('Причина переноса (обязательно — видна в статистике)'),
     ask_due: dueF('Почему нужен перенос (обязательно) — решит руководитель'),
@@ -853,8 +897,22 @@ function rqAction(m, r, a) {
   if (need) {
     box.innerHTML = '<div class="rq-actbox">' + need + '<div class="rq-actions" style="margin-top:10px;"><button class="rq-btn pri" id="rq-go">Подтвердить</button><button class="rq-btn" id="rq-no">Отмена</button></div></div>';
     box.querySelector('#rq-no').addEventListener('click', function() { box.innerHTML = ''; });
-    box.querySelector('#rq-go').addEventListener('click', function(e) { rqApply(m, r, a, e.target); });
-    const f = box.querySelector('#rq-in'); if (f) f.focus();
+    const scope = rqLookupScope();
+    box.querySelector('#rq-go').addEventListener('click', function(e) {
+      if (a === 'to_dept' && scope !== rqLookupScope()) { rqToast('Обновите страницу для выбранной роли'); return; }
+      rqApply(m, r, a, e.target);
+    });
+    const f = box.querySelector('#rq-in');
+    if (a === 'to_dept') {
+      const go = box.querySelector('#rq-go');
+      go.disabled = true;
+      rqDepartments(scope).then(function(depts) {
+        if (!m.isConnected || box.querySelector('#rq-in') !== f || scope !== rqLookupScope()) return;
+        f.innerHTML = '<option value="">' + (depts.length ? 'Выберите отдел' : 'Нет доступных отделов') + '</option>'
+          + depts.map(function(d) { return '<option>' + rqEsc(d) + '</option>'; }).join('');
+        f.disabled = go.disabled = !depts.length;
+      });
+    } else if (f) f.focus();
   } else rqApply(m, r, a, null);
 }
 // действие по заявке без интерфейса — его зовут и кнопки карточки, и доска: проверка ввода, запись, история, уведомления.

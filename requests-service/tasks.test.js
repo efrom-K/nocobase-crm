@@ -74,3 +74,153 @@ test('closing a finished or concurrently updated task records no new history', a
   await assert.rejects(run(9, 'close', {}, {isDirector: true}), {status: 409});
   assert.equal(writes.length, 1);
 });
+
+test('reopen uses native write permissions and targets just the checked occurrence', async () => {
+  for (const status of ['done','closed','cancelled']) {
+    for (const id of [2,4,8]) {
+      const actions = [], logs = [];
+      const task = {id:93,author_id:2,controller_id:4,executor_id:3,status};
+      const run = createTaskActions({ApiError, q:JSON.stringify, list:async () => [task],
+        nb:async (_m,path,data) => logs.push({path,data})});
+      const result = await run({id,isAdmin:id===8},{id:93,action:'reopen',reason:' Проверить ',status},
+        async (method,path,data) => {
+          assert.equal(method,'POST');
+          assert.match(path,/^crm_tasks:update\?filter=/);
+          const filter = JSON.parse(path.split('=')[1]);
+          assert.equal(filter.id,93);
+          assert.equal(filter.status,status);
+          if (id !== 8) assert.equal(filter[id===2 ? 'author_id' : 'controller_id'], id);
+          actions.push(data);
+          return [{id:93,...data}];
+        });
+      assert.deepEqual(result,{status:'in_work',closed_at:null,done_at:null,wait_reason:null});
+      assert.deepEqual(actions,[result]);
+      assert.equal(logs[0].data.text,'Вернул в работу: Проверить');
+      assert.equal(logs[1].data.user_id,3);
+    }
+  }
+});
+
+test('reject unrelated, read-only, empty-reason and stale transitions before recording history', async () => {
+  const calls = [];
+  const run = createTaskActions({ApiError, q:JSON.stringify,
+    list:async () => [{id:9,status:'closed',executor_id:3,author_id:2,controller_id:4,observers:[{id:5}]}],
+    nb:async () => assert.fail('unexpected service write')});
+  const update = async (...args) => { calls.push(args);return []; };
+  const input = {id:9,status:'closed',action:'reopen',reason:'Проверить'};
+  for (const user of [{id:3},{id:5},{id:6,isDirector:true},{id:2,readOnly:true},{id:4,readOnly:true}]) {
+    await assert.rejects(run(user,input,update),{status:403});
+  }
+  await assert.rejects(run({id:7,isAdmin:true},{...input,role:'team'},update),{status:403});
+  await assert.rejects(run({id:4},{...input,reason:' '},update),{status:400});
+  await assert.rejects(run({id:4},{...input,status:'done'},update),{status:409});
+  assert.equal(calls.length,0);
+  await assert.rejects(run({id:4},input,update),{status:409});
+  assert.equal(calls.length,1);
+});
+
+function fixture(seriesFile=':memory:') {
+  const actor = {id:2,name:'Автор'};
+  const task = {title:'Проверка', description:'Тест', kind:'Общая', urgency:'normal',
+    executor_id:3,executor_name:'Исполнитель',controller_id:4,controller_name:'Проверяющий',
+    author_id:30, status:'closed',object_name:'Объект', contract_id:8, due_date:'2028-01-31', observers:[4,5]};
+  const input = {action:'series',repeat:'monthly',count:3, task, fileId:91, key:require('node:crypto').randomUUID()};
+  const rows = [], events = [], notifications = [];
+  const asActor = async (method,path,data) => {
+    if (method === 'POST') {
+      assert.equal(path,'crm_tasks:create');
+      const row = {...data,id:12 + rows.length};
+      rows.push(row);
+      return row;
+    }
+    const filter = JSON.parse(path.split('&filter=')[1]);
+    return (path.startsWith('crm_task_events:') ? events : rows).filter(row =>
+      Object.entries(filter).every(([k,v])=>row[k]===v));
+  };
+  const make = () => createTaskActions({seriesFile, ApiError,q:JSON.stringify,
+    list:async (resource,params) => {
+      assert.equal(resource,'attachments');
+      return params.includes('"createdById":2') && params.includes('"id":91') ? [{id:91}] : [];
+    },
+    nb:async (_,path,data) => {
+      if (path === 'crm_task_events:create') events.push(data);
+      else {
+        assert.equal(path,'task_notifications:create');
+        notifications.push(data);
+      }
+    }});
+  return {actor,input,rows,events,notifications,asActor,make,run:make()};
+}
+
+test('dates stay anchored across leap day; the series retains assignments and sends only one notice per person', async () => {
+  const f = fixture();
+  for (let i=0;i<2;i++) assert.deepEqual(await f.run(f.actor,f.input,f.asActor),{id:12,count:3});
+  assert.deepEqual(f.rows.map(r=>r.due_date),['2028-01-31','2028-02-29','2028-03-31']);
+  assert.equal(f.rows.every(r=>r.status==='new' && r.author_id===2 && r.executor_id===3 && r.controller_id===4 &&
+    r.contract_id===8 && r.object_name==='Объект' && r.observers.join(',')==='4,5'),true);
+  assert.equal(new Set(f.rows.map(r=>r.source)).size,3);
+  assert.deepEqual(f.events.map(e=>[e.task_id,e.file_id]),[[12,91],[13,91],[14,91]]);
+  assert.deepEqual(f.notifications.map(n=>n.user_id),[3,4,5]);
+  await assert.rejects(f.run(f.actor,{...f.input,count:4},f.asActor),{status:409});
+});
+
+test('replay after server restart recovers an ambiguous committed create without duplicating tasks',async t=>{
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'crm-tasks-fixture-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const f = fixture(path.join(dir,'state.sqlite'));
+  await assert.rejects(f.run(f.actor,f.input,async (...args)=>{
+    const row = await f.asActor(...args);
+    if (row.id===13) throw Error('lost response');
+    return row;
+  }),{status:502});
+  assert.equal(f.rows.length,2);
+  assert.deepEqual(await f.make()(f.actor,f.input,f.asActor),{id:12,count:3});
+  assert.equal(f.rows.length,3);
+  assert.equal(f.events.length,3);
+});
+
+test('unknown outcome with no matching row never issues another create; a definite refusal can retry',async()=>{
+  for (const status of [403,502]) {
+    const f = fixture();
+    await assert.rejects(f.run(f.actor,f.input,async ()=>{throw new ApiError(status,'blocked');}),{status});
+    assert.equal(f.rows.length,0);
+    if (status===403) await f.run(f.actor,f.input,f.asActor);
+    else await assert.rejects(f.run(f.actor,f.input,f.asActor),{status:409});
+    assert.equal(f.rows.length,status===403 ? 3 : 0);
+  }
+});
+
+test('all supported cadences, bounds, permissions and attachment ownership',async()=>{
+  for (const [repeat, second] of Object.entries({daily:'2028-02-01',weekly:'2028-02-07',biweekly:'2028-02-14',quarterly:'2028-04-30'})) {
+    const f = fixture();
+    await f.run(f.actor,{...f.input,repeat,count:24},f.asActor);
+    assert.equal(f.rows.length,24);
+    assert.equal(f.rows[1].due_date,second);
+  }
+  const f = fixture();
+  for (const patch of [{repeat:'yearly'},{count:1},{count:25},{count:2.5},{key:'bad'},
+    ...['2027-02-29','2099-12-31',''].map(due_date=>({task:{...f.input.task,due_date}}))]) {
+    await assert.rejects(f.run(f.actor,{...f.input,...patch},f.asActor),{status:400});
+  }
+  await assert.rejects(f.run({...f.actor,readOnly:true},f.input,f.asActor),{status:403});
+  await assert.rejects(f.run(f.actor,{...f.input,fileId:85},f.asActor),{status:403});
+  assert.equal(f.rows.length,0);
+});
+
+test('two concurrent submissions share a single series',async()=>{
+  const f = fixture();
+  const results = await Promise.allSettled([f.run(f.actor,f.input,f.asActor),f.run(f.actor,f.input,f.asActor)]);
+  assert.deepEqual(results.map(r=> r.reason?.status || r.value.count),[3,409]);
+  assert.equal(f.rows.length,3);
+});
+
+test('directory-only read mode does not remove independent native task rights', async () => {
+  const f = fixture();
+  await f.run({...f.actor,crmReadOnly:true},f.input,f.asActor);
+  assert.equal(f.rows.length,3);
+  const api = createTaskActions({ApiError, q:JSON.stringify, list:async () => [{id:9,status:'done',author_id:2}], nb:async () => {}});
+  const result = await api({...f.actor,crmReadOnly:true},{action:'reopen',id:9,reason:'Проверить',status:'done'},
+    async (_method, _path, values) => [{id:9,...values}]);
+  assert.equal(result.status,'in_work');
+});

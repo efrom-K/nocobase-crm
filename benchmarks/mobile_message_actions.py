@@ -169,12 +169,17 @@ def run(browser, width, read_only=False):
             row(mid).locator('[data-actions]').click()
             return
         coords = point(mid)
+        if mode=='tap':
+            # Duration belongs to Chromium, not the lag between two Python/CDP
+            # requests (a busy runner could otherwise inadvertently long-press).
+            cdp.send('Input.synthesizeTapGesture',dict(**coords,gestureSourceType='touch',duration=45))
+            return
         cdp.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=[coords]))
         if mode=='cancel':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchCancel',touchPoints=[]))
         if mode=='scroll':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchMove',touchPoints=[{**coords,'y':coords['y']-70}]))
-        p.wait_for_timeout(45 if mode=='tap' else 495)
+        p.wait_for_timeout(495)
         if mode!='cancel':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
         p.wait_for_timeout(55)
@@ -317,7 +322,9 @@ def run(browser, width, read_only=False):
     p.get_by_role('button',name='Повторить').click()
     p.get_by_role('button',name='Повторить').wait_for(state='detached')
     submit=choose()
-    p.evaluate("qa.denied=true")
+    # Revoke on the actual submit gesture, not a few frames before it: the
+    # periodic access check can otherwise (correctly) close the dialog first.
+    p.evaluate("document.addEventListener('click',()=>qa.denied=true,{capture:true,once:true})")
     submit.click()
     p.wait_for_function("qa.sends.length===3")
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -329,8 +336,9 @@ def run(browser, width, read_only=False):
     p.locator('.msgr-conv-item[data-id="3"]').click()
     p.get_by_text('Сообщений пока нет',exact=False).wait_for()
     inp.fill('Тестовый черновик')
+    p.locator('#msgr-attach-btn').click()
     with p.expect_file_chooser() as picker:
-        p.locator('#msgr-attach-btn').click()
+        p.get_by_role('button',name='Файл Из документов').click()
     picker.value.set_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'fixture-file'})
     attachment = p.locator('.msgr-attachment-draft')
     attachment.get_by_text('test.pdf',exact=False).wait_for()

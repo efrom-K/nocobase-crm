@@ -32,12 +32,18 @@ if (!document.getElementById('crm-mobile-style')) {
 if (!window.__crmVV) {
   window.__crmVV = true;
   const vv = window.visualViewport, root = document.documentElement;
+  let height, top, pending = 0;
   const fit = function() {
-    root.style.setProperty('--crm-vvh', (vv ? vv.height : window.innerHeight) + 'px');
-    root.style.setProperty('--crm-vvt', (vv ? vv.offsetTop : 0) + 'px');
+    pending = 0;
+    const h = vv ? vv.height : window.innerHeight;
+    const t = vv ? vv.offsetTop : 0;
+    if (h !== height) { height = h; root.style.setProperty('--crm-vvh', h + 'px'); }
+    if (t !== top) { top = t; root.style.setProperty('--crm-vvt', t + 'px'); }
   };
+  const schedule = function() { if (!pending) pending = setTimeout(fit, 16); };
   fit();
-  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); } else window.addEventListener('resize', fit);
+  if (vv) { vv.addEventListener('resize', schedule); vv.addEventListener('scroll', schedule); }
+  else window.addEventListener('resize', schedule);
 }
 // подписи для таблиц-карточек: название столбца → data-l у ячейки (строки пересоздаются при листании и сортировке — поэтому опрос)
 // на телефоне таблицы-карточки переключаются вкладками реестра через style.display —

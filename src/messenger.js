@@ -670,6 +670,18 @@ function injectStyle() {
     .msgr-attach-sheet [data-pick] svg { width:23px; height:23px; color:inherit; }
     .msgr-attach-sheet [data-pick] small { font-size:11px; line-height:1.2; color:#5b6478; white-space:normal; }
     .msgr-attachment-draft img { width:36px; height:36px; border-radius:7px; object-fit:cover; flex:none; }
+    /* Animate close without deferring native dialog.close(), keyboard focus,
+       Android Back or the transient activation needed for a file picker. */
+    @supports (transition-behavior:allow-discrete) {
+      @media (prefers-reduced-motion:no-preference) {
+        .msgr-modal-box.msgr-attach-sheet {
+          opacity:0; transform:translateY(12px);
+          transition:transform .15s ease-out,opacity .12s,display .15s allow-discrete,overlay .15s allow-discrete;
+        }
+        .msgr-modal-box.msgr-attach-sheet[open] { opacity:1; transform:none; animation:none; }
+        @starting-style { .msgr-modal-box.msgr-attach-sheet[open] { opacity:0; transform:translateY(12px); } }
+      }
+    }
     @media (prefers-reduced-motion:reduce) {
       .msgr-action-dialog[open],.msgr-msg-row.msgr-live-arrival,.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel,.msgr-info-panel,.msgr-head-options { animation:none; transition:none; }
     }

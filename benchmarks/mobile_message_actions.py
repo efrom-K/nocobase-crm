@@ -1,10 +1,12 @@
 """Offline Playwright regression for the real CRM Messenger UI; no CRM credentials or outbound requests."""
 import os
+import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 BASE = Path(__file__).resolve().parents[1]
 SCRIPT = (BASE / 'src/messenger.js').read_text().replace('// @include src/_crm-calls.js', (BASE / 'src/_crm-calls.js').read_text())
+SCRIPT = SCRIPT.replace('// @include src/_crm-mobile.js', (BASE / 'src/_crm-mobile.js').read_text())
 URL = 'https://crm.invalid/admin/msgspage01'
 FIXTURE = r"""
 () => {
@@ -50,18 +52,27 @@ FIXTURE = r"""
   history[1][5].message='https://example.invalid/long';
   Object.assign(history[1][11],{message:'Фото',attachment:{id:45,url:'/storage/uploads/demo.svg',
     title:'Эскиз "апрель"',extname:'.svg',mimetype:'image/svg+xml',size:120}});
-  window.qa = {conversations,attempts:0,calls:[],history, sends:[],uploads:0,reads:[],denied:false,delay:0,fail:false,failedThread:false};
+  window.qa = {packsFail:false,packsDelay:0,conversations,attempts:0,calls:[],history, sends:[],uploads:0,reads:[],denied:false,delay:0,fail:false,failedThread:false};
   const json = (v, status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json'}});
   window.fetch = async (url,opt={})=>{
     const route = String(url).split('?')[0];
-    if (route.endsWith('/api/attachments:upload')) { qa.uploads++; return json({data:{id:50+qa.uploads}}); }
+    if (route.endsWith('/api/attachments:upload')) {
+      if (qa.failUpload) return json({},403);
+      qa.uploads++;
+      qa.lastUploadRole=opt.headers['X-Role'];
+      return json({data:{id:50+qa.uploads}});
+    }
     if (route.endsWith('demo.svg')) return new Response('<svg width="100" height="100" xmlns="http://www.w3.org/2000/svg"><rect fill="navy" width="100" height="100"/></svg>',{headers:{'Content-Type':'image/svg+xml'}});
     if (route.endsWith('demo.pdf')) return new Response('SYNTHETIC_PDF');
-    if (route.endsWith('packs.json')) return json({packs:[{key:'one',cover:'a.webp',title:'Эмоции',stickers:[{file:'a.webp',alt:'Стикер'}]}]});
+    if (route.endsWith('packs.json')) {
+      if(qa.packsDelay) await new Promise(resolve=>setTimeout(resolve,qa.packsDelay));
+      if(qa.packsFail) return json({},503);
+      return json({packs:[{key:'one',cover:'a.webp',title:'Эмоции',stickers:[{file:'a.webp',alt:'Стикер'}]}]});
+    }
     const body = opt.body ? JSON.parse(opt.body) : {};
     const id = body.conversationId;
     if (route.endsWith('/api/auth:check')) return json({data:{...people[0],roles:[{name:'employee'}],crmReadOnly:!!qa.readOnly}});
-    if (route.endsWith('/setup')) return json({users:people,folders:[{id:77,name:'Работа',convIds:[1]}]});
+    if (route.endsWith('/setup')) return json({canDeleteOwn:true,users:people,folders:[{id:77,name:'Работа',convIds:[1]}]});
     if (route.endsWith('/read') && !id) return json({
         conversations, members:conversations.flatMap(roster),
         messages:conversations.map(c=>history[c.id][0]).filter(Boolean)
@@ -102,7 +113,7 @@ def run(browser, width, read_only=False):
                                   reduced_motion='reduce' if width == 320 else 'no-preference')
     context.route('**/*',lambda r:r.fulfill(body='<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;font:15px Arial,sans-serif}</style><main id="mount"></main>',content_type='text/html') if r.request.url==URL else r.abort())
     p = context.new_page()
-    p.set_default_timeout(3400)
+    p.set_default_timeout(5100)
     errors = []
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.goto(URL)
@@ -126,6 +137,22 @@ def run(browser, width, read_only=False):
     p.wait_for_timeout(270)
     assert p.locator('.msgr-msg-row').count()==48
     assert not chat.locator('.msgr-badge').is_visible()
+    if touch and not read_only:
+        history_pane = p.locator('#msgr-thread')
+        history_pane.evaluate('el=>el.scrollTop=180')
+        p.wait_for_timeout(70)
+        p.set_viewport_size({'width':width,'height':480})
+        p.wait_for_timeout(155)
+        assert abs(history_pane.evaluate('el=>el.scrollTop')-180)<30
+        p.set_viewport_size({'width':width,'height':750})
+        p.wait_for_timeout(155)
+        assert abs(history_pane.evaluate('el=>el.scrollTop')-180)<30
+        history_pane.evaluate('el=>el.scrollTop=el.scrollHeight')
+        p.wait_for_timeout(70)
+        p.set_viewport_size({'width':width,'height':520})
+        p.wait_for_timeout(155)
+        assert history_pane.evaluate('el=>el.scrollHeight-el.scrollTop-el.clientHeight')<48
+        p.set_viewport_size({'width':width,'height':750})
     menu = p.locator('dialog.msgr-action-dialog[open]')
     inp = p.locator('#msgr-input')
     send = p.locator('#msgr-send-btn')
@@ -177,7 +204,7 @@ def run(browser, width, read_only=False):
             p.screenshot(path=str(Path(out)/(name+'.png')))
     if read_only:
         gesture()
-        assert not menu.count() and inp.is_disabled() and not p.locator('[data-actions]').count()
+        assert not menu.count() and inp.is_disabled() and not p.locator('[data-actions]').count() and not p.locator('[data-pick]').count()
         assert not errors, errors
         context.close()
         return
@@ -185,6 +212,29 @@ def run(browser, width, read_only=False):
     p.locator('[data-call-go]').last.click()
     p.wait_for_function('qa.calls.length===2')
     assert p.evaluate('qa.calls.map(c=>c.video)') == [False, True]
+    if touch:
+        long_title = 'Очень длинное название учебной группы и договоров с отступами и дополнительным текстом'
+        p.evaluate("title=>{qa.conversations[0].name=title;document.dispatchEvent(new Event('visibilitychange'))}",long_title)
+        p.wait_for_function('t=>document.querySelector(".msgr-chat-title").textContent.includes(t)',arg=long_title)
+        head = p.locator('#msgr-chat-head')
+        assert head.evaluate('n=>n.scrollWidth===n.clientWidth && n.getBoundingClientRect().top>=0')
+        assert head.locator('.msgr-chat-title').evaluate('n=>n.scrollWidth>n.clientWidth')
+        assert head.locator('.msgr-back-icon').is_visible()
+        assert head.locator('[data-call-go]').count()==2
+        capture('message-header')
+        head.locator('#msgr-chat-options').click()
+        head.locator('[data-chat-search]').click()
+        find = p.get_by_role('searchbox',name='Поиск по загруженным сообщениям')
+        find.fill('Когда созвонимся')
+        p.locator('.msgr-search-thread output').get_by_text('загруженные сообщения',exact=False).wait_for()
+        assert p.locator('.msgr-msg-row.msgr-message-highlight').count()==1
+        assert p.evaluate('window.__knMessengerBack()') is True
+        assert not find.is_visible()
+        head.locator('#msgr-chat-options').click()
+        head.locator('[data-chat-info="members"]').click()
+        p.get_by_text('Добавить участника',exact=True).wait_for()
+        assert p.evaluate('window.__knMessengerBack()') is True
+        assert head.is_visible()
     if touch:
         for mode in ('tap','scroll','cancel'):
             gesture(mode=mode)
@@ -254,6 +304,11 @@ def run(browser, width, read_only=False):
     p.locator('.msgr-history-more').first.click()
     p.wait_for_function("document.querySelectorAll('.msgr-msg-row').length===96")
     assert inp.input_value()=='Мой следующий черновик'
+    sheet(495)
+    assert menu.get_by_role('button',name='Удалить у всех').count()==0
+    assert menu.get_by_role('button',name='Выбрать',exact=True).count()==0
+    p.keyboard.press('Escape')
+    menu.wait_for(state='detached')
     p.evaluate("qa.failedThread=true;document.dispatchEvent(new Event('visibilitychange'))")
     p.get_by_role('button',name='Повторить').wait_for()
     # Restore the network on the retry click itself: a periodic poll can otherwise
@@ -274,10 +329,38 @@ def run(browser, width, read_only=False):
     p.locator('.msgr-conv-item[data-id="3"]').click()
     p.get_by_text('Сообщений пока нет',exact=False).wait_for()
     inp.fill('Тестовый черновик')
-    p.locator('#msgr-file-input').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'fixture-file'})
+    with p.expect_file_chooser() as picker:
+        p.locator('#msgr-attach-btn').click()
+    picker.value.set_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'fixture-file'})
+    attachment = p.locator('.msgr-attachment-draft')
+    attachment.get_by_text('test.pdf',exact=False).wait_for()
+    assert p.evaluate('qa.sends.length===3')
+    assert inp.input_value()=='Тестовый черновик'
+    p.evaluate('qa.failUpload=true')
+    send.click()
+    attachment.get_by_text('Ошибка',exact=False).wait_for()
+    assert p.evaluate('qa.uploads===1')
+    p.evaluate('qa.failUpload=false; qa.fail=true')
+    send.click()
+    p.wait_for_function('qa.uploads===2')
+    attachment.get_by_text('Ошибка',exact=False).wait_for()
+    assert inp.input_value()=='Тестовый черновик'
+    p.evaluate('qa.fail=false')
+    send.click()
     p.wait_for_function('qa.sends.length===4')
+    assert p.evaluate('qa.uploads===2 && qa.lastUploadRole==="employee"')
     assert p.evaluate('qa.sends[3].attachmentId')==52
+    assert p.evaluate('qa.sends[3].message')=='Тестовый черновик'
+    p.evaluate('qa.packsFail=true; qa.packsDelay=240')
     p.locator('#msgr-stk-btn').click()
+    panel = p.locator('.msgr-stk-panel')
+    panel.get_by_text('Загружаю стикеры…').wait_for()
+    panel.locator('[data-stk-retry]').wait_for()
+    p.evaluate('qa.packsFail=false; qa.packsDelay=0; qa.fail=true')
+    panel.locator('[data-stk-retry]').click()
+    p.locator('[data-stk]').click()
+    panel.get_by_text('Не удалось отправить стикер',exact=False).wait_for()
+    p.evaluate('qa.fail=false')
     p.locator('[data-stk]').click()
     p.wait_for_function('qa.sends.length===5')
     assert p.evaluate('qa.sends[4].message')=='::sticker:one/a.webp'
@@ -365,9 +448,9 @@ def run(browser, width, read_only=False):
 with sync_playwright() as pw:
     chrome=os.environ.get('CHROMIUM_BIN','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
     browser=pw.chromium.launch(headless=True,executable_path=chrome if Path(chrome).exists() else None)
-    for width in [390,320,430,1120]:
+    for width in ([int(x) for x in sys.argv[1:]] or [390,320,430,1120]):
         run(browser,width)
         print(f'PASS {width} browser workflows',flush=True)
     run(browser,390,True)
-    print('PASS 390 read-only')
+    print('PASS 390 read-only',flush=True)
     browser.close()

@@ -188,9 +188,11 @@ async function uploadFile(file) {
   const header = '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + file.name.replace(/[\\"\r\n]/g, '_') + '"\r\nContent-Type: ' + (file.type || 'application/octet-stream') + '\r\n\r\n';
   const footer = '\r\n--' + boundary + '--\r\n';
   const blob = new Blob([header, file, footer]);
+  const headers = { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'multipart/form-data; boundary=' + boundary };
+  const role = ctx.api.auth?.role;
+  if (role) headers['X-Role'] = role;
   const res = await fetch('/api/attachments:upload', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'multipart/form-data; boundary=' + boundary },
+    method: 'POST', headers: headers,
     body: blob
   });
   if (!res.ok) throw Error('Не удалось загрузить файл');
@@ -384,7 +386,7 @@ function injectStyle() {
     .msgr-send-btn:not(:disabled):hover { background:#2f4a8a; }
     .msgr-send-btn:disabled { opacity:.5; cursor:default; transform:none; }
 
-    .msgr-modal-box { position:fixed; top:50%; left:50%; transform:translate(-50%,-46%) scale(.96); background:#fff; border-radius:14px; width:380px; max-width:92vw; max-height:80vh; z-index:3001; opacity:0; transition:all .2s; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 60px rgba(10,15,30,.28); }
+    .msgr-modal-box { position:fixed; top:50%; left:50%; transform:translate(-50%,-46%) scale(.96); background:#fff; border-radius:14px; width:380px; max-width:92vw; max-height:80vh; z-index:3001; opacity:0; transition:opacity .16s ease, transform .16s ease; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 60px rgba(10,15,30,.28); }
     .msgr-modal-box.open { transform:translate(-50%,-50%) scale(1); opacity:1; }
     .msgr-modal-head { padding:14px 16px; border-bottom:1px solid #dfe3ec; font-weight:700; font-size:15px; display:flex; justify-content:space-between; align-items:center; }
     .msgr-modal-close { cursor:pointer; color:#8a92a3; font-size:18px; }
@@ -533,6 +535,55 @@ function injectStyle() {
     .msgr-reply-draft .msgr-quote { border-left:3px solid #3872b7; border-radius:4px 9px 9px 4px; font-size:14px; line-height:22px; }
     .msgr-reply-draft .msgr-more { width:44px; height:44px; font-size:21px; }
     .msgr-msg-row .msgr-quote { border-left:3px solid #6797cd; }
+    .msgr-attachment-draft {
+      display:flex; gap:8px; align-items:center; background:#f4f7fb; border-bottom:1px solid #dfe3ec;
+      padding:4px 8px; min-height:47px; font-size:14px; color:#213c61; flex:none;
+    }
+    .msgr-attachment-draft[hidden] { display:none !important; }
+    .msgr-attachment-draft span { flex:1; min-width:0; overflow-wrap:anywhere; }
+    .msgr-attachment-draft button {
+      background:none; color:inherit; border:0; border-radius:8px; padding:7px; min-height:44px;
+      min-width:44px; cursor:pointer; font:inherit;
+    }
+    .msgr-attachment-draft button:disabled { opacity:.48; }
+    .msgr-stk-panel [data-stk-status] { padding:12px 16px; color:#465670; }
+    .msgr-stk-panel [data-stk-status]:empty,.msgr-stk-panel [hidden] { display:none !important; }
+    .msgr-stk-panel img { aspect-ratio:1; object-fit:contain; }
+    .msgr-stk-panel [data-stk-retry] { min-height:44px; border:0; cursor:pointer; color:#23548f; background:#eef4fc; }
+    .msgr-stk-panel button:disabled { opacity:.5; cursor:default; }
+    @supports (field-sizing:content) {
+      .msgr-chat-window .msgr-composer textarea { field-sizing:content; height:auto; }
+    }
+    .msgr-chat-person {
+      border:0; padding:0; background:none; color:inherit; font:inherit; cursor:pointer; display:flex;
+      align-items:center; gap:8px; flex:1; min-width:0; text-align:left; height:44px;
+    }
+    .msgr-chat-person .msgr-chat-title,.msgr-chat-person .msgr-chat-sub {
+      display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+    }
+    .msgr-chat-close .msgr-back-icon,#msgr-chat-options,.msgr-head-options[hidden],.msgr-search-thread[hidden] { display:none !important; }
+    .msgr-chat-head { flex:none; position:relative; }
+    .msgr-head-options {
+      position:absolute; top:calc(100% + 4px); right:8px; z-index:12; display:grid;
+      min-width:min(215px,calc(100% - 16px)); padding:5px; background:#fff; border:1px solid #e3eaf3;
+      border-radius:14px; box-shadow:0 6px 24px rgba(10,25,55,.16); animation:msgrStk .14s ease-out;
+    }
+    .msgr-head-options button,.msgr-search-thread button {
+      background:none; border:0; border-radius:10px; padding:8px; font:inherit; color:#1e4270;
+      text-align:left; min-height:44px; cursor:pointer;
+    }
+    .msgr-head-options button:enabled:hover { background:#edf3fb; }
+    .msgr-search-thread {
+      display:grid; grid-template-columns:minmax(0,1fr) repeat(3,36px); gap:3px; align-items:center;
+      padding:3px 8px; flex:none; background:#fff; border-bottom:1px solid #e4eaf3;
+    }
+    .msgr-search-thread input {
+      min-width:0; min-height:38px; border:0; border-radius:12px; background:#edf2f8;
+      font:inherit; font-size:16px; padding:4px 8px; color:#142545;
+    }
+    .msgr-search-thread button { min-width:36px; text-align:center; }
+    .msgr-search-thread button:disabled { opacity:.45; }
+    .msgr-search-thread output { grid-column:1/-1; padding-left:8px; font-size:12px; color:#53657c; }
     .msgr-chat-window button:focus-visible { outline:2px solid #488bde; outline-offset:1px; }
     @media (pointer:coarse) {
       .msgr-msg-row .msgr-bubble,.msgr-msg-row .msgr-sticker { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
@@ -557,12 +608,36 @@ function injectStyle() {
       .msgr-folders { padding:0 12px 8px; gap:5px; }
       .msgr-folder-pill { border-radius:22px; min-height:36px; padding:6px 14px; }
       .msgr-new-btn { border-radius:50%; }
-      .msgr-chat-head { padding-top:calc(8px + env(safe-area-inset-top)); }
+      .msgr-chat-head {
+        padding:calc(3px + env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) 3px max(3px, env(safe-area-inset-left));
+        gap:2px; min-height:50px;
+      }
+      .msgr-chat-head .msgr-chat-close {
+        order:-1; margin:0; color:#254a7b; width:42px; height:44px;
+      }
+      .msgr-chat-close .msgr-close-text { display:none; }
+      .msgr-chat-close .msgr-back-icon { display:block !important; }
+      #msgr-chat-options {
+        display:inline-flex !important; align-items:center; justify-content:center;
+        width:38px; height:44px; flex:none; color:#234a77; border:0; padding:0;
+        border-radius:10px; background:none; font-size:21px; cursor:pointer;
+      }
+      .msgr-chat-head .msgr-call-btn { width:42px; height:44px; color:#234a77; }
+      .msgr-chat-head .msgr-call-btn:disabled { opacity:.45; }
+      .msgr-chat-head .msgr-chat-person { gap:7px; }
+      .msgr-chat-head .msgr-chat-person > :is(.msgr-avatar,.crmp-ava) {
+        width:35px !important; height:35px !important; flex:none;
+      }
+      .msgr-chat-head .msgr-chat-title { font-size:15px; line-height:19px; }
+      .msgr-chat-head .msgr-chat-sub { font-size:11.5px; line-height:15px; }
+      html .msgr-modal-mask { backdrop-filter:none; -webkit-backdrop-filter:none; }
       .msgr-chat-window .msgr-thread { overscroll-behavior:contain; background:#e9f0f7; }
       .msgr-msg-row { min-width:0; margin-bottom:2px; flex:none; }
       .msgr-msg-row .msgr-bubble { box-sizing:border-box; min-width:0; max-width:88%; padding:8px 12px; overflow-wrap:anywhere; }
       .msgr-msg-row.own .msgr-bubble { background:#23548f; }
       .msgr-msg-row .msgr-att-file { min-width:0; }
+      .msgr-chat-window .msgr-stk-panel { height:min(322px, max(120px, calc(var(--crm-vvh, 100dvh) - 154px))); }
+      .msgr-info-panel { animation:msgrStk .16s ease-out; }
       .msgr-msg-row .msgr-voice { min-width:min(210px,60vw); }
       .msgr-vwave { overflow:hidden; min-width:24px; }
       .msgr-chat-main .msgr-composer { display:flex; flex-wrap:nowrap; align-items:flex-end; padding:7px 6px calc(7px + env(safe-area-inset-bottom)); gap:2px; }
@@ -571,12 +646,12 @@ function injectStyle() {
       .msgr-composer .msgr-attach-btn { border:none; background:none; }
       .msgr-composer .msgr-attach-btn svg { width:21px; height:21px; }
       .msgr-composer #msgr-send-btn:disabled { opacity:.48; }
-      .msgr-composer:not(.has-draft) #msgr-send-btn,
-      .msgr-composer.has-draft #msgr-rec-btn:not(.rec) { display:none; }
+      .msgr-composer:not(.has-draft):not(.has-file) #msgr-send-btn,
+      .msgr-composer:is(.has-draft,.has-file) #msgr-rec-btn:not(.rec) { display:none; }
       .msgr-chat-window .msgr-quote { font-size:13px; }
     }
     @media (prefers-reduced-motion:reduce) {
-      .msgr-action-dialog[open],.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel { animation:none; transition:none; }
+      .msgr-action-dialog[open],.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel,.msgr-info-panel,.msgr-head-options { animation:none; transition:none; }
     }
   `;
   document.head.appendChild(style);
@@ -934,14 +1009,24 @@ async function openChatWindow(rootPage, convId) {
   win.innerHTML =
     '<div class="msgr-chat-main">' +
       '<div class="msgr-chat-head" id="msgr-chat-head">' +
-        convAvatar(conv, 40) +
-        '<div class="msgr-chat-head-info"><div class="msgr-chat-title">' + esc(conv.title) + statusText(conv) + '</div>' +
-        '<div class="msgr-chat-sub" id="msgr-chat-sub">' + (conv.is_group ? participantCount(conv.members.length) : '') + '</div></div>' +
+        '<button type="button" class="msgr-chat-person" aria-label="Информация о чате">' +
+          convAvatar(conv, 40) +
+          '<span class="msgr-chat-head-info"><span class="msgr-chat-title">' + esc(conv.title) + statusText(conv) + '</span>' +
+          '<span class="msgr-chat-sub" id="msgr-chat-sub">' + (conv.is_group ? participantCount(conv.members.length) : 'Личная переписка') + '</span></span></button>' +
         crmCallButtons(conv.others.map(function (m) { return m.user_id; }), conv.is_group ? conv.title : '', conv.others.reduce(function (o, m) { o[m.user_id] = userLabel(m.user); return o; }, {}), conv.id) +
-        '<button type="button" class="msgr-chat-close" id="msgr-chat-close" aria-label="Закрыть переписку">&times;</button>' +
+        '<button type="button" id="msgr-chat-options" aria-label="Действия чата" aria-expanded="false">⋮</button>' +
+        '<div class="msgr-head-options" hidden><button type="button" data-chat-search>Поиск в переписке</button>' +
+          '<button type="button" data-chat-info="media">Медиа и файлы</button><button type="button" data-chat-info="members">Участники</button></div>' +
+        '<button type="button" class="msgr-chat-close" id="msgr-chat-close" aria-label="Закрыть переписку"><span class="msgr-close-text">&times;</span>' +
+          '<svg class="msgr-back-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button>' +
       '</div>' +
+      '<div class="msgr-search-thread" hidden><input type="search" aria-label="Поиск по загруженным сообщениям" placeholder="Поиск по загруженным">' +
+        '<button type="button" data-search-prev aria-label="Предыдущий результат" disabled>‹</button>' +
+        '<button type="button" data-search-next aria-label="Следующий результат" disabled>›</button>' +
+        '<button type="button" data-search-close aria-label="Закрыть поиск">×</button><output role="status"></output></div>' +
       '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
       '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
+      '<div class="msgr-attachment-draft" hidden><span role="status"></span><button type="button" data-clear-file aria-label="Убрать вложение">×</button></div>' +
       '<div class="msgr-composer">' +
         '<input type="file" id="msgr-file-input" style="display:none">' +
         '<button class="msgr-attach-btn" id="msgr-attach-btn" title="Прикрепить файл"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>' +
@@ -963,9 +1048,13 @@ async function openChatWindow(rootPage, convId) {
 
   mask.addEventListener('click', closeChatWindow);
   win.querySelector('#msgr-chat-close').addEventListener('click', function (e) { e.stopPropagation(); closeChatWindow(); });
-  win.querySelector('#msgr-chat-head').addEventListener('click', function () { toggleInfoPanel(win, convId); });
+  win.querySelector('#msgr-chat-head').addEventListener('click', function (e) {
+    if (!e.target.closest('[data-call-go],#msgr-chat-options,#msgr-chat-close,.msgr-head-options')) toggleInfoPanel(win, convId);
+  });
+  bindChatHeader(lease, convId);
   win.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !document.querySelector('dialog.msgr-action-dialog[open], dialog.msgr-image-view[open]')) {
+      if (lease.closePanel?.()) return;
       if (win.__replyTo) setReply(win, null);
       else closeChatWindow();
     }
@@ -986,20 +1075,7 @@ async function openChatWindow(rootPage, convId) {
   });
   // нажатие «Отправить» не забирает фокус у поля — клавиатура телефона не прячется после каждого сообщения
   sendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); });
-  // клавиатура открылась / закрылась — переписка остаётся прижатой к последнему сообщению
-  if (window.visualViewport) {
-    const keep = function () {
-      const t = win.querySelector('#msgr-thread');
-      if (lease.current() && t) t.scrollTop = t.scrollHeight;
-    };
-    window.visualViewport.addEventListener('resize', keep);
-    lease.cleanup.push(function () { window.visualViewport.removeEventListener('resize', keep); });
-  }
-  textarea.addEventListener('input', function () {
-    textarea.closest('.msgr-composer').classList.toggle('has-draft', !!textarea.value.trim());
-    textarea.style.height = '';
-    textarea.style.height = (textarea.scrollHeight + 2) + 'px';
-  });
+  bindComposer(lease, textarea);
   // на телефоне не открываем клавиатуру сама по себе — она закрывала бы переписку
   if (!touch) textarea.focus();
 
@@ -1008,12 +1084,18 @@ async function openChatWindow(rootPage, convId) {
   else win.querySelector('#msgr-rec-btn').remove();
 
   const fileInput = win.querySelector('#msgr-file-input');
-  win.querySelector('#msgr-attach-btn').addEventListener('click', function () { fileInput.click(); });
+  win.querySelector('#msgr-attach-btn').addEventListener('click', function () {
+    if (!canCompose(lease) || lease.sending) return;
+    lease.closeStickers?.();
+    fileInput.click(); // Keep the WebView picker inside the user's tap.
+  });
   fileInput.addEventListener('change', function () {
-    if (fileInput.files && fileInput.files[0]) {
-      sendFile(rootPage, win, convId, fileInput.files[0]);
-      fileInput.value = '';
-    }
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file && canCompose(lease) && !lease.sending) setPendingFile(lease, { file:file, id:null });
+  });
+  win.querySelector('[data-clear-file]').addEventListener('click', function () {
+    if (!lease.sending) setPendingFile(lease, null);
   });
 
   await loadAndRenderMessages(win, convId, 'initial');
@@ -1023,6 +1105,142 @@ async function openChatWindow(rootPage, convId) {
 const MSGR_THREAD_PAGE = 48;
 const MSGR_THREAD_MAX = 500;
 const msgrThreadCache = new Map();
+function bindChatHeader(lease, convId) {
+  const { win } = lease;
+  const more = win.querySelector('#msgr-chat-options'), options = win.querySelector('.msgr-head-options');
+  const search = win.querySelector('.msgr-search-thread'), input = search.querySelector('input'), output = search.querySelector('output');
+  const prev = search.querySelector('[data-search-prev]'), next = search.querySelector('[data-search-next]');
+  let timer = 0, hits = [], pos = -1;
+  function showMenu(open) { options.hidden = !open; more.setAttribute('aria-expanded', String(open)); }
+  function outside(e) { if (!options.hidden && !options.contains(e.target) && !more.contains(e.target)) showMenu(false); }
+  document.addEventListener('pointerdown', outside, true);
+  more.onclick = function () { if (!lease.blocked) showMenu(options.hidden); };
+  options.onclick = function (e) {
+    const info = e.target.closest('[data-chat-info]');
+    if (!info && !e.target.closest('[data-chat-search]')) return;
+    showMenu(false);
+    if (!lease.current() || lease.blocked) return;
+    if (info) {
+      win.classList.add('with-info');
+      renderInfoPanel(win, convId, info.dataset.chatInfo);
+    } else {
+      lease.closeStickers?.();
+      search.hidden = false;
+      input.focus();
+    }
+  };
+  function closeSearch() {
+    if (search.hidden) return false;
+    clearTimeout(timer);
+    lease.nodes.get(hits[pos])?.node.classList.remove('msgr-message-highlight');
+    hits = []; pos = -1;
+    search.hidden = true;
+    input.blur(); input.value = '';
+    output.textContent = ''; prev.disabled = next.disabled = true;
+    return true;
+  }
+  function displayHit(index, jump) {
+    const n = hits.length;
+    lease.nodes.get(hits[pos])?.node.classList.remove('msgr-message-highlight');
+    pos = n ? (index + n) % n : -1;
+    const node = lease.nodes.get(hits[pos])?.node;
+    if (node) {
+      node.classList.add('msgr-message-highlight');
+      if (jump) node.scrollIntoView({ block:'center' });
+    }
+    output.textContent = n ? (pos + 1) + ' из ' + n + ' · загруженные сообщения' :
+      input.value.trim() ? 'В загруженных сообщениях ничего не найдено' : '';
+    prev.disabled = next.disabled = n < 2;
+  }
+  function find(jump) {
+    if (search.hidden || !lease.current() || lease.blocked) return;
+    const term = input.value.trim().toLowerCase();
+    const previous = hits[pos];
+    lease.nodes.get(previous)?.node.classList.remove('msgr-message-highlight');
+    hits = term ? Array.from(lease.byId.entries()).filter(function ([id, message]) {
+      return (msgPreview(message.message) + ' ' + (message.attachment ? attachmentName(message.attachment) : '')).toLowerCase().includes(term);
+    }).map(function ([id]) { return id; }) : [];
+    pos = -1;
+    displayHit(jump ? hits.length - 1 : Math.max(0, hits.indexOf(previous)), jump);
+  }
+  input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(function () { find(true); }, 140); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); displayHit(pos + (e.shiftKey ? -1 : 1), true); }
+  });
+  prev.onclick = function () { displayHit(pos - 1, true); };
+  next.onclick = function () { displayHit(pos + 1, true); };
+  search.querySelector('[data-search-close]').onclick = closeSearch;
+  lease.refreshSearch = function () { if (!search.hidden && input.value.trim()) find(false); };
+  lease.closeSearch = closeSearch;
+  lease.closePanel = function () {
+    if (!options.hidden) { showMenu(false); return true; }
+    if (lease.closeStickers?.()) return true;
+    if (win.classList.contains('with-info')) { win.classList.remove('with-info'); return true; }
+    return closeSearch();
+  };
+  function androidBack() {
+    if (!lease.current()) return false;
+    const dialog = Array.from(win.querySelectorAll('dialog[open]')).pop();
+    if (dialog) {
+      if (dialog.dispatchEvent(new Event('cancel', { cancelable:true }))) dialog.close();
+      return true;
+    }
+    if (lease.closePanel()) return true;
+    closeChatWindow(); return true;
+  }
+  window.__knMessengerBack = androidBack;
+  lease.cleanup.push(function () {
+    clearTimeout(timer);
+    document.removeEventListener('pointerdown', outside, true);
+    if (window.__knMessengerBack === androidBack) delete window.__knMessengerBack;
+  });
+}
+
+function bindComposer(lease, textarea) {
+  const thread = lease.thread, vv = window.visualViewport;
+  const nativeSizing = window.CSS?.supports?.('field-sizing', 'content');
+  let resize = 0, grow = 0, scrollTick = 0, pinned = true;
+  let previousHeight = vv?.height, previousTop = vv?.offsetTop;
+  const updatePinned = function () {
+    scrollTick = 0;
+    if (resize || !lease.current()) return;
+    pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48;
+  };
+  const settleViewport = function () {
+    if (previousHeight === vv.height && previousTop === vv.offsetTop) return;
+    previousHeight = vv.height;
+    previousTop = vv.offsetTop;
+    clearTimeout(resize);
+    clearTimeout(scrollTick); scrollTick = 0;
+    // Let the scrolling viewport and native keyboard finish resizing. While
+    // reading older messages, leave the browser's scroll anchor intact.
+    resize = setTimeout(function () {
+      resize = 0;
+      if (lease.current() && pinned) thread.scrollTop = Number.MAX_SAFE_INTEGER;
+    }, 85);
+  };
+  const onInput = function () {
+    textarea.closest('.msgr-composer').classList.toggle('has-draft', !!textarea.value.trim());
+    if (nativeSizing || grow) return;
+    grow = setTimeout(function () {
+      grow = 0;
+      if (!lease.current()) return;
+      textarea.style.height = '';
+      textarea.style.height = (textarea.scrollHeight + 2) + 'px';
+    }, 16);
+  };
+  textarea.addEventListener('input', onInput);
+  textarea.addEventListener('focus', function () { lease.closeStickers?.(); clearTimeout(scrollTick); updatePinned(); });
+  thread.addEventListener('scroll', function () {
+    if (!resize && !scrollTick) scrollTick = setTimeout(updatePinned, 32);
+  }, { passive:true });
+  vv?.addEventListener('resize', settleViewport);
+  lease.cleanup.push(function () {
+    clearTimeout(resize); clearTimeout(grow); clearTimeout(scrollTick);
+    vv?.removeEventListener('resize', settleViewport);
+  });
+}
+
 let msgrThreadScope = null;
 function msgrScope() { return JSON.stringify([authToken(), ctx.api.auth?.role || '', state.currentUser?.id]); }
 function resetMsgrThreadScope() {
@@ -1130,6 +1348,7 @@ function installMsgrThread(rootPage, win, convId) {
   lease.stop = function () {
     clearInterval(timer);
     lease.controller?.abort();
+    lease.closeStickers?.();
     document.removeEventListener('visibilitychange', tick);
     window.removeEventListener('popstate', tick);
     window.removeEventListener('storage', tick);
@@ -1230,6 +1449,9 @@ function loadAndRenderMessages(win, convId, mode) {
         lease.blocked = true;
         syncCallHeader(lease, null);
         lease.cancelRecording?.();
+        lease.closeStickers?.();
+        setPendingFile(lease, null);
+        lease.closeSearch?.();
         lease.win.querySelectorAll('dialog[open]').forEach(function (dialog) { dialog.close(); });
         setReply(lease.win, null);
         if (state.player && lease.win.contains(state.player.el)) {
@@ -1322,7 +1544,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
   }
   lease.byId = byId;
   if (lease.win.__replyTo && !byId.has(String(lease.win.__replyTo.id))) setReply(lease.win, null);
-  const menu = lease.win.querySelector('.msgr-action-dialog[open]');
+  const menu = lease.win.querySelector('.msgr-action-dialog[open][data-message-id]');
   if (menu && !byId.has(menu.dataset.messageId)) menu.close();
   lease.nodes.forEach(function (entry, id) {
     if (byId.has(id)) return;
@@ -1369,6 +1591,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
     wireFileOpen(node);
     wireNotes(node);
   }
+  lease.refreshSearch?.();
   if (mode === 'older') thread.scrollTop = oldTop + thread.scrollHeight - oldHeight;
   else if (firstPaint || mode === 'manual' || !mode || wasAtBottom) thread.scrollTop = thread.scrollHeight;
 }
@@ -1397,6 +1620,7 @@ function messageMeta(text) {
   if (text.startsWith('\u200b')) text = text.slice(1);
   return { text: text };
 }
+
 
 function quoteLabel(message) {
   return userLabel(message.author) + ' · ' + (msgPreview(message.message).trim() ||
@@ -1726,49 +1950,114 @@ function msgPreview(text) {
 }
 // видеостикеры (.webm VP9 с прозрачностью) Safari/iOS не показывает — рядом лежит анимированный .webp (scripts/webm2webp.py), рисуем его
 function stickerMedia(path) {
-  return '<img src="' + esc(STK_BASE + path.replace(/\.webm$/, '.webp')) + '" loading="lazy" alt="">';
+  return '<img src="' + esc(STK_BASE + path.replace(/\.webm$/, '.webp')) + '" loading="lazy" decoding="async" alt="">';
 }
 async function loadPacks() {
-  if (!state.packs) {
-    try { const r = await fetch(STK_BASE + 'packs.json?v=' + Math.floor(Date.now() / 3600e3)); state.packs = (await r.json()).packs || []; } catch (e) { state.packs = []; }
+  if (state.packs) return state.packs;
+  if (!state.packsRequest) {
+    state.packsRequest = fetch(STK_BASE + 'packs.json?v=' + Math.floor(Date.now() / 3600e3)).then(function (r) {
+      if (!r.ok) throw Error('stickers');
+      return r.json();
+    }).then(function (result) {
+      if (!Array.isArray(result.packs)) throw Error('stickers');
+      return state.packs = result.packs.filter(function (p) {
+        return typeof p.key === 'string' && Array.isArray(p.stickers);
+      });
+    }).finally(function () { state.packsRequest = null; });
   }
-  return state.packs;
+  return state.packsRequest;
 }
-async function toggleStickers(rootPage, win, convId) {
-  const old = win.querySelector('.msgr-stk-panel'), btn = win.querySelector('#msgr-stk-btn');
-  if (old) { old.remove(); btn.classList.remove('on'); return; }
-  const packs = await loadPacks();
-  if (!packs.length) return;
+function toggleStickers(rootPage, win, convId) {
+  const lease = state.thread;
+  if (!canCompose(lease) || lease.win !== win) return;
+  if (lease.closeStickers?.()) return;
+  const btn = win.querySelector('#msgr-stk-btn');
+  if (window.matchMedia('(pointer:coarse)').matches) win.querySelector('#msgr-input').blur();
   btn.classList.add('on');
+  btn.setAttribute('aria-expanded', 'true');
   const panel = document.createElement('div');
   panel.className = 'msgr-stk-panel';
-  let cur = 0;
-  try { cur = Math.max(0, packs.findIndex(function (p) { return p.key === localStorage.getItem('msgr-stk-pack'); })); } catch (e) { /* без localStorage */ }
-  const draw = function () {
-    const p = packs[cur];
-    panel.innerHTML = '<div class="msgr-stk-tabs">' + packs.map(function (x, i) {
-      return '<button class="msgr-stk-tab' + (i === cur ? ' on' : '') + '" data-pack="' + i + '" title="' + esc(x.title) + '">' + stickerMedia(x.key + '/' + x.cover, false) + '</button>';
-    }).join('') + '</div><div class="msgr-stk-title">' + esc(p.title) + '</div><div class="msgr-stk-grid">' + p.stickers.map(function (st) {
-      return '<button data-stk="' + esc(p.key + '/' + st.file) + '" title="' + esc(st.alt || '') + '">' + stickerMedia(p.key + '/' + st.file, false) + '</button>';
-    }).join('') + '</div>';
-    panel.querySelectorAll('[data-pack]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); cur = Number(b.getAttribute('data-pack')); try { localStorage.setItem('msgr-stk-pack', packs[cur].key); } catch (x) { /* */ } draw(); }; });
-    panel.querySelectorAll('[data-stk]').forEach(function (b) {
-      b.onclick = function (e) { e.stopPropagation(); panel.remove(); btn.classList.remove('on'); sendSticker(rootPage, win, convId, b.getAttribute('data-stk')); };
-    });
+  panel.setAttribute('aria-label', 'Стикеры');
+  panel.innerHTML = '<div role="status" data-stk-status></div><div class="msgr-stk-tabs" hidden></div>' +
+    '<div class="msgr-stk-title" hidden></div><div class="msgr-stk-grid" hidden></div>';
+  const status = panel.querySelector('[data-stk-status]'), tabs = panel.querySelector('.msgr-stk-tabs');
+  const title = panel.querySelector('.msgr-stk-title'), grid = panel.querySelector('.msgr-stk-grid');
+  const close = function () {
+    if (!panel.isConnected) return false;
+    document.removeEventListener('pointerdown', outside, true);
+    lease.closeStickers = null;
+    panel.remove();
+    btn.classList.remove('on');
+    btn.setAttribute('aria-expanded', 'false');
+    return true;
   };
-  draw();
+  const outside = function (e) {
+    if (!panel.contains(e.target) && !btn.contains(e.target)) close();
+  };
+  lease.closeStickers = close;
   win.querySelector('.msgr-composer').appendChild(panel);
-  panel.addEventListener('click', function (e) { e.stopPropagation(); });
-  const away = function (e) { if (!panel.isConnected) { document.removeEventListener('mousedown', away, true); return; } if (!panel.contains(e.target) && e.target !== btn && !btn.contains(e.target)) { panel.remove(); btn.classList.remove('on'); document.removeEventListener('mousedown', away, true); } };
-  document.addEventListener('mousedown', away, true);
-}
-async function sendSticker(rootPage, win, convId, path) {
-  try {
-    await createChatMessage(win, convId, '::sticker:' + path);
+  document.addEventListener('pointerdown', outside, true);
+  let packs = [], sending = false, cur = 0;
+  const active = function () { return panel.isConnected && canCompose(lease); };
+  function draw() {
+    const p = packs[cur];
+    tabs.hidden = title.hidden = grid.hidden = !p;
+    status.textContent = p ? '' : 'Стикеров пока нет';
+    if (!p) return;
+    tabs.innerHTML = packs.map(function (item, i) {
+      const pack = Number(i);
+      return '<button type="button" class="msgr-stk-tab' + (pack === cur ? ' on' : '') + '" data-pack="' + pack +
+        '" title="' + esc(item.title) + '" aria-pressed="' + (pack === cur) + '">' + stickerMedia(item.key + '/' + item.cover) + '</button>';
+    }).join('');
+    title.textContent = p.title;
+    grid.innerHTML = p.stickers.map(function (st) {
+      const path = p.key + '/' + st.file;
+      if (!stickerPath('::sticker:' + path)) return '';
+      return '<button type="button" data-stk="' + esc(path) + '" aria-label="' + esc(st.alt || 'Отправить стикер') +
+        '">' + stickerMedia(path) + '</button>';
+    }).join('');
+    grid.scrollTop = 0;
+  }
+  async function load() {
+    if (!active()) return;
+    status.textContent = 'Загружаю стикеры…';
+    try {
+      packs = await loadPacks();
+      if (!active()) return;
+      try { cur = Math.max(0, packs.findIndex(function (p) { return p.key === localStorage.getItem('msgr-stk-pack'); })); } catch (e) { /* без localStorage */ }
+      draw();
+    } catch (e) {
+      if (!active()) return;
+      status.innerHTML = 'Не удалось загрузить стикеры. <button type="button" data-stk-retry>Повторить</button>';
+    }
+  }
+  panel.addEventListener('click', async function (e) {
+    if (!active() || sending) return;
+    if (e.target.closest('[data-stk-retry]')) { load(); return; }
+    const pack = e.target.closest('[data-pack]');
+    if (pack) {
+      cur = Number(pack.dataset.pack);
+      try { localStorage.setItem('msgr-stk-pack', packs[cur].key); } catch (x) { /* без localStorage */ }
+      draw(); return;
+    }
+    const sticker = e.target.closest('[data-stk]');
+    if (!sticker || lease.sending) return;
+    sending = sticker.disabled = true;
+    status.textContent = 'Отправляю…';
+    try {
+      await createChatMessage(win, convId, '::sticker:' + sticker.dataset.stk);
+    } catch (error) {
+      if (active()) {
+        status.textContent = 'Не удалось отправить стикер. Нажмите ещё раз.';
+        sending = sticker.disabled = false;
+      }
+      return;
+    }
+    close();
     await loadAndRenderMessages(win, convId);
-    await reloadMyConversations();
-    renderConvList(rootPage, currentSearchValue(rootPage));
-  } catch (e) { toastRec(win, 'Не удалось отправить стикер'); }
+    await refreshLoop(rootPage).catch(function () {});
+  });
+  load();
 }
 
 // ===== Голосовые и кружочки (как в Telegram) =====
@@ -2079,26 +2368,13 @@ async function refreshConvUi(win, convId) {
   renderHero(win, conv);
 }
 
-async function sendFile(rootPage, win, convId, file) {
-  const sendBtn = win.querySelector('#msgr-send-btn');
-  const attachBtn = win.querySelector('#msgr-attach-btn');
-  if (attachBtn.disabled || sendBtn.disabled || !canCompose(state.thread) || state.thread.win !== win) return;
-  const textarea = win.querySelector('#msgr-input');
-  const original = textarea.value;
-  const reply = win.__replyTo;
-  attachBtn.disabled = true; sendBtn.disabled = true;
-  try {
-    const att = await uploadFile(file);
-    if (!att?.id || win.__replyTo !== reply) throw Error('Вложение не отправлено');
-    await createChatMessage(win, convId, original.trim(), att.id);
-    clearSentDraft(textarea, original);
-    await loadAndRenderMessages(win, convId);
-    await refreshLoop(rootPage).catch(function () {});
-  } catch (e) {
-    toastRec(win, 'Не удалось отправить файл');
-  } finally {
-    if (canCompose(state.thread) && state.thread.win === win) attachBtn.disabled = sendBtn.disabled = false;
-  }
+function setPendingFile(lease, pending) {
+  lease.pendingFile = pending;
+  const pane = lease.win.querySelector('.msgr-attachment-draft');
+  const label = pane.querySelector('span');
+  label.textContent = pending ? pending.file.name + ' · ' + formatBytes(pending.file.size) : '';
+  pane.hidden = !pending;
+  lease.win.querySelector('.msgr-composer').classList.toggle('has-file', !!pending);
 }
 
 function clearSentDraft(textarea, original) {
@@ -2109,24 +2385,41 @@ function clearSentDraft(textarea, original) {
 }
 
 async function sendMessage(rootPage, win, convId) {
+  const lease = state.thread;
+  if (!canCompose(lease) || lease.win !== win || lease.sending) return;
   const textarea = win.querySelector('#msgr-input');
-  const original = textarea.value;
-  const text = original.trim();
-  if (!text) return;
-  const sendBtn = win.querySelector('#msgr-send-btn');
-  if (sendBtn.disabled) return;
-  sendBtn.disabled = true;
+  const original = textarea.value, pending = lease.pendingFile;
+  const text = original.trim(), reply = win.__replyTo;
+  if (!text && !pending) return;
+  const send = win.querySelector('#msgr-send-btn'), attach = win.querySelector('#msgr-attach-btn');
+  const clear = win.querySelector('[data-clear-file]');
+  const label = win.querySelector('.msgr-attachment-draft span');
+  lease.sending = send.disabled = attach.disabled = clear.disabled = true;
   try {
-    await createChatMessage(win, convId, text);
+    if (pending && !pending.id) {
+      label.textContent = 'Загружаю ' + pending.file.name + '…';
+      const file = await uploadFile(pending.file);
+      if (!file?.id) throw Error('upload');
+      pending.id = file.id;
+    }
+    if (!canCompose(lease) || win.__replyTo !== reply) {
+      if (canCompose(lease)) toastRec(win, 'Цитата изменилась. Проверьте и отправьте снова.');
+      return;
+    }
+    await createChatMessage(win, convId, text, pending?.id);
     clearSentDraft(textarea, original);
+    if (lease.pendingFile === pending && pending) setPendingFile(lease, null);
     await loadAndRenderMessages(win, convId);
     await refreshLoop(rootPage).catch(function () {});
   } catch (e) {
-    if (textarea.value === original) toastRec(win, 'Не удалось отправить. Попробуйте ещё раз.');
+    if (!lease.current()) return;
+    if (pending) label.textContent = pending.file.name + ' · Ошибка, нажмите «Отправить» для повтора';
+    toastRec(win, pending ? 'Вложение не отправлено. Файл сохранён для повтора.' : 'Не удалось отправить. Попробуйте ещё раз.');
   } finally {
-    if (canCompose(state.thread) && state.thread.win === win) {
-      sendBtn.disabled = false;
-      if (!win.querySelector('dialog[open]')) textarea.focus();
+    lease.sending = false;
+    if (canCompose(lease)) {
+      send.disabled = attach.disabled = clear.disabled = false;
+      if (pending && lease.pendingFile === pending && !label.textContent.includes('Ошибка')) setPendingFile(lease, pending);
     }
   }
 }
@@ -2257,7 +2550,7 @@ function openAddMemberModal(convId) {
           const titleEl = win.querySelector('.msgr-chat-title');
           const subEl = win.querySelector('#msgr-chat-sub');
           if (titleEl) titleEl.textContent = updated.title;
-          if (subEl) subEl.textContent = updated.is_group ? participantCount(updated.members.length) : '';
+          if (subEl) subEl.textContent = updated.is_group ? participantCount(updated.members.length) : 'Личная переписка';
         }
         renderInfoPanel(win, convId, 'members');
       }

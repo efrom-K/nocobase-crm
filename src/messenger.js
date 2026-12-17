@@ -678,6 +678,9 @@ async function loadMyConversations(initial) {
     const tb = b.lastMessage ? new Date(b.lastMessage.created_at).getTime() : 0;
     return tb - ta;
   });
+  if (state.thread?.current()) {
+    syncCallHeader(state.thread, state.conversations.find(function (c) { return c.id === state.activeConvId; }));
+  }
   state.loadedSummary = snapshot;
   return true;
 }
@@ -955,6 +958,7 @@ async function openChatWindow(rootPage, convId) {
   document.body.appendChild(mask);
   document.body.appendChild(win);
   const lease = installMsgrThread(rootPage, win, convId);
+  bindChatCall(lease, conv);
   setTimeout(function () { mask.classList.add('open'); win.classList.add('open'); }, 20);
 
   mask.addEventListener('click', closeChatWindow);
@@ -1026,6 +1030,85 @@ function resetMsgrThreadScope() {
   if (key !== msgrThreadScope) { msgrThreadCache.clear(); msgrThreadScope = key; }
   return key;
 }
+// The call engine also serves profile cards. Only a conversation header needs
+// this preflight: /messenger/read validates the session and current membership.
+function callRoster(conv) {
+  const names = {};
+  for (const m of conv.others) {
+    if (Number.isSafeInteger(m.user_id) && m.user_id > 0) names[m.user_id] = userLabel(m.user);
+  }
+  return { ids:Object.keys(names).map(Number), names:names, title:conv.is_group ? conv.title : '' };
+}
+
+function syncCallHeader(lease, conv) {
+  const head = lease.win.querySelector('#msgr-chat-head');
+  const buttons = head.querySelectorAll('[data-call-go]');
+  const roster = conv && !lease.blocked ? callRoster(conv) : null;
+  buttons.forEach(function (b) {
+    const disabled = !roster?.ids.length || !!lease.checkingCall;
+    if (b.disabled !== disabled) b.disabled = disabled;
+  });
+  if (!roster) { lease.roster = null; return; }
+  if (JSON.stringify(roster) === JSON.stringify(lease.roster)) return;
+  lease.roster = roster;
+  head.querySelector('.msgr-chat-title').innerHTML = esc(conv.title) + statusText(conv);
+  head.querySelector('#msgr-chat-sub').textContent = conv.is_group ? participantCount(conv.members.length) : '';
+  buttons.forEach(function (b) {
+    b.dataset.callIds = roster.ids.join(',');
+    b.dataset.callNames = JSON.stringify(roster.names);
+    b.dataset.callTitle = roster.title;
+  });
+}
+
+function bindChatCall(lease, conv) {
+  const head = lease.win.querySelector('#msgr-chat-head');
+  syncCallHeader(lease, conv);
+  // Capture before the shared document handler, without touching other entry points.
+  async function check(e) {
+    const button = e.target.closest?.('[data-call-go]');
+    if (!button || !head.contains(button)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (lease.checkingCall || !lease.current() || lease.blocked || !lease.roster || button.disabled) return;
+    const shown = lease.roster;
+    lease.checkingCall = true;
+    const buttons = head.querySelectorAll('[data-call-go]');
+    buttons.forEach(function (b) { b.disabled = true; });
+    const ctrl = window.AbortController ? new window.AbortController() : null;
+    const timer = setTimeout(function () { ctrl?.abort(); }, 8000);
+    try {
+      const fresh = await messengerRequest('read', { conversationId:conv.id, limit:1 }, ctrl?.signal);
+      if (!lease.current() || lease.blocked || !lease.roster || document.hidden) return;
+      const group = fresh.conversations.find(function (c) { return c.id === conv.id; });
+      const me = state.currentUser.id;
+      const members = fresh.members.filter(function (m) { return m.conversation_id === conv.id; });
+      if (group?.membership?.user_id !== me || !members.some(function (m) { return m.user_id === me; })) throw Error('membership');
+      const others = members.filter(function (m) { return m.user_id !== me; });
+      const title = group.is_group ? group.name || 'Группа' : userLabel(others[0]?.user);
+      const current = { title, is_group:group.is_group, members, others };
+      const roster = callRoster(current);
+      if (!roster.ids.length || shown.ids.join(',') !== roster.ids.join(',') ||
+          lease.roster.ids.join(',') !== roster.ids.join(',') || roster.title !== shown.title) {
+        syncCallHeader(lease, current);
+        toastRec(lease.win, 'Состав или название чата изменились. Проверьте участников.');
+        await refreshLoop(root).catch(function () {});
+        return;
+      }
+      await window.crmCall(roster.ids, { video:button.hasAttribute('data-call-video'), title:roster.title,
+        names:roster.names, conv:conv.id, freshChat:true });
+    } catch (error) {
+      if (!lease.current() || lease.blocked) return;
+      toastRec(lease.win, 'Не удалось проверить участников. Повторите звонок.');
+      if ([401,403,404].includes(error.status)) loadAndRenderMessages(lease.win, conv.id, 'retry');
+    } finally {
+      clearTimeout(timer);
+      lease.checkingCall = false;
+      buttons.forEach(function (b) { b.disabled = lease.blocked || !lease.roster?.ids.length; });
+    }
+  }
+  window.addEventListener('click', check, true);
+  lease.cleanup.push(function () { window.removeEventListener('click', check, true); });
+}
+
 function installMsgrThread(rootPage, win, convId) {
   const scope = resetMsgrThreadScope(), path = location.pathname;
   const thread = win.querySelector('#msgr-thread');
@@ -1145,6 +1228,7 @@ function loadAndRenderMessages(win, convId, mode) {
       if (e.status === 401 || e.status === 403 || e.status === 404) {
         msgrThreadCache.delete(convId);
         lease.blocked = true;
+        syncCallHeader(lease, null);
         lease.cancelRecording?.();
         lease.win.querySelectorAll('dialog[open]').forEach(function (dialog) { dialog.close(); });
         setReply(lease.win, null);

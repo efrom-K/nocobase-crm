@@ -110,3 +110,34 @@ test('sidebar opens on demand under the same ACL; closed and denied states never
   assert.equal(calls.length,2);
   assert.equal(root.innerHTML,'','denied scope no previous rows');
 });
+
+test('sidebar mounted before tab controls waits and applies stage/object only to forming', async () => {
+  const active='ozazmpm4o4v', forming='formtbl000001', events=[], timers=[];
+  const root={isConnected:true,querySelectorAll:()=>[]};
+  const document={getElementById:()=>null,addEventListener(){},createElement:()=>({}),head:{appendChild(){}}};
+  const window={__activeRegistryTable:active,innerWidth:1000,addEventListener(){},
+    history:{replaceState(){events.push('consume URL');}},
+    __crmObjects:{list:async()=>[],canCreate:async()=>false}};
+  const models=Object.fromEntries([active,forming].map(uid=>{
+    const groups={};
+    return [uid,{resource:{loading:false,addFilterGroup(k,v){groups[k]=v;},removeFilterGroup(k){delete groups[k];},setPage(){},
+      refresh(){events.push([uid,JSON.parse(JSON.stringify(groups))]);return Promise.resolve();}}}];
+  }));
+  vm.runInNewContext(source('objects-sidebar.js'),{
+    document,window,location:{pathname:'/admin/b5znz7yxpy3',search:'?stage=quick&obj=Fixture'},
+    localStorage:{getItem:()=> 'synthetic'},crmCanRequest:async()=>true,clearInterval(){},clearTimeout(){},
+    setInterval(){},setTimeout(fn,ms){timers.push([fn,ms]);return timers.length;},
+    ctx:{element:{querySelector:s=>s==='#obj-list-root'?root:null},render(){},
+      model:{flowEngine:{getModel:uid=>models[uid]}},api:{auth:{role:'fixture'}}},
+  });
+  assert.equal(timers[0][1],50);
+  assert.deepEqual(events,[],'no refresh or URL consumption before tab control mounts');
+  window.switchRegistryTable=function(uid){events.push('activate '+uid);this.__activeRegistryTable=uid;};
+  timers[0][0]();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(events,[
+    'activate '+forming,
+    [forming,{statusFilter:{is_quick:{$isTruly:true}},objFilter:{object_name:'Fixture'}}],
+    'consume URL'
+  ]);
+});

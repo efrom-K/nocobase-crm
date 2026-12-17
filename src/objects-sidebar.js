@@ -58,8 +58,7 @@ function esc(v) {
 // на вкладке «Черновики» своей таблицы нет — фильтр ставится на «Активные»
 function getActiveTable() { const t = window.__cmRegistryTableUid ? window.__cmRegistryTableUid(window.__activeRegistryTable) : window.__activeRegistryTable; return ['ozazmpm4o4v', 'formtbl000001', 'ipb7gfluldk'].indexOf(t) !== -1 ? t : 'ozazmpm4o4v'; }
 
-async function applyFilter(name, refresh = true) {
-  const uid = getActiveTable();
+async function applyFilter(name, refresh = true, uid = getActiveTable()) {
   const target = ctx.model.flowEngine.getModel(uid);
   if (!target || !target.resource) return;
   target.resource.removeFilterGroup('search');
@@ -191,7 +190,7 @@ async function applySidebarDeepLink() {
   function ready() {
     // Don't race an older native response that lacks the deep-link groups.
     const resource = ctx.model.flowEngine.getModel(uid)?.resource;
-    return !!resource && !resource.loading;
+    return !!resource && !resource.loading && (!stage || typeof window.switchRegistryTable === 'function');
   }
   for (let tries = 0; current() && !ready() && tries < 100; tries++) {
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -201,7 +200,7 @@ async function applySidebarDeepLink() {
   if (kind) applyKindFilter(kind, false);
   if (status) applyStatusFilter(status, false);
   if (stage) applyStageFilter(stage, false);
-  if (name) applyFilter(name, false);
+  if (name) applyFilter(name, false, uid);
   const affected = kind ? OBJ_TABLES : [
     ...(status ? [OBJ_TABLES[0]] : []), ...(stage ? [OBJ_TABLES[1]] : []), ...(name ? [uid] : [])
   ];

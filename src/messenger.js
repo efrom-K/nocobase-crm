@@ -98,7 +98,7 @@ function authToken() { return localStorage.getItem('NOCOBASE_TOKEN'); }
 
 function esc(s) {
   if (s == null) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 function msgrLinkedText(value) {
@@ -153,6 +153,11 @@ function statusText(c) {
   return s ? ' <span style="font-weight:400;color:#5b6478;font-size:12.5px;">' + esc((s.emoji + ' ' + s.text).trim()) + '</span>' : '';
 }
 
+function participantCount(n) {
+  const unit = n % 10, teens = n % 100 >= 11 && n % 100 <= 14;
+  return n + (teens ? ' участников' : unit === 1 ? ' участник' : unit >= 2 && unit <= 4 ? ' участника' : ' участников');
+}
+
 function userLabel(u) {
   if (!u) return 'Пользователь';
   return u.nickname || u.username || ('#' + u.id);
@@ -188,6 +193,7 @@ async function uploadFile(file) {
     headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'multipart/form-data; boundary=' + boundary },
     body: blob
   });
+  if (!res.ok) throw Error('Не удалось загрузить файл');
   const data = await res.json();
   return data && data.data;
 }
@@ -492,6 +498,86 @@ function injectStyle() {
     .msgr-sticker img, .msgr-sticker video { width:170px; height:170px; object-fit:contain; display:block; }
     .msgr-sticker .msgr-time { position:absolute; right:4px; bottom:4px; background:rgba(0,0,0,.4); color:#fff; padding:1px 6px; border-radius:8px; }
     .msgr-sticker .msgr-author { display:block; font-size:12px; font-weight:600; color:#2f4a8a; margin-bottom:2px; }
+    .msgr-modal-box.msgr-action-dialog {
+      box-sizing:border-box; width:min(402px,94vw); max-height:calc(var(--crm-vvh,100dvh) - 24px);
+      border-radius:22px; background:#fff; font:inherit; padding:8px;
+      box-shadow:0 12px 36px rgba(10,25,55,.2); transition:none;
+    }
+    .msgr-action-dialog[open] { animation:msgrSheetIn .18s cubic-bezier(.15,.7,.25,1); }
+    @keyframes msgrSheetIn { from { opacity:0; transform:translateY(14px); } }
+    .msgr-action-dialog [hidden] { display:none !important; }
+    .msgr-action-dialog button {
+      font:inherit; font-size:16px; border:0; background:none; color:inherit; cursor:pointer;
+      display:flex; align-items:center; gap:14px; padding:0 12px; border-radius:14px;
+      width:100%; min-height:50px; text-align:left; -webkit-tap-highlight-color:transparent;
+    }
+    .msgr-action-dialog button:disabled { opacity:.48; cursor:default; }
+    .msgr-action-dialog button:enabled:is(:hover,:active), .msgr-action-dialog button[aria-pressed=true] { background:#edf3fc; }
+    .msgr-action-dialog svg { color:#3268a8; flex:none; }
+    .msgr-action-dialog header { display:flex; align-items:center; padding:6px 2px 10px 12px; gap:8px; border-bottom:1px solid #e8ebf1; }
+    .msgr-action-dialog header div { flex:1; min-width:0; border-left:3px solid #508bca; padding-left:10px; }
+    .msgr-action-dialog header b,.msgr-action-dialog header small,.msgr-targets button span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .msgr-action-dialog header b { color:#22568d; font-size:14px; }
+    .msgr-action-dialog header small { color:#53657c; margin-top:2px; font-size:14px; }
+    .msgr-action-dialog header [data-close] { width:44px; min-height:44px; padding:11px; }
+    .msgr-action-dialog form { display:flex; flex-direction:column; min-height:0; padding:8px 4px 4px; gap:8px; }
+    .msgr-action-dialog input { box-sizing:border-box; width:100%; border:0; background:#f0f3f8; border-radius:15px; color:#142545; padding:12px 14px; font:inherit; font-size:16px; }
+    .msgr-targets { overflow:auto; overscroll-behavior:contain; min-height:0; padding:2px; max-height:min(350px,40dvh); color:#53657c; }
+    .msgr-targets button { color:#142545; padding:3px 6px; gap:10px; }
+    .msgr-targets button span { flex:1; }
+    .msgr-targets button[aria-pressed=false] svg { visibility:hidden; }
+    .msgr-action-dialog form [type=submit] { display:block; min-height:46px; text-align:center; color:#fff; background:#255493; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .msgr-action-dialog form [type=submit]:enabled:is(:hover,:active) { background:#1b3e70; }
+    .msgr-action-dialog [role=status]:not(:empty) { font-size:13px; padding:5px 12px; color:#5c6981; }
+    .msgr-thread .msgr-empty { margin:auto; align-self:center; font-size:14px; color:#556883; text-align:center; }
+    .msgr-reply-draft .msgr-quote { border-left:3px solid #3872b7; border-radius:4px 9px 9px 4px; font-size:14px; line-height:22px; }
+    .msgr-reply-draft .msgr-more { width:44px; height:44px; font-size:21px; }
+    .msgr-msg-row .msgr-quote { border-left:3px solid #6797cd; }
+    .msgr-chat-window button:focus-visible { outline:2px solid #488bde; outline-offset:1px; }
+    @media (pointer:coarse) {
+      .msgr-msg-row .msgr-bubble,.msgr-msg-row .msgr-sticker { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+      .msgr-msg-row .msgr-more:not(:focus) {
+        position:absolute; width:1px; height:1px; min-width:0; min-height:0;
+        clip-path:inset(50%); overflow:hidden; padding:0;
+      }
+    }
+    @media (max-width:700px) {
+      .msgr-modal-box.msgr-action-dialog {
+        inset:auto 0 6px 0; width:calc(100% - 12px);
+        bottom:calc(max(6px,env(safe-area-inset-bottom)) + max(0px,100% - var(--crm-vvh,100dvh) - var(--crm-vvt,0px)));
+        margin:0 auto; max-height:calc(var(--crm-vvh,100dvh) - 28px - env(safe-area-inset-bottom));
+      }
+      .msgr-action-dialog::before { content:""; display:block; width:36px; height:4px; border-radius:4px; background:#dbe1ea; margin:0 auto 4px; flex:none; }
+      .msgr-conv-list { max-height:var(--crm-vvh,100dvh); padding:0 4px; }
+      .msgr-conv-item { padding:10px; gap:11px; border-radius:14px; }
+      .msgr-conv-name { font-size:16px; }
+      .msgr-conv-preview { font-size:14px; }
+      .msgr-search-wrap { margin:2px 12px 8px; }
+      .msgr-search-wrap input { border:0; border-radius:16px; font-size:16px; }
+      .msgr-folders { padding:0 12px 8px; gap:5px; }
+      .msgr-folder-pill { border-radius:22px; min-height:36px; padding:6px 14px; }
+      .msgr-new-btn { border-radius:50%; }
+      .msgr-chat-head { padding-top:calc(8px + env(safe-area-inset-top)); }
+      .msgr-chat-window .msgr-thread { overscroll-behavior:contain; background:#e9f0f7; }
+      .msgr-msg-row { min-width:0; margin-bottom:2px; flex:none; }
+      .msgr-msg-row .msgr-bubble { box-sizing:border-box; min-width:0; max-width:88%; padding:8px 12px; overflow-wrap:anywhere; }
+      .msgr-msg-row.own .msgr-bubble { background:#23548f; }
+      .msgr-msg-row .msgr-att-file { min-width:0; }
+      .msgr-msg-row .msgr-voice { min-width:min(210px,60vw); }
+      .msgr-vwave { overflow:hidden; min-width:24px; }
+      .msgr-chat-main .msgr-composer { display:flex; flex-wrap:nowrap; align-items:flex-end; padding:7px 6px calc(7px + env(safe-area-inset-bottom)); gap:2px; }
+      .msgr-composer .msgr-tools { gap:0; }
+      .msgr-composer textarea { flex:1; min-height:44px; height:44px; border:none; padding:10px 12px; }
+      .msgr-composer .msgr-attach-btn { border:none; background:none; }
+      .msgr-composer .msgr-attach-btn svg { width:21px; height:21px; }
+      .msgr-composer #msgr-send-btn:disabled { opacity:.48; }
+      .msgr-composer:not(.has-draft) #msgr-send-btn,
+      .msgr-composer.has-draft #msgr-rec-btn:not(.rec) { display:none; }
+      .msgr-chat-window .msgr-quote { font-size:13px; }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      .msgr-action-dialog[open],.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel { animation:none; transition:none; }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -847,7 +933,7 @@ async function openChatWindow(rootPage, convId) {
       '<div class="msgr-chat-head" id="msgr-chat-head">' +
         convAvatar(conv, 40) +
         '<div class="msgr-chat-head-info"><div class="msgr-chat-title">' + esc(conv.title) + statusText(conv) + '</div>' +
-        '<div class="msgr-chat-sub" id="msgr-chat-sub">' + (conv.is_group ? (conv.members.length + ' участников') : '') + '</div></div>' +
+        '<div class="msgr-chat-sub" id="msgr-chat-sub">' + (conv.is_group ? participantCount(conv.members.length) : '') + '</div></div>' +
         crmCallButtons(conv.others.map(function (m) { return m.user_id; }), conv.is_group ? conv.title : '', conv.others.reduce(function (o, m) { o[m.user_id] = userLabel(m.user); return o; }, {}), conv.id) +
         '<button type="button" class="msgr-chat-close" id="msgr-chat-close" aria-label="Закрыть переписку">&times;</button>' +
       '</div>' +
@@ -884,6 +970,10 @@ async function openChatWindow(rootPage, convId) {
   const textarea = win.querySelector('#msgr-input');
   win.querySelector('.msgr-reply-draft button').onclick = function () { setReply(win, null); };
   const sendBtn = win.querySelector('#msgr-send-btn');
+  if (!canCompose(lease)) {
+    win.querySelectorAll('.msgr-composer button, .msgr-composer textarea').forEach(function (el) { el.disabled = true; });
+    textarea.placeholder = 'Только чтение';
+  }
   sendBtn.addEventListener('click', function () { sendMessage(rootPage, win, convId); });
   const touch = window.matchMedia('(pointer: coarse)').matches;
   textarea.addEventListener('keydown', function (e) {
@@ -902,6 +992,7 @@ async function openChatWindow(rootPage, convId) {
     lease.cleanup.push(function () { window.visualViewport.removeEventListener('resize', keep); });
   }
   textarea.addEventListener('input', function () {
+    textarea.closest('.msgr-composer').classList.toggle('has-draft', !!textarea.value.trim());
     textarea.style.height = '';
     textarea.style.height = (textarea.scrollHeight + 2) + 'px';
   });
@@ -909,7 +1000,8 @@ async function openChatWindow(rootPage, convId) {
   if (!touch) textarea.focus();
 
   win.querySelector('#msgr-stk-btn').addEventListener('click', function (e) { e.stopPropagation(); toggleStickers(rootPage, win, convId); });
-  attachRecorder(rootPage, win, convId);
+  if (canCompose(lease)) attachRecorder(rootPage, win, convId, lease);
+  else win.querySelector('#msgr-rec-btn').remove();
 
   const fileInput = win.querySelector('#msgr-file-input');
   win.querySelector('#msgr-attach-btn').addEventListener('click', function () { fileInput.click(); });
@@ -986,7 +1078,7 @@ function installMsgrThread(rootPage, win, convId) {
       const original = lease.nodes.get(id)?.node;
       if (!lease.current() || !original) return;
       original.scrollIntoView({ block: 'center' });
-      original.querySelector('[data-actions]')?.focus({ preventScroll: true });
+      if (!window.matchMedia('(pointer:coarse)').matches) original.querySelector('[data-actions]')?.focus({ preventScroll: true });
       original.classList.add('msgr-message-highlight');
       setTimeout(function () { original.classList.remove('msgr-message-highlight'); }, 1400);
     }
@@ -996,6 +1088,7 @@ function installMsgrThread(rootPage, win, convId) {
     } else jump();
   });
   lease.thread = thread; lease.more = more; lease.notice = notice;
+  bindMessageHold(lease);
   return lease;
 }
 function loadAndRenderMessages(win, convId, mode) {
@@ -1052,6 +1145,9 @@ function loadAndRenderMessages(win, convId, mode) {
       if (e.status === 401 || e.status === 403 || e.status === 404) {
         msgrThreadCache.delete(convId);
         lease.blocked = true;
+        lease.cancelRecording?.();
+        lease.win.querySelectorAll('dialog[open]').forEach(function (dialog) { dialog.close(); });
+        setReply(lease.win, null);
         if (state.player && lease.win.contains(state.player.el)) {
           state.player.a.pause(); state.player = null;
         }
@@ -1088,6 +1184,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
   }, 0);
 
   const byId = new Map(msgs.map(function (m) { return [String(m.id), m]; }));
+  const actions = !canCompose(lease) ? '' : '<button type="button" class="msgr-more" data-actions aria-label="Действия с сообщением">⋯</button>';
   function messageHtml(m) {
     const own = m.author_id === me;
     const meta = messageMeta(m.message);
@@ -1100,7 +1197,6 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
           ? '<button type="button" class="msgr-quote" data-quote="' + meta.reply + '">Загрузить исходное сообщение</button>'
           : '<div class="msgr-quote">Исходное сообщение недоступно</div>')) : '');
     const author = (showAuthor && !own ? '<span class="msgr-author">' + esc(userLabel(m.author)) + '</span>' : '') + attributions;
-    const actions = '<button type="button" class="msgr-more" data-actions aria-label="Действия с сообщением">⋯</button>';
     const vn = noteInfo(meta.text);
     if (vn && m.attachment && vn.kind === 'circle') {
       return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-sticker">' +
@@ -1141,6 +1237,9 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
     '</div>';
   }
   lease.byId = byId;
+  if (lease.win.__replyTo && !byId.has(String(lease.win.__replyTo.id))) setReply(lease.win, null);
+  const menu = lease.win.querySelector('.msgr-action-dialog[open]');
+  if (menu && !byId.has(menu.dataset.messageId)) menu.close();
   lease.nodes.forEach(function (entry, id) {
     if (byId.has(id)) return;
     if (state.player && entry.node.contains(state.player.el)) { state.player.a.pause(); state.player = null; }
@@ -1221,13 +1320,17 @@ function quoteLabel(message) {
 }
 
 function setReply(win, message) {
+  const thread = win.querySelector('#msgr-thread');
+  const pinned = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
   win.__replyTo = message;
   const draft = win.querySelector('.msgr-reply-draft');
   draft.hidden = !message;
   draft.querySelector('span').textContent = message ? 'Ответ · ' + quoteLabel(message) : '';
+  if (pinned) thread.scrollTop = thread.scrollHeight;
 }
 
 async function createChatMessage(win, convId, text, attachmentId) {
+  if (state.thread?.win !== win || state.activeConvId !== convId || !canCompose(state.thread)) throw Error('Чат недоступен');
   const reply = win.__replyTo;
   if (!reply && /^(?:::reply:|::forward:|\u200b)/.test(text)) text = '\u200b' + text;
   await messengerRequest('send', {
@@ -1238,76 +1341,225 @@ async function createChatMessage(win, convId, text, attachmentId) {
   if (reply && win.__replyTo === reply) setReply(win, null);
 }
 
-function openMessageActions(win, message) {
+// One gesture recognizer per thread. Pointer capture is left to the WebView:
+// scrolling, pinch zoom and native link/voice controls keep their normal behavior.
+function bindMessageHold(lease) {
+  const thread = lease.thread;
+  let hold = null, suppress = null;
+  function cancel() {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  }
+  function show() {
+    if (!hold) return;
+    const { row } = hold;
+    cancel();
+    if (!lease.current() || lease.blocked || document.hidden || !thread.contains(row)) return;
+    const item = lease.byId.get(row.dataset.message);
+    if (!item || lease.win.querySelector('dialog[open]')) return;
+    suppress = { row, until: Date.now() + 850 };
+    openMessageActions(lease.win, item, true);
+  }
+  thread.addEventListener('pointerdown', function (e) {
+    cancel();
+    suppress = null;
+    if (e.pointerType === 'mouse' || !e.isPrimary || e.button !== 0 || !canCompose(lease)) return;
+    const target = e.target;
+    if (target.closest('a:not(.msgr-link), [data-actions], .msgr-vwave, input, video[controls]')) return;
+    const bubble = target.closest('.msgr-bubble, .msgr-sticker');
+    const row = bubble?.closest('[data-message]');
+    if (!row) return;
+    hold = { row, id:e.pointerId, x:e.clientX, y:e.clientY, timer:setTimeout(show, 430) };
+  }, { passive:true });
+  thread.addEventListener('pointermove', function (e) {
+    if (hold && (hold.id !== e.pointerId || Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10)) cancel();
+  }, { passive:true });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave', 'scroll']) {
+    thread.addEventListener(name, cancel, { passive:true });
+  }
+  thread.addEventListener('contextmenu', function (e) {
+    const row = e.target.closest('[data-message]');
+    if (!row || e.target.closest('a:not(.msgr-link)')) return;
+    if (hold?.row === row || (suppress?.row === row && Date.now() < suppress.until)) {
+      e.preventDefault();
+      if (hold?.row === row) show();
+    }
+  });
+  thread.addEventListener('click', function (e) {
+    if (suppress && Date.now() < suppress.until && suppress.row.contains(e.target) && e.detail) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      suppress = null;
+    }
+  }, true);
+  document.addEventListener('visibilitychange', cancel);
+  lease.cleanup.push(function () {
+    cancel();
+    document.removeEventListener('visibilitychange', cancel);
+    lease.win.querySelector('.msgr-action-dialog[open]')?.close();
+  });
+}
+
+function canCompose(lease) {
+  return !!lease && !lease.blocked && lease.current() && !state.currentUser.crmReadOnly &&
+    ctx.api.auth?.role !== 'crm_readonly';
+}
+
+function openMessageActions(win, message, held) {
+  const lease = state.thread;
+  const id = String(message.id);
+  if (!canCompose(lease) || lease.win !== win || win.querySelector('.msgr-action-dialog[open]')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'msgr-modal-box msgr-action-dialog';
+  dialog.dataset.messageId = id;
   dialog.setAttribute('aria-label', 'Действия с сообщением');
-  dialog.innerHTML = '<header class="msgr-modal-head">Сообщение</header>' +
-    '<form class="msgr-modal-body" hidden><label>Чат назначения<select required></select></label>' +
-    '<div role="status"></div></form>' +
-    '<div class="msgr-modal-foot"><button type="button" data-reply>Ответить</button>' +
-    '<button type="button" data-forward>Переслать</button><button type="button" data-close>Отмена</button></div>';
-  win.appendChild(dialog);
-  dialog.addEventListener('close', function () { dialog.remove(); });
-  const reply = dialog.querySelector('[data-reply]');
-  const forward = dialog.querySelector('[data-forward]');
+  const svg = function (path) {
+    return '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+  };
+  dialog.innerHTML =
+    '<header><div><b></b><small></small></div><button type="button" aria-label="Закрыть" data-close>' + svg('M6 6l12 12M18 6L6 18') + '</button></header>' +
+    '<div class="msgr-actions"><button type="button" data-reply>' + svg('M10 5 3 12l7 7v-4c5 0 8 1 11 5-1-8-5-11-11-11Z') + 'Ответить</button>' +
+    '<button type="button" data-forward>' + svg('m14 5 7 7-7 7v-4c-5 0-8 1-11 5 1-8 5-11 11-11Z') + 'Переслать</button></div>' +
+    '<form hidden><input type="search" aria-label="Поиск чата" placeholder="Поиск по чатам" autocomplete="off">' +
+    '<div class="msgr-targets"></div><button type="submit" disabled>Переслать</button></form><div role="status"></div>';
+  const header = dialog.querySelector('b');
+  header.textContent = userLabel(message.author);
+  dialog.querySelector('small').textContent = msgPreview(message.message) || (message.attachment ? attachmentName(message.attachment) : 'Сообщение');
   const close = dialog.querySelector('[data-close]');
   const form = dialog.querySelector('form');
-  const select = form.querySelector('select');
-  const status = form.querySelector('[role="status"]');
-  close.onclick = function () { dialog.close(); };
-  reply.onclick = function () {
-    dialog.close();
+  const search = form.querySelector('input');
+  const list = form.querySelector('.msgr-targets');
+  const submit = form.querySelector('button[type="submit"]');
+  const status = dialog.querySelector('[role="status"]');
+  let selected = null, busy = false, copyId;
+  function current() {
+    const item = lease.byId.get(id);
+    return dialog.open && canCompose(lease) && item && item.message === message.message &&
+      item.attachment?.id === message.attachment?.id && item.attachment?.url === message.attachment?.url;
+  }
+  const text = messageMeta(message.message).text;
+  if (text.trim() && !stickerPath(text) && !noteInfo(text) && navigator.clipboard?.writeText) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.innerHTML = svg('M8 9a1 1 0 0 1 1-1h11v13H8ZM4 16H3V3h12v1') + 'Скопировать';
+    copy.onclick = async function () {
+      if (!current()) { dismiss(); return; }
+      try {
+        await navigator.clipboard.writeText(text);
+        if (current()) { dismiss(); toastRec(win, 'Текст скопирован'); }
+      } catch (e) { status.textContent = 'Не удалось скопировать текст'; }
+    };
+    dialog.querySelector('.msgr-actions').appendChild(copy);
+  }
+  function dismiss() { if (!busy) dialog.close(); }
+  win.appendChild(dialog);
+  dialog.addEventListener('close', function () { dialog.remove(); });
+  dialog.addEventListener('cancel', function (e) { if (busy) e.preventDefault(); });
+  close.onclick = dismiss;
+  dialog.onclick = function (e) {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss();
+  };
+  dialog.querySelector('[data-reply]').onclick = function () {
+    if (!current()) { dismiss(); return; }
+    dismiss();
     setReply(win, message);
     win.querySelector('#msgr-input').focus();
   };
-  forward.onclick = function () {
-    dialog.querySelector('header').textContent = 'Переслать сообщение';
-    select.innerHTML = '<option value="">Выберите чат</option>' + state.conversations.map(function (conv) {
-      return '<option value="' + esc(conv.id) + '">' + esc(conv.title) + '</option>';
+  function renderTargets() {
+    selected = null;
+    submit.disabled = true;
+    submit.textContent = 'Переслать';
+    status.textContent = '';
+    const query = search.value.trim().toLowerCase();
+    const matches = state.conversations.filter(function (c) { return c.title.toLowerCase().includes(query); });
+    list.innerHTML = matches.map(function (c) {
+      return '<button type="button" data-dest="' + c.id + '" aria-pressed="false">' + convAvatar(c, 36) +
+        '<span>' + esc(c.title) + '</span>' + svg('m5 12 4 4L19 6') + '</button>';
     }).join('');
+    if (!matches.length) list.textContent = 'Чаты не найдены';
+  }
+  search.oninput = renderTargets;
+  list.onclick = function (e) {
+    const button = e.target.closest('[data-dest]');
+    if (!button || busy || !current()) return;
+    const dest = state.conversations.find(function (c) { return String(c.id) === button.dataset.dest; });
+    if (!dest) { renderTargets(); return; }
+    list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+    selected = dest;
+    status.textContent = '';
+    submit.disabled = false;
+    submit.textContent = 'Переслать в «' + dest.title + '»';
+  };
+  dialog.querySelector('[data-forward]').onclick = function () {
+    if (!current()) { dismiss(); return; }
+    header.textContent = 'Переслать сообщение';
+    dialog.querySelector('.msgr-actions').hidden = true;
     form.hidden = false;
-    reply.hidden = true;
-    forward.onclick = function () { form.requestSubmit(); };
-    select.focus();
+    renderTargets();
+    if (!window.matchMedia('(pointer:coarse)').matches) search.focus();
   };
   form.onsubmit = async function (event) {
     event.preventDefault();
-    if (forward.disabled) return;
-    const dest = state.conversations.find(function (conv) { return String(conv.id) === select.value; });
-    if (!dest) { status.textContent = 'Чат недоступен'; return; }
-    forward.disabled = select.disabled = close.disabled = true;
+    if (busy || !selected || !current()) return;
+    const dest = selected;
+    const valid = function () {
+      return current() && state.conversations.some(function (c) { return c.id === dest.id && c.title === dest.title; });
+    };
+    if (!valid()) { renderTargets(); status.textContent = 'Выберите чат заново'; return; }
+    busy = submit.disabled = search.disabled = close.disabled = true;
     status.textContent = 'Пересылаю…';
     const meta = messageMeta(message.message);
     const source = (meta.forward || userLabel(message.author)).replace(/[\r\n]+/g, ' ').slice(0, 160);
-    let attachmentId;
     try {
-      if (message.attachment) {
-        const response = await fetch(message.attachment.url, { credentials: 'include' });
-        if (!response.ok) throw new Error('Вложение недоступно');
+      // Re-read the same visible source page, including membership validation.
+      // Never send a quoted chat ID, a private attachment URL or the source file ID.
+      const snapshot = await messengerRequest('read', { conversationId: message.conversation_id, limit: lease.limit });
+      const fresh = snapshot.messages?.find(function (m) { return String(m.id) === id; });
+      if (!valid() || !fresh || fresh.message !== message.message || fresh.attachment?.id !== message.attachment?.id ||
+        fresh.attachment?.url !== message.attachment?.url) throw Error('stale');
+      if (fresh.attachment && !copyId) {
+        const link = document.createElement('a');
+        link.href = fresh.attachment.url;
+        if (!fresh.attachment.url || link.origin !== location.origin) throw Error('attachment');
+        const response = await fetch(link.href, { credentials: 'same-origin', redirect: 'error' });
+        if (!response.ok) throw Error('attachment');
         const content = await response.blob();
-        const blob = new Blob([content], { type: message.attachment.mimetype || content.type });
-        blob.name = attachmentName(message.attachment);
+        if (!valid()) throw Error('stale');
+        const blob = new Blob([content], { type: fresh.attachment.mimetype || content.type });
+        blob.name = attachmentName(fresh.attachment);
         const copy = await uploadFile(blob);
-        if (!copy || !copy.id) throw new Error('Не удалось загрузить вложение');
-        attachmentId = copy.id;
+        if (!copy?.id || copy.id === fresh.attachment.id) throw Error('attachment');
+        copyId = copy.id;
       }
+      if (!valid()) throw Error('stale');
       await messengerRequest('send', {
         conversationId: dest.id,
         message: '::forward:' + source + '\n' + meta.text,
-        attachmentId
+        attachmentId: copyId
       });
     } catch (e) {
-      status.textContent = 'Не удалось переслать сообщение';
-      forward.disabled = select.disabled = close.disabled = false;
+      if (!current()) { dialog.close(); return; }
+      status.textContent = 'Не удалось переслать. Проверьте доступ и повторите.';
+      busy = submit.disabled = search.disabled = close.disabled = false;
       return;
     }
     dialog.close();
+    if (!lease.current()) return;
     toastRec(win, 'Сообщение переслано');
     if (state.activeConvId === dest.id) await loadAndRenderMessages(win, dest.id);
-    await refreshLoop(root);
+    await refreshLoop(root).catch(function () {});
   };
-  dialog.addEventListener('cancel', function (e) { if (forward.disabled) e.preventDefault(); });
+  // A mobile WebView can deliver the release click to whichever action
+  // appeared under the finger. Require a *new* pointerdown for that tap.
+  if (held) {
+    dialog.addEventListener('pointerdown', function () { held = false; }, true);
+    dialog.addEventListener('click', function (e) {
+      if (held && e.detail) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+  }
   dialog.showModal();
 }
 
@@ -1432,7 +1684,7 @@ async function sendSticker(rootPage, win, convId, path) {
     await loadAndRenderMessages(win, convId);
     await reloadMyConversations();
     renderConvList(rootPage, currentSearchValue(rootPage));
-  } catch (e) { /* нет прав / сеть */ }
+  } catch (e) { toastRec(win, 'Не удалось отправить стикер'); }
 }
 
 // ===== Голосовые и кружочки (как в Telegram) =====
@@ -1508,13 +1760,18 @@ function recMime(video) {
   for (let i = 0; i < c.length; i++) if (window.MediaRecorder.isTypeSupported(c[i])) return c[i];
   return '';
 }
-function attachRecorder(rootPage, win, convId) {
+function attachRecorder(rootPage, win, convId, lease) {
   const btn = win.querySelector('#msgr-rec-btn'), composer = win.querySelector('.msgr-composer');
   if (!navigator.mediaDevices || recMime(false) === null) { btn.remove(); return; }
   // десктоп: две кнопки (голосовое / кружок), клик — запись, на панели «Отменить» / «Отправить», Enter / Esc;
   // телефон: одна кнопка как в Telegram — удерживать для записи, увести влево — отмена, нажатие — сменить голосовое/кружок
   const touch = window.matchMedia('(pointer: coarse)').matches;
-  let mode = 'voice', R = null;
+  let mode = 'voice', R = null, holdT = null;
+  lease.cancelRecording = function () {
+    clearTimeout(holdT); holdT = null;
+    if (R) { R.cancel = true; finish(); }
+  };
+  lease.cleanup.push(lease.cancelRecording);
   if (!touch) {
     btn.innerHTML = REC_ICONS.mic; btn.title = 'Записать голосовое';
     const cb = document.createElement('button');
@@ -1529,8 +1786,9 @@ function attachRecorder(rootPage, win, convId) {
       btn.title = (mode === 'voice' ? 'Голосовое' : 'Кружок') + ': удерживайте, чтобы записать. Нажмите — ' + (mode === 'voice' ? 'кружок' : 'голосовое');
     };
     icon();
-    let holdT = null, downX = 0;
+    let downX = 0;
     btn.addEventListener('pointerdown', function (e) {
+      if (!e.isPrimary || holdT || R || !canCompose(lease)) return;
       e.preventDefault(); downX = e.clientX;
       try { btn.setPointerCapture(e.pointerId); } catch (x) { /* */ }
       holdT = setTimeout(function () { holdT = null; start(); }, 220);
@@ -1540,7 +1798,7 @@ function attachRecorder(rootPage, win, convId) {
       if (holdT) { clearTimeout(holdT); holdT = null; mode = mode === 'voice' ? 'circle' : 'voice'; try { localStorage.setItem('msgr-rec-mode', mode); } catch (x) { /* */ } icon(); return; }
       if (R) finish();
     });
-    btn.addEventListener('pointercancel', function () { if (R) { R.cancel = true; finish(); } });
+    btn.addEventListener('pointercancel', lease.cancelRecording);
   }
   const onKey = function (e) {
     if (!R) { document.removeEventListener('keydown', onKey, true); return; }
@@ -1549,6 +1807,7 @@ function attachRecorder(rootPage, win, convId) {
   };
 
   async function start() {
+    if (!canCompose(lease) || R) return;
     const video = mode === 'circle';
     R = { cancel: false, chunks: [], peaks: [], text: '', video: video, released: false };
     const my = R;
@@ -1569,13 +1828,18 @@ function attachRecorder(rootPage, win, convId) {
     }
     try {
       my.stream = await navigator.mediaDevices.getUserMedia(video ? { audio: true, video: { width: 480, height: 480, facingMode: 'user' } } : { audio: true });
-    } catch (x) { cleanup(my); my.ui.remove(); toastRec(win, video ? 'Нет доступа к камере или микрофону' : 'Нет доступа к микрофону'); R = null; return; }
+    } catch (x) { if (R !== my) return; cleanup(my); my.ui.remove(); toastRec(win, video ? 'Нет доступа к камере или микрофону' : 'Нет доступа к микрофону'); R = null; return; }
     if (R !== my) { cleanup(my); return; }            // отпустили, пока браузер спрашивал разрешение
     if (video) my.ui.querySelector('video').srcObject = my.stream;
     const mime = recMime(video);
-    my.rec = new window.MediaRecorder(my.stream, mime ? { mimeType: mime } : undefined);   // конструкторы — через window: в песочнице блоков их нет
-    my.rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) my.chunks.push(ev.data); };
-    my.rec.start(250);
+    try {
+      my.rec = new window.MediaRecorder(my.stream, mime ? { mimeType: mime } : undefined);
+      my.rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) my.chunks.push(ev.data); };
+      my.rec.start(250);
+    } catch (x) {
+      R = null; cleanup(my); my.ui.remove();
+      toastRec(win, 'Не удалось начать запись'); return;
+    }
     my.t0 = Date.now();
     try {   // волна для плеера
       my.actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1610,7 +1874,7 @@ function attachRecorder(rootPage, win, convId) {
     clearInterval(my.tick); clearInterval(my.peakT);
     if (my.stream) my.stream.getTracks().forEach(function (t) { t.stop(); });
     if (my.actx) my.actx.close().catch(function () {});
-    btn.classList.remove('rec');
+    if (!R || R === my) { btn.classList.remove('rec'); document.removeEventListener('keydown', onKey, true); }
   }
   function finish() {
     const my = R; R = null;
@@ -1624,6 +1888,7 @@ function attachRecorder(rootPage, win, convId) {
       my.ui.classList.add('sending');
       my.ui.querySelector('.msgr-rec-t').textContent = 'Отправляю…';
       await wait;
+      if (!canCompose(lease)) { my.ui.remove(); return; }
       const type = (my.rec.mimeType || (my.video ? 'video/webm' : 'audio/webm')).split(';')[0];
       const blob = new Blob(my.chunks, { type: type });
       blob.name = (my.video ? 'circle-' : 'voice-') + Date.now() + (/mp4/.test(type) ? '.mp4' : '.webm');
@@ -1647,7 +1912,7 @@ function attachRecorder(rootPage, win, convId) {
   }
 }
 function toastRec(win, t) {
-  const d = document.createElement('div'); d.className = 'msgr-rec-toast'; d.textContent = t;
+  const d = document.createElement('div'); d.setAttribute('role', 'status'); d.className = 'msgr-rec-toast'; d.textContent = t;
   win.querySelector('.msgr-chat-main').appendChild(d); setTimeout(function () { d.remove(); }, 2500);
 }
 
@@ -1664,7 +1929,7 @@ function renderHero(win, conv) {
   if (conv.is_group) {
     hero.innerHTML = '<div class="msgr-hero-ava">' + convAvatar(conv, 84) + '<span class="msgr-hero-cam" id="msgr-hero-cam" title="Сменить фото группы">' + HERO_ICONS.cam + '</span></div>' +
       '<div class="msgr-hero-title" id="msgr-hero-title"><span>' + esc(conv.title) + '</span><button class="msgr-hero-edit" id="msgr-hero-edit" title="Переименовать">' + HERO_ICONS.pen + '</button></div>' +
-      '<div class="msgr-hero-sub">' + conv.members.length + ' участников</div>';
+      '<div class="msgr-hero-sub">' + participantCount(conv.members.length) + '</div>';
     hero.querySelector('#msgr-hero-edit').addEventListener('click', function (e) { e.stopPropagation(); renameGroup(win, conv); });
     hero.querySelector('#msgr-hero-cam').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -1733,42 +1998,52 @@ async function refreshConvUi(win, convId) {
 async function sendFile(rootPage, win, convId, file) {
   const sendBtn = win.querySelector('#msgr-send-btn');
   const attachBtn = win.querySelector('#msgr-attach-btn');
+  if (attachBtn.disabled || sendBtn.disabled || !canCompose(state.thread) || state.thread.win !== win) return;
+  const textarea = win.querySelector('#msgr-input');
+  const original = textarea.value;
+  const reply = win.__replyTo;
   attachBtn.disabled = true; sendBtn.disabled = true;
   try {
     const att = await uploadFile(file);
-    if (!att || !att.id) return;
-    const textarea = win.querySelector('#msgr-input');
-    const caption = textarea.value.trim();
-    await createChatMessage(win, convId, caption, att.id);
-    textarea.value = ''; textarea.style.height = '';
+    if (!att?.id || win.__replyTo !== reply) throw Error('Вложение не отправлено');
+    await createChatMessage(win, convId, original.trim(), att.id);
+    clearSentDraft(textarea, original);
     await loadAndRenderMessages(win, convId);
-    await reloadMyConversations();
-    renderConvList(rootPage, currentSearchValue(rootPage));
+    await refreshLoop(rootPage).catch(function () {});
   } catch (e) {
     toastRec(win, 'Не удалось отправить файл');
   } finally {
-    attachBtn.disabled = false; sendBtn.disabled = false;
+    if (canCompose(state.thread) && state.thread.win === win) attachBtn.disabled = sendBtn.disabled = false;
   }
+}
+
+function clearSentDraft(textarea, original) {
+  if (textarea.value !== original) return;
+  textarea.value = '';
+  textarea.style.height = '';
+  textarea.closest('.msgr-composer').classList.remove('has-draft');
 }
 
 async function sendMessage(rootPage, win, convId) {
   const textarea = win.querySelector('#msgr-input');
-  const text = textarea.value.trim();
+  const original = textarea.value;
+  const text = original.trim();
   if (!text) return;
   const sendBtn = win.querySelector('#msgr-send-btn');
   if (sendBtn.disabled) return;
   sendBtn.disabled = true;
   try {
     await createChatMessage(win, convId, text);
-    textarea.value = '';
-    textarea.style.height = '';
+    clearSentDraft(textarea, original);
     await loadAndRenderMessages(win, convId);
-    await reloadMyConversations();
-    renderConvList(rootPage, currentSearchValue(rootPage));
+    await refreshLoop(rootPage).catch(function () {});
   } catch (e) {
+    if (textarea.value === original) toastRec(win, 'Не удалось отправить. Попробуйте ещё раз.');
   } finally {
-    sendBtn.disabled = false;
-    textarea.focus();
+    if (canCompose(state.thread) && state.thread.win === win) {
+      sendBtn.disabled = false;
+      if (!win.querySelector('dialog[open]')) textarea.focus();
+    }
   }
 }
 
@@ -1898,7 +2173,7 @@ function openAddMemberModal(convId) {
           const titleEl = win.querySelector('.msgr-chat-title');
           const subEl = win.querySelector('#msgr-chat-sub');
           if (titleEl) titleEl.textContent = updated.title;
-          if (subEl) subEl.textContent = updated.is_group ? (updated.members.length + ' участников') : '';
+          if (subEl) subEl.textContent = updated.is_group ? participantCount(updated.members.length) : '';
         }
         renderInfoPanel(win, convId, 'members');
       }

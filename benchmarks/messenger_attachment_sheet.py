@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 # Use the exact same fixture, with no external API or user records.
 fixture = (ROOT/'benchmarks/mobile_message_actions.py').read_text().split('FIXTURE = r"""',1)[1].split('"""',1)[0]
-BASELINE='1579362da608306a7fb68c21ffd331da359c1609'
+BASELINE='1579362da608'
 URL='https://crm.invalid/admin/msgspage01'
 def script(ref):
     def source(name):

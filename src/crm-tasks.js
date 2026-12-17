@@ -691,10 +691,7 @@ async function tkRenderCard(m, t) {
     + (t.description ? '<section class="tk-card-section"><h3>Описание</h3><div class="tk-desc">' + tkEsc(t.description) + '</div></section>' : '')
     + (t.result ? '<section class="tk-card-section"><h3>Результат</h3><div class="tk-desc" style="background:#e5f1ea;">' + tkEsc(t.result) + '</div></section>' : '')
     + '</div>'
-    + '<div class="tk-tl"><div class="tk-tl-h" data-tk-timeline-title><b>Обсуждение</b></div>'
-    + '<div class="tk-thread" data-evs tabindex="0" role="region" aria-label="Переписка по задаче" aria-busy="true">Загрузка переписки и истории…</div>'
-    + '<div class="tk-comment"><textarea placeholder="Написать сообщение…" aria-label="Сообщение" data-cmt></textarea><input type="file" data-cmt-file style="display:none;"><button class="tk-btn" data-cmt-attach title="Приложить файл" aria-label="Приложить файл">📎</button><button class="tk-btn pri" data-cmt-send title="Отправить (Ctrl/⌘ + Enter)" aria-label="Отправить сообщение">➤</button></div>'
-    + '<div data-cmt-fname class="tk-hint tk-comment-file" aria-live="polite"></div></div></div>';
+    + '<section class="tk-tl"></section></div>';
   const contractLink = box.querySelector('[data-tk-linked-contract]');
   const contractId = Number(t.contract_id);
   if (contractLink && Number.isSafeInteger(contractId) && contractId > 0) {
@@ -710,7 +707,25 @@ async function tkRenderCard(m, t) {
   if (mo) mo.addEventListener('click', function() { box.querySelector('[data-more-menu]').classList.toggle('on'); });
   const eo = box.querySelector('[data-emp-open]');
   if (eo) eo.addEventListener('click', function() { m.remove(); tkOpenEmp(Number(eo.getAttribute('data-emp-open'))); });
-  const thread = box.querySelector('[data-evs]');
+  const members = [
+    {id:t.executor_id, name:tkWho(t.executor_id,t.executor_name)},
+    {id:tkChecker(t), name:tkWho(tkChecker(t),t.controller_name || t.author_name)},
+    {id:t.author_id, name:tkWho(t.author_id,t.author_name)},
+    ...tkObservers(t).map(u => ({id:u.id, name:tkWho(u.id,u.nickname)}))
+  ].filter(u => u.name !== '—');
+  const readOnly = tk.me.crmReadOnly || tk.me.roles?.some(role => ['crm_readonly','company_director_readonly'].includes(role.name));
+  const canWrite = !readOnly && (tkIsAdmin() || members.some(u => u.id && Number(u.id) === Number(tk.me.id)));
+  const chat = window.crmCardChat(box.querySelector('.tk-tl'), {
+    title:'Переписка по задаче', members, me:tk.me.id, limit:16000,
+    onCount:n => { box.querySelector('[data-pane="chat"]').textContent = 'Переписка' + (n ? ' (' + n + ')' : ''); },
+    fetchFile:window.crmCardFile,
+    send:canWrite ? async (text,file) => {
+      const fileId = file ? await tkUpload(file) : null;
+      await tkParticipantAction(t, 'comment', {text, fileId});
+      await refreshThread();
+    } : null
+  });
+  const thread = box.querySelector('[data-cc-thread]');
   const panes = box.querySelectorAll('[data-pane]');
   const selectPane = function(pane) {
     box.setAttribute('data-task-pane', pane);
@@ -719,56 +734,22 @@ async function tkRenderCard(m, t) {
   };
   panes.forEach(function(button) { button.addEventListener('click', function() { selectPane(button.getAttribute('data-pane')); }); });
   selectPane(box.getAttribute('data-task-pane') || 'details');
-  const fin = box.querySelector('[data-cmt-file]'), ta = box.querySelector('[data-cmt]'), send = box.querySelector('[data-cmt-send]');
-  box.querySelector('[data-cmt-attach]').addEventListener('click', function() { fin.click(); });
-  fin.addEventListener('change', function() { box.querySelector('[data-cmt-fname]').textContent = fin.files[0] ? 'Файл: ' + fin.files[0].name : ''; });
-  ta.addEventListener('keydown', function(e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send.click(); });
-  send.addEventListener('click', async function(e) {
-    const txt = ta.value.trim();
-    if (!txt && !fin.files[0]) { ta.focus(); return; }
-    e.target.disabled = true;
+  let revision = 0;
+  async function refreshThread() {
+    const current = ++revision;
     try {
-      const fid = fin.files[0] ? await tkUpload(fin.files[0]) : null;
-      await tkParticipantAction(t, 'comment', { text: txt, fileId: fid });
-      await tkRenderCard(m, t);
-      if (m.isConnected) box.querySelector('[data-cmt]').focus({ preventScroll: true });
-    } catch (err) { tkToast('Не удалось отправить'); e.target.disabled = false; }
-  });
-  let evs = [];
-  try { evs = tkRows(await ctx.api.resource('crm_task_events').list({ filter: { task_id: t.id }, sort: ['createdAt', 'id'], appends: ['file'], paginate: false })); } catch (e) {
-    thread.removeAttribute('aria-busy');
-    thread.textContent = 'Не удалось загрузить переписку и историю';
-    return;
+      const evs = tkRows(await ctx.api.resource('crm_task_events').list({
+        filter: {task_id:t.id}, sort: ['createdAt','id'], appends:['file'], paginate:false
+      }));
+      if (current !== revision || !thread.isConnected) return;
+      chat.update(evs.map(x => ({
+        id:x.author_id, author:tkWho(x.author_id,x.author_name), text:x.text, time:tkDateTime(x.createdAt),
+        system:x.kind !== 'comment' && !x.file,
+        file:x.file && {name:(x.file.title || 'файл') + (x.file.extname || ''), url:x.file.url, size:x.file.size, type:x.file.mimetype}
+      })));
+    } catch { if (current === revision) chat.failed(); }
   }
-  if (!thread.isConnected) return;
-  thread.removeAttribute('aria-busy');
-  const isMsg = function(x) { return x.kind === 'comment' || !!x.file; };
-  const nMsg = evs.filter(isMsg).length, nSys = evs.length - nMsg;
-  box.querySelector('[data-pane="chat"]').textContent = 'Переписка' + (nMsg ? ' (' + nMsg + ')' : '');
-  box.querySelector('[data-tk-timeline-title]').insertAdjacentHTML('beforeend',
-    '<span class="tk-hint" style="margin:0;">' + nMsg + ' ' + tkNoun(nMsg, 'сообщение', 'сообщения', 'сообщений') + '</span>'
-    + (nSys ? '<label class="tk-hint" style="margin:0 0 0 auto;cursor:pointer;"><input type="checkbox" data-show-sys> история изменений (' + nSys + ')</label>' : ''));
-  thread.innerHTML = evs.map(function(x) {
-    const who = tkWho(x.author_id, x.author_name), f = x.file;
-    const file = f ? '<button type="button" class="tk-msg-file" data-file="' + tkEsc(f.url) + '">📎 ' + tkEsc((f.title || 'файл') + (f.extname || '')) + '</button>' : '';
-    if (isMsg(x)) {
-      const own = Number(x.author_id) === Number(tk.me.id);
-      return '<div class="tk-msg' + (own ? ' own' : '') + '">' + (own ? '' : tkAva(who)) + '<div class="tk-msg-b">'
-        + (own ? '' : '<b class="tk-msg-author">' + tkEsc(who) + '</b>')
-        + '<div class="tk-msg-t">' + tkEsc(x.text) + '</div>' + file
-        + '<time class="tk-msg-time">' + tkDateTime(x.createdAt) + '</time></div></div>';
-    }
-    return '<div class="tk-msg sys" data-sys style="display:none;">' + tkDateTime(x.createdAt) + ' · ' + tkEsc(who) + ': <span class="tk-msg-t">' + tkEsc(x.text) + '</span></div>';
-  }).join('') + (nMsg ? '' : '<div class="tk-hint" style="padding:6px 0;">Сообщений пока нет — напишите первым.</div>');
-  thread.scrollTop = thread.scrollHeight;
-  const ss = box.querySelector('[data-show-sys]');
-  if (ss) ss.addEventListener('change', function() { box.querySelectorAll('[data-sys]').forEach(function(x) { x.style.display = ss.checked ? '' : 'none'; }); });
-  thread.querySelectorAll('[data-file]').forEach(function(a) {
-    a.addEventListener('click', async function() {
-      try { const res = await fetch(a.getAttribute('data-file'), { headers: { Authorization: 'Bearer ' + tkToken() } }); window.open(URL.createObjectURL(await res.blob()), '_blank'); }
-      catch (e) { tkToast('Не удалось открыть файл'); }
-    });
-  });
+  await refreshThread();
 }
 // действие по задаче: где нужен ввод — встроенная форма, без окон браузера
 function tkAction(m, t, a) {

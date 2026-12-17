@@ -24,6 +24,7 @@ const authToken = () => fixture.token;
 const ctx = {api: {
   auth:{get role(){return fixture.role;}},
   async request(req) {
+    if (req.url === 'auth:check') return {data:{data:{id:42,crmReadOnly:fixture.readOnly}}};
     if (req.url !== 'roles:check') throw new Error('Unexpected request in fixture');
     fixture.count++;
     const snapshot = fixture.acl;
@@ -118,7 +119,11 @@ def scenario(page):
         await reloadControls();
     }""")
     assert page.locator(CTA).count() == 2
-    page.evaluate("async()=>{fixture.token='fixture-ro';fixture.readOnly=true;await reloadControls()}")
+    page.evaluate("fixture.readOnly=true")
+    page.locator("#cm-create-quick-btn").click(timeout=3000)
+    page.locator(CTA).first.wait_for(state="detached", timeout=3000)
+    assert page.locator("#draft-modal-root").count() == 0
+    page.evaluate("async()=>{fixture.token='fixture-ro';await reloadControls()}")
     assert page.locator(CTA).count() == 0
     assert not errors, errors
 

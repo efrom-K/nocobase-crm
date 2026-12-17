@@ -5331,11 +5331,12 @@ async function cmCanCreateDraft() {
   const identity = cmDraftCreateIdentity();
   if (!identity || ctx.api.auth?.role === 'object_manager') return false;
   try {
-    const [response, user] = await Promise.all([
+    const [response, profile] = await Promise.all([
       ctx.api.request({ url: 'roles:check', skipNotify: true }),
-      getCurrentUser()
+      ctx.api.request({ url: 'auth:check', skipNotify: true })
     ]);
-    if (identity !== cmDraftCreateIdentity() || !user || user.crmReadOnly) return false;
+    const user = profile?.data?.data;
+    if (identity !== cmDraftCreateIdentity() || !user?.id || user.crmReadOnly) return false;
     const acl = response?.data?.data;
     if (!acl) return false; // Mutating controls must not fall back to allowed.
     if (acl.allowAll === true) return true;

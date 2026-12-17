@@ -5322,7 +5322,37 @@ async function publishDraftContract(id, root, nextStage, doneStageTitle) {
   setTimeout(function() { location.reload(); }, 400);
 }
 
+function cmDraftCreateIdentity() {
+  const token = authToken();
+  return token ? JSON.stringify([token, ctx.api.auth?.role || '']) : '';
+}
+
+async function cmCanCreateDraft() {
+  const identity = cmDraftCreateIdentity();
+  if (!identity || ctx.api.auth?.role === 'object_manager') return false;
+  try {
+    const [response, user] = await Promise.all([
+      ctx.api.request({ url: 'roles:check', skipNotify: true }),
+      getCurrentUser()
+    ]);
+    if (identity !== cmDraftCreateIdentity() || !user || user.crmReadOnly) return false;
+    const acl = response?.data?.data;
+    if (!acl) return false; // Mutating controls must not fall back to allowed.
+    if (acl.allowAll === true) return true;
+    const create = acl.actionAlias?.create || 'create';
+    if (Object.prototype.hasOwnProperty.call(acl.actions || {}, 'draft_contracts:' + create)) return true;
+    return !acl.resources?.includes('draft_contracts') && !!acl.strategy?.actions?.includes(create);
+  } catch (error) { return false; }
+}
+
 async function openDraftModal(id, isQuickHint) {
+  if (!id) {
+    const identity = cmDraftCreateIdentity();
+    if (!(await cmCanCreateDraft())) {
+      if (identity === cmDraftCreateIdentity()) cmRemoveDraftCreateButtons(window.__cmDraftCreateMount?.actions);
+      return;
+    }
+  }
   if (ctx.api.auth?.role === 'object_manager') return openManagerContract('draft_contracts', id);
   const overlay = document.createElement('div');
   overlay.id = 'draft-modal-root';
@@ -5675,12 +5705,16 @@ async function refreshDraftsList() {
   const listEl = panel.querySelector('#cm-drafts-list');
   try {
     const currentUser = await getCurrentUser();
-    const res = await ctx.api.resource('draft_contracts').list({ filter: { created_by_id: currentUser.id }, sort: ['-id'], pageSize: 100 });
+    const [res, canCreate] = await Promise.all([
+      ctx.api.resource('draft_contracts').list({ filter: { created_by_id: currentUser.id }, sort: ['-id'], pageSize: 100 }),
+      cmCanCreateDraft()
+    ]);
     const items = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
     const purgeTimes = await draftPurgeTimes(items).catch(function() { return new Map(); });
     setDraftsCount(items.length);
     listEl.innerHTML = items.length ? items.map(d => draftCardHtml(d, purgeTimes.get(String(d.id)))).join('')
-      : '<div style="color:#8a92a3;font-size:13px;">Черновиков нет — нажмите «+ Создать договор» или «+ Срочный договор»</div>';
+      : '<div style="color:#8a92a3;font-size:13px;">Черновиков нет'
+        + (canCreate ? ' — нажмите «+ Создать договор» или «+ Срочный договор»' : '') + '</div>';
     listEl.querySelectorAll('.cm-draft-card').forEach(function(card) {
       card.addEventListener('click', function(e) {
         if (e.target.closest('[data-draft-discard], [data-draft-extend]')) return;
@@ -5935,10 +5969,23 @@ async function openFormingContractModal(id) {
 window.openFormingContractModal = openFormingContractModal;
 window.openCompletedContractModal = openCompletedContractModal;
 
-function injectCreateContractButton() {
-  if (document.getElementById('cm-create-btn')) return;
+function cmRemoveDraftCreateButtons(actions) {
+  actions?.querySelectorAll('#cm-create-btn, #cm-create-quick-btn').forEach(button => button.remove());
+}
+async function injectCreateContractButton() {
   const actions = document.querySelector('.cm-reg-create');
-  if (!actions) { setTimeout(injectCreateContractButton, 300); return; }
+  const identity = cmDraftCreateIdentity();
+  const previous = window.__cmDraftCreateMount;
+  if (!actions || !identity) {
+    cmRemoveDraftCreateButtons(previous?.actions);
+    window.__cmDraftCreateMount = null;
+    return;
+  }
+  if (previous?.actions === actions && previous.identity === identity) return;
+  cmRemoveDraftCreateButtons(previous?.actions);
+  cmRemoveDraftCreateButtons(actions);
+  const mount = window.__cmDraftCreateMount = { actions, identity };
+  if (!(await cmCanCreateDraft()) || window.__cmDraftCreateMount !== mount || !actions.isConnected || cmDraftCreateIdentity() !== identity) return;
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -5959,7 +6006,6 @@ function injectCreateContractButton() {
   });
   actions.appendChild(quickBtn);
 }
-injectCreateContractButton();
 
 // таблицы реестра — по uid блока (раньше искали столбец «Номер договора»: скрыли или переставили его — карточки не открывались)
 const REGISTRY_TABLE_KIND = { ozazmpm4o4v: 'active', formtbl000001: 'forming', ipb7gfluldk: 'completed' };
@@ -5976,6 +6022,7 @@ function spaceThousands(table) {
   });
 }
 function markTables() {
+  injectCreateContractButton();
   document.querySelectorAll('table').forEach(table => {
     const isMain = !!registryKind(table);
     if (isMain) spaceThousands(table);

@@ -135,16 +135,19 @@ function gradientFor(id) {
   return AVATAR_GRADIENTS[n % AVATAR_GRADIENTS.length];
 }
 
-function fmtTime(iso) {
+// The CRM uses a fixed Russian 24-hour format. Do not construct an ICU date
+// formatter per row on an already busy WebView during first paint or polling.
+function fmtTime(iso, now = new Date()) {
   if (!iso) return '';
   const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (!Number.isFinite(d.getTime())) return '';
+  const sameDate = other => d.getDate() === other.getDate() && d.getMonth() === other.getMonth() && d.getFullYear() === other.getFullYear();
+  const pad = n => String(n).padStart(2, '0');
+  if (sameDate(now)) return pad(d.getHours()) + ':' + pad(d.getMinutes());
   const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return 'вчера';
-  const y = d.getFullYear() === now.getFullYear() ? '' : '.' + String(d.getFullYear()).slice(2);
-  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + y;
+  if (sameDate(yesterday)) return 'вчера';
+  const y = d.getFullYear() === now.getFullYear() ? '' : '.' + String(d.getFullYear()).slice(-2);
+  return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + y;
 }
 
 // статус собеседника в личном чате — серым после имени
@@ -362,7 +365,8 @@ function injectStyle() {
     .msgr-thread { flex:1; min-height:0; overflow-y:auto; padding:18px 18px 8px; display:flex; flex-direction:column; gap:3px;
       background: repeating-linear-gradient(135deg, #f3f5f9 0 40px, #f3f5f9 40px 80px); }
     .msgr-history-more { align-self:center; padding:6px 12px; border:1px solid #c3cad8; border-radius:8px; background:#fff; color:#1c2d58; cursor:pointer; }
-    .msgr-msg-row { display:flex; margin-bottom:4px; animation: msgrFadeIn .15s ease; }
+    .msgr-msg-row { display:flex; margin-bottom:4px; }
+    .msgr-msg-row.msgr-live-arrival { animation:msgrFadeIn .15s ease; }
     .msgr-msg-row.own { justify-content:flex-end; }
     @keyframes msgrFadeIn { from { opacity:0; transform:translateY(4px);} to { opacity:1; transform:translateY(0);} }
     .msgr-bubble { max-width:72%; padding:9px 13px; border-radius:16px; font-size:13.5px; line-height:1.42; word-wrap:break-word; white-space:pre-wrap; position:relative; box-shadow:0 1px 2px rgba(20,30,60,.06); }
@@ -650,8 +654,24 @@ function injectStyle() {
       .msgr-composer:is(.has-draft,.has-file) #msgr-rec-btn:not(.rec) { display:none; }
       .msgr-chat-window .msgr-quote { font-size:13px; }
     }
+    .msgr-sheet-selected { display:flex; align-items:center; gap:9px; margin:8px 8px 0; }
+    .msgr-sheet-selected img { border-radius:9px; object-fit:cover; }
+    .msgr-sheet-selected span { min-width:0; }
+    .msgr-sheet-selected small,.msgr-sheet-selected b { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+    .msgr-sheet-selected small { color:#5b6478; }
+    .msgr-attach-sheet header { touch-action:none; justify-content:space-between; padding-left:12px; }
+    .msgr-attach-sheet header strong { font-size:17px; }
+    .msgr-attach-sheet [data-close] { justify-content:center; font-size:24px; }
+    .msgr-attach-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:8px 0; }
+    .msgr-attach-sheet [data-pick] { display:flex; flex-direction:column; align-items:center; gap:5px; padding:9px 2px; min-width:0; text-align:center; }
+    .msgr-attach-sheet [data-pick] i { width:42px; height:42px; border-radius:50%; display:grid; place-items:center; background:#e9e3fc; color:#61419b; }
+    .msgr-attach-sheet [data-pick=camera] i { background:#e1f3eb; color:#287758; }
+    .msgr-attach-sheet [data-pick=files] i { background:#e0edfc; color:#315d99; }
+    .msgr-attach-sheet [data-pick] svg { width:23px; height:23px; color:inherit; }
+    .msgr-attach-sheet [data-pick] small { font-size:11px; line-height:1.2; color:#5b6478; white-space:normal; }
+    .msgr-attachment-draft img { width:36px; height:36px; border-radius:7px; object-fit:cover; flex:none; }
     @media (prefers-reduced-motion:reduce) {
-      .msgr-action-dialog[open],.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel,.msgr-info-panel,.msgr-head-options { animation:none; transition:none; }
+      .msgr-action-dialog[open],.msgr-msg-row.msgr-live-arrival,.msgr-msg-row,.msgr-chat-window,.msgr-modal-mask,.msgr-stk-panel,.msgr-info-panel,.msgr-head-options { animation:none; transition:none; }
     }
   `;
   document.head.appendChild(style);
@@ -1028,8 +1048,8 @@ async function openChatWindow(rootPage, convId) {
       '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
       '<div class="msgr-attachment-draft" hidden><span role="status"></span><button type="button" data-clear-file aria-label="Убрать вложение">×</button></div>' +
       '<div class="msgr-composer">' +
-        '<input type="file" id="msgr-file-input" style="display:none">' +
-        '<button class="msgr-attach-btn" id="msgr-attach-btn" title="Прикрепить файл"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>' +
+        '<input type="file" id="msgr-file-input" hidden><input type="file" id="msgr-photo-input" accept="image/*" hidden><input type="file" id="msgr-camera-input" accept="image/*" capture="environment" hidden>' +
+        '<button class="msgr-attach-btn" id="msgr-attach-btn" aria-haspopup="dialog" aria-expanded="false" title="Прикрепить файл"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg></button>' +
         '<textarea id="msgr-input" aria-label="Сообщение" placeholder="Написать сообщение…" rows="1"></textarea>' +
         '<div class="msgr-tools">' +
         '<button class="msgr-stk-btn" id="msgr-stk-btn" title="Стикеры"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z" fill="none"/><path d="M15 21v-4a2 2 0 0 1 2-2h4"/><path d="M8 13s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg></button>' +
@@ -1083,17 +1103,7 @@ async function openChatWindow(rootPage, convId) {
   if (canCompose(lease)) attachRecorder(rootPage, win, convId, lease);
   else win.querySelector('#msgr-rec-btn').remove();
 
-  const fileInput = win.querySelector('#msgr-file-input');
-  win.querySelector('#msgr-attach-btn').addEventListener('click', function () {
-    if (!canCompose(lease) || lease.sending) return;
-    lease.closeStickers?.();
-    fileInput.click(); // Keep the WebView picker inside the user's tap.
-  });
-  fileInput.addEventListener('change', function () {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
-    if (file && canCompose(lease) && !lease.sending) setPendingFile(lease, { file:file, id:null });
-  });
+  bindAttachmentSheet(lease);
   win.querySelector('[data-clear-file]').addEventListener('click', function () {
     if (!lease.sending) setPendingFile(lease, null);
   });
@@ -1491,6 +1501,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
 
   const byId = new Map(msgs.map(function (m) { return [String(m.id), m]; }));
   const actions = !canCompose(lease) ? '' : '<button type="button" class="msgr-more" data-actions aria-label="Действия с сообщением">⋯</button>';
+  const paintTime = new Date();
   function messageHtml(m) {
     const own = m.author_id === me;
     const meta = messageMeta(m.message);
@@ -1507,18 +1518,18 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
     if (vn && m.attachment && vn.kind === 'circle') {
       return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-sticker">' +
         author + circleHtml(m.attachment.url, vn) +
-        timeHtml(m, own) + '</div>' + actions + '</div>';
+        timeHtml(m, own, paintTime) + '</div>' + actions + '</div>';
     }
     if (vn && m.attachment) {
       return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-bubble">' +
         author + voiceHtml(m.attachment.url, vn) +
-        timeHtml(m, own) + '</div>' + actions + '</div>';
+        timeHtml(m, own, paintTime) + '</div>' + actions + '</div>';
     }
     const stk = stickerPath(meta.text);
     if (stk && !m.attachment) {
       return '<div class="msgr-msg-row' + (own ? ' own' : '') + '" data-message="' + esc(m.id) + '"><div class="msgr-sticker">' +
         author + stickerMedia(stk, true) +
-        timeHtml(m, own) + '</div>' + actions + '</div>';
+        timeHtml(m, own, paintTime) + '</div>' + actions + '</div>';
     }
     const att = m.attachment;
     let attHtml = '';
@@ -1538,7 +1549,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
         author +
         attHtml +
         (meta.text ? '<div' + (att ? ' style="margin-top:5px"' : '') + '>' + msgrLinkedText(meta.text) + '</div>' : '') +
-        timeHtml(m, own) +
+        timeHtml(m, own, paintTime) +
       '</div>' + actions +
     '</div>';
   }
@@ -1554,14 +1565,31 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
   thread.querySelectorAll(':scope > .msgr-empty').forEach(function (el) { el.remove(); });
   let before = null;
   const hydrated = [];
+  // On first paint there are no live players or retained row nodes. Parse one
+  // detached fragment, attach it once and wire its content in four scans total.
+  // Refreshes and pagination still reconcile individual rows, retaining identity.
+  const initialHtml = firstPaint && !lease.nodes.size && msgs.length ? msgs.map(messageHtml) : null;
+  if (initialHtml) {
+    const template = document.createElement('template');
+    template.innerHTML = initialHtml.join('');
+    Array.from(template.content.children).forEach(function (node, i) {
+      lease.nodes.set(String(msgs[i].id), {node, html:initialHtml[i]});
+    });
+    thread.appendChild(template.content);
+    hydrated.push(thread);
+  }
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i], id = String(m.id);
-    const html = messageHtml(m);
+    const html = initialHtml ? initialHtml[i] : messageHtml(m);
     let entry = lease.nodes.get(id);
     if (!entry || entry.html !== html) {
       const box = document.createElement('div');
       box.innerHTML = html;
       const node = box.firstElementChild;
+      // Only animate a new tail message. Initial/history batches would otherwise
+      // start dozens of simultaneous transforms under the opening window.
+      if (!entry && !firstPaint && mode !== 'older' && i === msgs.length - 1 && wasAtBottom)
+        node.classList.add('msgr-live-arrival');
       if (entry?.node.contains(state.player?.el)) {
         state.player.a.pause(); state.player = null;
       }
@@ -1599,10 +1627,10 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
 const TICK1 = '<svg width="15" height="11" viewBox="0 0 16 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3.2 3.2L11 2"/></svg>';
 const TICK2 = '<svg width="18" height="11" viewBox="0 0 19 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3.2 3.2L11 2"/><path d="M8.3 8.6l.6.6L15.2 2"/></svg>';
 // время сообщения + у своих ✓ (отправлено) / ✓✓ (прочитано), как в Telegram
-function timeHtml(m, own) {
-  if (!own) return '<span class="msgr-time">' + fmtTime(m.created_at) + '</span>';
+function timeHtml(m, own, now) {
+  if (!own) return '<span class="msgr-time">' + fmtTime(m.created_at, now) + '</span>';
   const ts = new Date(m.created_at).getTime();
-  return '<span class="msgr-time">' + fmtTime(m.created_at) + '<span class="msgr-ticks" data-ts="' + ts + '" title="Отправлено">' +
+  return '<span class="msgr-time">' + fmtTime(m.created_at, now) + '<span class="msgr-ticks" data-ts="' + ts + '" title="Отправлено">' +
     '<i class="t1">' + TICK1 + '</i><i class="t2">' + TICK2 + '</i></span></span>';
 }
 
@@ -2368,9 +2396,100 @@ async function refreshConvUi(win, convId) {
   renderHero(win, conv);
 }
 
+// Keep the conversation mounted when the sheet opens. File access is never requested
+// until the corresponding tile is activated. Each selection is only a local draft.
+function bindAttachmentSheet(lease) {
+  const { win } = lease;
+  const trigger = win.querySelector('#msgr-attach-btn');
+  const inputs = new Map([
+    ['photos', win.querySelector('#msgr-photo-input')], ['camera', win.querySelector('#msgr-camera-input')],
+    ['files', win.querySelector('#msgr-file-input')]
+  ]);
+  let dialog;
+  const allowed = () => canCompose(lease) && !lease.sending;
+  const svg = path => '<svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+  const graphic = {
+    photos:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M3 17l5-5 4 4 4-6 5 7 M8 9h.01',
+    camera:'M3 8h4l2-3h6l2 3h4v12H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+    files:'M5 3h9l5 5v13H5z M14 3v6h5 M8 14h8 M8 17h5'
+  };
+  const labels = [['photos','Фото','Из галереи'],['camera','Камера','Сделать снимок'],['files','Файл','Из документов']];
+  function create() {
+    const d = document.createElement('dialog');
+    d.className = 'msgr-modal-box msgr-action-dialog msgr-attach-sheet';
+    d.setAttribute('aria-label','Вложение');
+    d.innerHTML = '<header><strong>Вложение</strong><button type="button" aria-label="Закрыть" data-close>×</button></header>' +
+      '<div class="msgr-sheet-selected" hidden><img alt="" width="44" height="44" decoding="async"><span><small>В черновике</small><b></b></span></div>' +
+      '<div class="msgr-attach-tiles">' + labels.map(([key,title,detail]) =>
+        '<button type="button" data-pick="' + key + '"><i>' + svg(graphic[key]) + '</i><b>' + title + '</b><small>' + detail + '</small></button>').join('') + '</div>';
+    d.onclick = e => {
+      if (e.target.closest('[data-close]')) { d.close(); return; }
+      if (e.target === d) {
+        const r = d.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+        return;
+      }
+      const input = inputs.get(e.target.closest('[data-pick]')?.dataset.pick);
+      if (!input || !allowed()) return;
+      d.close();
+      input.click(); // Synchronous user gesture is required by Android WebView and Safari.
+    };
+    const header = d.querySelector('header');
+    let swipe = null;
+    header.onpointerdown = e => {
+      if (e.pointerType === 'mouse' || !e.isPrimary || e.target.closest('button')) return;
+      swipe = {id:e.pointerId, y:e.clientY}; header.setPointerCapture(e.pointerId);
+    };
+    header.onpointerup = e => {
+      if (swipe?.id === e.pointerId && e.clientY - swipe.y > 55) d.close();
+      swipe = null;
+    };
+    header.onlostpointercapture = () => { swipe = null; };
+    d.addEventListener('close', () => {
+      trigger.setAttribute('aria-expanded', String(d.open));
+      if (!d.open) d.querySelector('.msgr-sheet-selected img').removeAttribute('src');
+    });
+    win.appendChild(d); return d;
+  }
+  trigger.onclick = () => {
+    if (!allowed()) return;
+    lease.closeStickers?.();
+    if (!dialog) dialog = create();
+    if (dialog.open) return;
+    const selected = dialog.querySelector('.msgr-sheet-selected');
+    selected.hidden = !lease.draftPreview;
+    if (lease.draftPreview) {
+      selected.querySelector('img').src = lease.draftPreview;
+      selected.querySelector('b').textContent = lease.pendingFile.file.name;
+    }
+    trigger.focus({preventScroll:true}); // Do not restore the keyboard when the sheet closes.
+    dialog.showModal();
+    trigger.setAttribute('aria-expanded','true');
+  };
+  inputs.forEach(input => input.onchange = () => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file && allowed()) setPendingFile(lease, {file, id:null});
+  });
+  lease.cleanup.push(() => {
+    dialog?.remove();
+    if (lease.draftPreview) URL.revokeObjectURL(lease.draftPreview);
+    lease.draftPreview = null; lease.pendingFile = null;
+  });
+}
+
 function setPendingFile(lease, pending) {
+  if (lease.draftPreview) URL.revokeObjectURL(lease.draftPreview);
+  lease.draftPreview = null;
   lease.pendingFile = pending;
   const pane = lease.win.querySelector('.msgr-attachment-draft');
+  pane.querySelector('img')?.remove();
+  if (pending && /^image\/(jpeg|png|webp|gif|avif)$/i.test(pending.file.type) && pending.file.size <= 16 * 1024 * 1024) {
+    const preview = document.createElement('img');
+    preview.alt = ''; preview.width = preview.height = 36; preview.decoding = 'async';
+    lease.draftPreview = URL.createObjectURL(pending.file);
+    preview.src = lease.draftPreview; pane.prepend(preview);
+  }
   const label = pane.querySelector('span');
   label.textContent = pending ? pending.file.name + ' · ' + formatBytes(pending.file.size) : '';
   pane.hidden = !pending;

@@ -169,12 +169,17 @@ def run(browser, width, read_only=False):
             row(mid).locator('[data-actions]').click()
             return
         coords = point(mid)
+        if mode=='tap':
+            # Duration belongs to Chromium, not the lag between two Python/CDP
+            # requests (a busy runner could otherwise inadvertently long-press).
+            cdp.send('Input.synthesizeTapGesture',dict(**coords,gestureSourceType='touch',duration=45))
+            return
         cdp.send('Input.dispatchTouchEvent',dict(type='touchStart',touchPoints=[coords]))
         if mode=='cancel':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchCancel',touchPoints=[]))
         if mode=='scroll':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchMove',touchPoints=[{**coords,'y':coords['y']-70}]))
-        p.wait_for_timeout(45 if mode=='tap' else 495)
+        p.wait_for_timeout(495)
         if mode!='cancel':
             cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
         p.wait_for_timeout(55)

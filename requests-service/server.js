@@ -585,7 +585,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings');
+    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p === '/registry/requisites' && req.method === 'POST') {
       limit('registry-requisites:' + user.id, 60, 60000);
@@ -820,7 +820,24 @@ http.createServer(async (req, res) => {
         return (await response.json()).data;
       }), origin);
     }
-    if (p === '/task-action' && req.method === 'POST') return send(res, 200, await taskAction(user, await readJson(req)), origin);
+    if (p === '/task-action' && req.method === 'POST') {
+      const input = await readJson(req);
+      if (input?.action === 'series') limit('task-series:' + user.id, 12, 60000);
+      return send(res, 200, await taskAction(user, input, async (method, path, values) => {
+        const headers = {'Content-Type':'application/json', 'X-Authenticator':'basic', Authorization:'Bearer ' + token};
+        if (input.role) {
+          if (typeof input.role !== 'string' || !user.knowledgeAudiences.includes(input.role)) {
+            throw new ApiError(403, 'Обновите активную роль');
+          }
+          headers['X-Role'] = input.role;
+        }
+        const response = await fetch(NB_URL + '/api/' + path, { method, headers,
+          body:values && JSON.stringify(values), signal:AbortSignal.timeout(10000) });
+        if (!response.ok) throw new ApiError([400,401,403,422].includes(response.status) ? response.status : 502,
+          'CRM не разрешила изменить задачу');
+        return (await response.json()).data;
+      }), origin);
+    }
     if (p === '/acts' && req.method === 'GET') return send(res, 200, await acts(user), origin);
     if (p === '/create' && req.method === 'POST') return send(res, 200, await create(user, await readJson(req)), origin);
     if (p === '/act' && req.method === 'POST') return send(res, 200, await act(user, await readJson(req)), origin);

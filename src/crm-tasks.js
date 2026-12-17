@@ -74,6 +74,23 @@ function tkAva(n) {
   return '<span class="tk-ava" style="background:' + TK_AVA[h % TK_AVA.length] + ';">' + tkEsc(tkInitials(n).toUpperCase()) + '</span>';
 }
 function tkExecKey(t) { return t.executor_id ? 'u' + t.executor_id : t.executor_name ? 'n' + t.executor_name : ''; }
+function tkRoleReadOnly() {
+  return tk.me?.roles?.some(r => ['crm_readonly', 'company_director_readonly'].includes(r.name));
+}
+const TK_REPEAT = {no:'Разово', daily:'Каждый день', weekly:'Каждую неделю', biweekly:'Раз в две недели', monthly:'Каждый месяц', quarterly:'Каждый квартал'};
+function tkSeriesKey() {
+  // The JS block sandbox may not expose browser crypto. This key is for
+  // retry deduplication within an actor, not for authentication.
+  const bytes = new Uint8Array(16);
+  try { crypto.getRandomValues(bytes); }
+  catch (_) { for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256); }
+  const hex = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
+}
+function tkSeries(t) {
+  const match = /^crm:series:(daily|weekly|biweekly|monthly|quarterly):(\d{1,2}):(\d{1,2}):[a-f0-9-]{36}$/.exec(t.source || '');
+  return match ? TK_REPEAT[match[1]] + ' · ' + match[2] + ' из ' + match[3] : '';
+}
 function tkIsAdmin() { return !!(tk.me && tk.me.__isAdmin); }
 function tkIsDirector() { return !!(tk.me && tk.me.__isDirector); }
 function tkPill(s) { const x = TK_ST[s] || { l: s, c: '#5b6478' }; return '<span class="tk-pill" style="color:' + x.c + ';border-color:' + x.c + '55;background:' + x.c + '10;">' + tkEsc(x.l) + '</span>'; }
@@ -121,8 +138,14 @@ async function tkLoad() {
 async function tkParticipantAction(task, action, data) {
   const res = await fetch('/rqsvc/task-action', { method: 'POST',
     headers: { Authorization: 'Bearer ' + tkToken(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(Object.assign({ id: task.id, action: action }, data)) });
-  if (!res.ok) throw new Error('Не удалось сохранить изменение');
+    body: JSON.stringify(Object.assign({ id: task.id, action: action, role: ctx.api.auth?.role }, data)) });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const error = new Error('Не удалось сохранить изменение');
+    error.taskField = body?.field;
+    if (typeof body?.error === 'string') error.taskMessage = body.error;
+    throw error;
+  }
   return res.json();
 }
 function tkObservers(t) { return Array.isArray(t.observers) ? t.observers : []; }
@@ -323,6 +346,7 @@ function tkRowHtml(t) {
   return '<div class="tk-row" role="button" tabindex="0" data-open="' + t.id + '" style="--c:' + (t.urgency === 'asap' && open ? '#c23b3b' : (TK_ST[t.status] || {}).c || '#c3cad8') + ';">'
     + '<div style="min-width:0;"><div class="tk-row-title">' + (u && t.urgency !== 'normal' && open ? '<span class="tk-urg" style="color:' + u.c + ';">' + tkEsc(u.l) + ' · </span>' : '') + tkEsc(t.title || 'Без названия') + '</div>'
     + '<div class="tk-row-meta"><span>👤 ' + tkEsc(tkWho(t.executor_id, t.executor_name)) + '</span><span>📅 ' + tkDue(t) + '</span>'
+    + (tkSeries(t) ? '<span class="tk-tag">' + tkSeries(t) + '</span>' : '')
     + (t.status === 'done' && chk ? '<span>проверяет ' + tkEsc(tkWho(chk)) + '</span>' : '')
     + (t.object_name ? '<span class="tk-tag">' + tkEsc(t.object_name) + '</span>' : '') + (t.kind && t.kind !== 'Общая' ? '<span class="tk-tag">' + tkEsc(t.kind) + '</span>' : '') + '</div></div>'
     + '<div class="tk-row-side">' + tkPill(t.status) + (t.status === 'waiting' && t.wait_reason ? '<div class="tk-hint">ждём ' + tkEsc(t.wait_reason) + '</div>' : '') + '<div class="tk-hint">№' + t.id + '</div></div></div>';
@@ -427,7 +451,7 @@ async function tkDropSave(t, a, v) {
     tk.drop = null;
     await tkReload();
     tkToast('№' + t.id + ': ' + (TK_DONE_MSG[a] || 'сохранено').toLowerCase());
-  } catch (e) { tkToast('Не удалось сохранить'); tk.drop = null; tkRenderList(); }
+  } catch (e) { tkToast(e.taskMessage || 'Не удалось сохранить'); tk.drop = null; tkRenderList(); }
 }
 function tkDropSubmit() {
   const pd = tk.drop, f = document.querySelector('.kb-form [data-bf-in]');
@@ -504,6 +528,10 @@ function tkOpenNew(preset) {
     + '<div class="tk-f"><label>Кому <i>*</i></label>' + tkPersonPicker('data-n="executor"', 'Исполнитель', preset.executor || '', 'Выберите сотрудника') + '</div>'
     + '<div class="tk-f"><label>Срок</label><input type="date" data-n="due_date" min="2000-01-01" max="2099-12-31" value="' + tkAddWorkDays(TK_URG.normal.d) + '">'
     + '<div class="tk-quickdue"><button type="button" data-due="0">сегодня</button><button type="button" data-due="1">завтра</button><button type="button" data-due="7">через неделю</button><button type="button" data-due="">без срока</button></div></div>'
+    + (tkRoleReadOnly() ? '' : '<div class="tk-f"><label>Повтор</label><select data-n="repeat" aria-label="Повтор">'
+      + Object.keys(TK_REPEAT).map(k => '<option value="' + k + '">' + TK_REPEAT[k] + '</option>').join('') + '</select></div>'
+      + '<div class="tk-f" data-repeat-count hidden><label>Количество задач, включая первую</label><input data-n="count" aria-label="Количество задач" type="number" step="1" min="2" max="24" value="6"></div>'
+      + '<div class="tk-hint full" data-series-hint aria-live="polite" hidden></div>')
     + '<div class="tk-f full"><label>Подробности</label><textarea data-n="description" placeholder="Что именно нужно, где взять данные, что уже сделано"></textarea></div>'
     + '<div class="tk-f full"><label>Срочность</label><div class="tk-seg">' + Object.keys(TK_URG).map(function(k) { return '<button type="button" data-urg="' + k + '" style="--c:' + (k === 'normal' ? '#1c2d58' : TK_URG[k].c) + ';"' + (k === 'normal' ? ' class="on"' : '') + '>' + TK_URG[k].l + '</button>'; }).join('') + '</div></div>'
     + '<div class="tk-f"><label>Кто проверяет и закрывает</label>' + tkPersonPicker('data-n="controller"', 'Проверяющий', '', 'Я (' + tkWho(tk.me.id) + ')', true) + '</div>'
@@ -516,11 +544,24 @@ function tkOpenNew(preset) {
     + '<div class="tk-f" data-emp-f><label>Сотрудник, по которому задача</label><select data-n="employee_id"><option value="">—</option>' + d.emps.filter(function(e) { return e.status !== 'fired' || e.id === preset.employee_id; }).map(function(e) { return '<option value="' + e.id + '"' + (e.id === preset.employee_id ? ' selected' : '') + '>' + tkEsc(e.full_name) + '</option>'; }).join('') + '</select></div>'
     + '<div class="tk-f"><label>Файл</label><input type="file" data-n="file"></div>'
     + '</div></div>'
+    + '<div class="tk-hint" data-task-error role="alert" hidden></div>'
     + '<div class="tk-actions"><button class="tk-btn pri" data-save>Поставить задачу</button><button class="tk-btn link tk-x">Отмена</button></div></div>');
   const q = function(n) { return m.querySelector('[data-n="' + n + '"]'); };
   tkBindPeople(m);
   const observers = tkBindObservers(m);
   let urg = 'normal', dueTouched = false;
+  const repeat = q('repeat'), count = q('count'), save = m.querySelector('[data-save]');
+  let attempt = null;
+  function showRepeat() {
+    const many = repeat.value !== 'no';
+    m.querySelector('[data-repeat-count]').hidden = !many;
+    const hint = m.querySelector('[data-series-hint]');
+    hint.hidden = !many;
+    hint.textContent = 'Срок первой задачи указан выше. Все задачи появятся сразу, с отдельными статусами и перепиской. От 2 до 24 задач.';
+    save.textContent = many ? 'Создать серию' : 'Поставить задачу';
+    q('due_date').required = many;
+  }
+  if (repeat) repeat.addEventListener('change', showRepeat);
   q('due_date').addEventListener('change', function() { dueTouched = true; });
   m.querySelector('[data-adv]').addEventListener('click', function(e) {
     const b = m.querySelector('[data-adv-b]'), show = b.style.display === 'none';
@@ -562,37 +603,73 @@ function tkOpenNew(preset) {
       q('title').focus();
     });
   });
-  setTimeout(function() { q('title').focus(); }, 50);
+  q('title').focus();
   m.querySelector('[data-save]').addEventListener('click', async function(e) {
     const title = q('title').value.trim(), ex = tkPersonFromKey(tkPersonKey(q('executor')));
     if (!title) { tkToast('Напишите, что нужно сделать'); q('title').focus(); return; }
     if (!ex.id && !ex.name) { tkToast('Выберите, кому поручить'); q('executor').focus(); return; }
     const due = q('due_date').value;
     if (due && !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(due)) { tkToast('Проверьте срок'); q('due_date').focus(); return; }
+    const many = repeat && repeat.value !== 'no';
+    if (many && title.length > 255) { tkToast('Сократите название до 255 знаков'); q('title').focus(); return; }
+    if (many && (!due || !q('due_date').checkValidity())) { tkToast('Укажите срок первой задачи'); q('due_date').focus(); return; }
+    if (many && observers.size > 50) { tkToast('Укажите не больше 50 наблюдателей'); return; }
+    if (many && (!count.value || !count.checkValidity())) { tkToast('Укажите от 2 до 24 задач'); count.focus(); return; }
     const checker = q('controller'), checkerId = tkPersonKey(checker);
     if (checker.value.trim() && !checkerId) { tkToast('Выберите проверяющего из подсказок'); checker.focus(); return; }
     const observer = m.querySelector('[data-observer-person]');
     if (observer.value.trim()) { tkToast('Добавьте выбранного наблюдателя или очистите поле'); observer.focus(); return; }
     const ctl = tkPersonFromKey(checkerId).id || tk.me.id;
-    e.target.disabled = true;
-    try {
-      const fileId = q('file').files[0] ? await tkUpload(q('file').files[0]) : null;
-      const vals = { title: title, description: q('description').value.trim(), kind: q('kind').value, urgency: urg, due_date: due || null, status: 'new', due_moved: 0,
+    const error = m.querySelector('[data-task-error]');
+    error.hidden = true;
+    save.disabled = true;
+    const selectedFile = q('file').files[0];
+    const role = ctx.api.auth?.role, token = tkToken();
+    const vals = { title: title, description: q('description').value.trim(), kind: q('kind').value, urgency: urg, due_date: due || null, status: 'new', due_moved: 0,
         executor_id: ex.id, executor_name: ex.name, controller_id: ctl, controller_name: tkWho(ctl),
         author_id: tk.me.id, author_name: tkWho(tk.me.id), object_name: q('object_name').value || null,
         contract_id: Number(q('contract_id').value) || null, employee_id: q('kind').value === 'Кадры' ? (Number(q('employee_id').value) || null) : null, source: 'crm', observers: [...observers.keys()] };
-      const rec = tkRows(await ctx.api.resource('crm_tasks').create({ values: vals }))[0];
-      if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
-      await tkEvent(rec.id, 'create', 'Поставил задачу' + (fileId ? ', приложил файл' : ''), fileId);
-      tkNotify(vals.executor_id, 'Новая задача №' + rec.id, (urg === 'asap' ? 'Горит! ' : urg === 'urgent' ? 'Срочно: ' : '') + title + (due ? ' (срок ' + tkDate(due) + ')' : ''), rec.id);
-      if (ctl !== vals.executor_id) tkNotify(ctl, 'Задача №' + rec.id, 'Вы проверяете: ' + title, rec.id);
-      vals.observers.filter(function(id) { return id !== ctl && id !== vals.executor_id; }).forEach(function(id) { tkNotify(id, 'Задача №' + rec.id, 'Вы наблюдаете: ' + title, rec.id); });
+    try {
+      if (many) {
+        const payload = {repeat:repeat.value, count:Number(count.value), task:vals};
+        if (!attempt) {
+          const key = tkSeriesKey();
+          const fileId = selectedFile ? await tkUpload(selectedFile) : null;
+          attempt = {payload:{...payload, key, fileId}, role, token};
+          // Retry with the identical submission (including the original file).
+          m.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled:not([data-save]):not(.tk-x)')
+            .forEach(el => { el.disabled = true; el.setAttribute('data-series-locked',''); });
+        }
+        if (attempt.role !== ctx.api.auth?.role || attempt.token !== tkToken()) throw new Error('session changed');
+        save.textContent = 'Создаём серию…';
+        const result = await tkParticipantAction({}, 'series', attempt.payload);
+        if (!result.id || result.count !== payload.count) throw new Error('incomplete');
+        if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
+      } else {
+        const fileId = selectedFile ? await tkUpload(selectedFile) : null;
+        const rec = tkRows(await ctx.api.resource('crm_tasks').create({ values: vals }))[0];
+        if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
+        await tkEvent(rec.id, 'create', 'Поставил задачу' + (fileId ? ', приложил файл' : ''), fileId);
+        tkNotify(vals.executor_id, 'Новая задача №' + rec.id, (urg === 'asap' ? 'Горит! ' : urg === 'urgent' ? 'Срочно: ' : '') + title + (due ? ' (срок ' + tkDate(due) + ')' : ''), rec.id);
+        if (ctl !== vals.executor_id) tkNotify(ctl, 'Задача №' + rec.id, 'Вы проверяете: ' + title, rec.id);
+        vals.observers.filter(function(id) { return id !== ctl && id !== vals.executor_id; }).forEach(function(id) { tkNotify(id, 'Задача №' + rec.id, 'Вы наблюдаете: ' + title, rec.id); });
+      }
       m.remove();
-      tkToast('Задача поставлена: ' + ex.name);
+      tkToast(many ? 'Создано задач: ' + count.value : 'Задача поставлена: ' + ex.name);
       tk.view = Number(vals.executor_id) === tk.me.id ? 'mine' : 'given';
       tk.tab = 'list';
-      await tkReload();
-    } catch (err) { tkToast('Не удалось поставить задачу'); e.target.disabled = false; }
+      await tkReload().catch(() => tkToast('Задачи сохранены. Обновите список'));
+    } catch (err) {
+      save.disabled = false;
+      if (attempt && err.taskField === 'seriesInput') {
+        attempt = null;
+        m.querySelectorAll('[data-series-locked]').forEach(el => { el.disabled = false; el.removeAttribute('data-series-locked'); });
+        showRepeat();
+      }
+      if (attempt) save.textContent = 'Повторить отправку';
+      error.textContent = err.taskMessage || (attempt ? 'Серия могла сохраниться частично. Повторите отправку из этой формы.' : 'Не удалось поставить задачу');
+      error.hidden = false;
+    }
   });
 }
 
@@ -632,7 +709,10 @@ async function tkOpenCard(id) {
 // администратор может всё; если у исполнителя нет учётки — задачу ведёт проверяющий
 function tkNext(t) {
   const me = tk.me.id, adm = tkIsAdmin();
-  const chk = tkChecker(t) === me || Number(t.author_id) === me || adm;
+  const chk = tkChecker(t) === Number(me) || Number(t.author_id) === Number(me) || adm;
+  const activeRole = ctx.api.auth?.role;
+  const canReopen = !tkRoleReadOnly() && (tkChecker(t) === Number(me) || Number(t.author_id) === Number(me) ||
+    (adm && (!activeRole || ['admin','root'].includes(activeRole))));
   const ex = Number(t.executor_id) === me || adm || (!t.executor_id && chk);
   const exName = tkWho(t.executor_id, t.executor_name), chkName = tkWho(tkChecker(t));
   let title = '', text = '', main = [];
@@ -646,10 +726,10 @@ function tkNext(t) {
     title = 'Задача ждёт: ' + (t.wait_reason || '—');
     if (ex) { text = 'Когда дождётесь — продолжите работу.'; main = [['resume', 'Продолжить работу', 'pri'], ['done', 'Выполнена', 'ok']]; }
   } else if (t.status === 'done') {
-    if (chk) { title = 'Проверьте результат'; text = 'Если всё сделано — закройте задачу. Если нет — верните исполнителю.'; main = [['close', 'Принять и закрыть', 'ok'], ['reopen', 'Вернуть на доработку', 'warn']]; }
+    if (chk) { title = 'Проверьте результат'; text = 'Если всё сделано — закройте задачу. Если нет — верните исполнителю.'; main = [['close', 'Принять и закрыть', 'ok']]; if (canReopen) main.push(['reopen', 'Вернуть в работу', 'warn']); }
     else { title = 'Задача выполнена и ждёт проверки'; text = 'Проверяет ' + chkName + '.'; }
-  } else if (t.status === 'closed') { title = 'Задача закрыта'; if (chk) main = [['reopen', 'Возобновить', '']]; }
-  else if (t.status === 'cancelled') { title = 'Задача отменена'; if (chk) main = [['reopen', 'Возобновить', '']]; }
+  } else if (t.status === 'closed') { title = 'Задача закрыта'; if (canReopen) main = [['reopen', 'Вернуть в работу', 'pri']]; }
+  else if (t.status === 'cancelled') { title = 'Задача отменена'; if (canReopen) main = [['reopen', 'Вернуть в работу', 'pri']]; }
   if (t.status === 'done' && !chk && tkIsDirector()) main.push(['close', 'Принять и закрыть', 'ok']);
   const more = [];
   if (tkIsOpen(t) && tkIsDirector()) more.push(['close', 'Закрыть задачу', 'ok']);
@@ -682,6 +762,7 @@ async function tkRenderCard(m, t) {
     + (tkObservers(t).length ? '<div><div class="l">Наблюдатели</div>' + tkObservers(t).map(function(u) { return tkEsc(tkWho(u.id, u.nickname)); }).join(', ') + '</div>' : '')
     + '<div><div class="l">Поставил</div>' + tkEsc(tkWho(t.author_id, t.author_name)) + ' · ' + tkDateTime(t.createdAt) + '</div>'
     + '</div></section><section class="tk-card-section"><h3>Сведения о задаче</h3><div class="tk-meta">'
+    + (tkSeries(t) ? '<div><div class="l">Повтор</div>' + tkSeries(t) + '</div>' : '')
     + '<div><div class="l">Срок</div>' + tkDue(t) + (t.due_moved ? ' <span class="tk-hint">(переносили ' + t.due_moved + ' раз)</span>' : '') + '</div>'
     + (t.object_name ? '<div><div class="l">Объект</div>' + tkEsc(t.object_name) + '</div>' : '')
     + (t.contract_id ? '<div><div class="l">Договор</div><a class="tk-link" data-tk-linked-contract href="/admin/b5znz7yxpy3?open=active:' + t.contract_id + '">' + tkEsc('#' + t.contract_id) + '</a></div>' : '')
@@ -713,7 +794,7 @@ async function tkRenderCard(m, t) {
     {id:t.author_id, name:tkWho(t.author_id,t.author_name)},
     ...tkObservers(t).map(u => ({id:u.id, name:tkWho(u.id,u.nickname)}))
   ].filter(u => u.name !== '—');
-  const readOnly = tk.me.crmReadOnly || tk.me.roles?.some(role => ['crm_readonly','company_director_readonly'].includes(role.name));
+  const readOnly = tk.me.crmReadOnly || tkRoleReadOnly();
   const canWrite = !readOnly && (tkIsAdmin() || members.some(u => u.id && Number(u.id) === Number(tk.me.id)));
   const chat = window.crmCardChat(box.querySelector('.tk-tl'), {
     title:'Переписка по задаче', members, me:tk.me.id, limit:16000,
@@ -758,7 +839,7 @@ function tkAction(m, t, a) {
   const need = {
     wait: lbl('Чего ждём') + '<select data-in style="width:100%;margin-top:4px;">' + TK_WAIT.map(function(w) { return '<option>' + w + '</option>'; }).join('') + '</select>',
     done: lbl('Что сделано — коротко, увидит проверяющий') + '<textarea data-in style="width:100%;margin-top:4px;min-height:60px;"></textarea>',
-    reopen: lbl(t.status === 'done' ? 'Что нужно доделать' : 'Почему возобновляем') + '<textarea data-in style="width:100%;margin-top:4px;min-height:60px;"></textarea>',
+    reopen: lbl('Что нужно доделать или почему возвращаем в работу') + '<textarea data-in maxlength="2000" style="width:100%;margin-top:4px;min-height:60px;"></textarea>',
     cancel: lbl('Почему отменяем') + '<textarea data-in style="width:100%;margin-top:4px;min-height:50px;"></textarea>',
     due: lbl('Новый срок') + '<input type="date" data-in min="2000-01-01" max="2099-12-31" value="' + tkEsc(String(t.due_date || '').slice(0, 10)) + '" style="width:100%;margin-top:4px;">'
       + lbl('Почему переносим') + '<input type="text" data-in2 style="width:100%;margin-top:4px;">',
@@ -793,7 +874,12 @@ async function tkDo(t, a, v, v2, v3, v4) {
   if (a === 'resume') { upd = { status: 'in_work', wait_reason: null }; ev = 'Продолжил работу'; }
   if (a === 'done') { if (!v) return { err: 'Напишите, что сделано', field: 1 }; upd = { status: 'done', result: v, done_at: now, wait_reason: null }; ev = 'Выполнил: ' + v; notify = [[chk, 'Выполнена, проверьте: ' + t.title]]; }
   if (a === 'close') { upd = { status: 'closed', closed_at: now }; ev = 'Принял и закрыл'; notify = [[t.executor_id, 'Закрыта: ' + t.title]]; }
-  if (a === 'reopen') { if (!v) return { err: 'Напишите, что не так', field: 1 }; upd = { status: 'in_work', done_at: null, closed_at: null }; ev = 'Вернул в работу: ' + v; notify = [[t.executor_id, 'Вернули в работу: ' + v]]; }
+  if (a === 'reopen') {
+    if (!v || !v.trim() || v.length > 2000) return {err:'Укажите причину возврата (до 2000 знаков)', field:1};
+    Object.assign(t, await tkParticipantAction(t, a, {status:t.status, reason:v.trim()}));
+    if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
+    return null;
+  }
   if (a === 'cancel') { if (!v) return { err: 'Напишите причину', field: 1 }; upd = { status: 'cancelled', closed_at: now, result: v }; ev = 'Отменил: ' + v; notify = [[t.executor_id, 'Отменена: ' + t.title]]; }
   if (a === 'due') {
     const reason = v2;
@@ -848,7 +934,7 @@ async function tkApply(m, t, a, btn, observers) {
     const fresh = tk.data.tasks.find(function(x) { return x.id === t.id; }) || t;
     await tkRenderCard(m, fresh);
     tkToast(TK_DONE_MSG[a] || 'Сохранено');
-  } catch (e) { tkToast('Не удалось сохранить'); if (btn) btn.disabled = false; }
+  } catch (e) { tkToast(e.taskMessage || 'Не удалось сохранить'); if (btn) btn.disabled = false; }
 }
 
 // ---------- сотрудники — на странице «Персонал» ----------

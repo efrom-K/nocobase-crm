@@ -26,13 +26,21 @@ FIXTURE = r"""
     object_kind: 'Помещение', tenant_name: 'Synthetic Tenant '+(i+1), contract_number:'S-'+(i+1),
     date_signed:start, date_act:start, rent_amount:123, utility_amount:5, rent_basis:'fixed',
     utility_basis:'fixed', deposit_amount:12, area_sqm:70, inn:'synthetic', bank_account:'synthetic',
-    bik:'synthetic', contract_status:'3_ok', contract_members:i === 1 ? [] : Array.from({length:5}, (_,j) => ({id:j+1,nickname:'Synthetic participant '+j, fixturePayload:'a'.repeat(280)}))
+    bik:'synthetic', contract_status:i%3===0 ? '2_attention':'3_ok', status_reason:'Synthetic reason',
+    termination_date:i%5===0 ? localDate(tomorrow) : null, base_area_sqm:70, base_rent_amount:120,
+    base_utility_amount:5, rent_per_sqm:2, utility_per_sqm:0.11, base_rent_per_sqm:1.75, base_utility_per_sqm:0.12,
+    area_lines:i%6===0 ? [{area:35,rate:2,utility_rate:0.13},{area:35,rate:2.1,utility_rate:0.14}] : null,
+    contact_phone:'fixture (not needed)', comment:'fixture notes '.repeat(30),
+    internal_fixture:'not used by dashboard '.repeat(40),
+    contract_members:i === 1 ? [] : Array.from({length:5}, (_,j) => ({id:j+1,nickname:'Synthetic participant '+j, fixturePayload:'a'.repeat(280)}))
   }));
-  const periods = rows.map(r => ({
+  const end = localDate(new Date(now.getFullYear(), now.getMonth()+2, 0));
+  const periods = rows.filter(r=>r.id!==240).map(r => ({
     id:r.id, contract_type:'active', contract_ref_id:r.id, date_from:localDate(tomorrow),
-    date_to:null, rent_on:true, rent_value:135, rent_basis:'fixed', note:'Synthetic rate comment'
+    date_to:end, rent_on:true, amount:135, basis:'fixed', utility_on:true, utility_value:8,
+    utility_basis:'fixed', note:'Synthetic rate comment'
   }));
-  const cfg = window.fixture = {calls:[], finishes:[], exports:[], deny:null, fail:null, missingMembers:false, role};
+  const cfg = window.fixture = {calls:[], finishes:[], exports:[], pdfs:[], deny:null, fail:null, missingMembers:false, role};
   window.crmCanRequest = async (c) => cfg.deny !== c;
   window.crmShowDepartmentLinks = () => {};
   window.crmSettingsGear = () => '';
@@ -89,7 +97,11 @@ def fixture_page(browser, code, deep_link=False, **settings):
     page.evaluate("(settings)=>Object.assign(fixture,settings)", settings)
     # The unrelated common shell is stubbed above. Use the actual price
     # calculator, dashboard RunJS, event delegation, markup and DOM here.
-    block = ROOT.joinpath("src/_crm-plan.js").read_text() + "\n" + code
+    capture = """crmDashboardPdf = function(button, template, title, root, options) {
+      fixture.pdfs.push({template,title,sections:options.sections,meta:options.meta});
+    };"""
+    block = "\n".join((ROOT.joinpath("src/_crm-plan.js").read_text(),
+        ROOT.joinpath("src/_crm-dashboard-pdf.js").read_text(),capture,code))
     page.evaluate("""() => {
       performance.mark('fixture:start');
       const watch = new MutationObserver(() => {
@@ -118,6 +130,7 @@ def run_regressions(browser, current, baseline=None):
         rendered(old_page, "Объекты аренды")
         old_summary = old_page.locator(".dash-tiles").inner_text()
         old_page.get_by_role("button", name="Выгрузить в Excel").click()
+        old_page.wait_for_function("fixture.exports.length === 1")
         old_export = old_page.evaluate("fixture.exports[0]")
         old_page.get_by_role("button", name="Планирование").click()
         rendered(old_page, "Планирование")
@@ -194,6 +207,43 @@ def run_regressions(browser, current, baseline=None):
     assertion(not errors, errors)
     page.close()
 
+def overlap_case(browser, code):
+    page, errors = fixture_page(browser, code)
+    rendered(page, "Объекты аренды")
+    cold = read_counts(page)
+    def pdf():
+        count = page.evaluate("fixture.calls.length")
+        page.get_by_role("button", name="Скачать PDF").click()
+        value = page.evaluate("fixture.pdfs.at(-1)")
+        assertion(value and value["sections"], "empty PDF capture")
+        assertion(page.evaluate("fixture.calls.length") == count, "PDF added network requests")
+        return value
+
+    summary_pdf = pdf()
+    page.locator('[data-obj-card="Fixture Bulk"]').click()
+    rendered(page, "Fixture Bulk")
+    page.get_by_text("Цена: S-3", exact=False).first.wait_for()
+    page.get_by_text("Проверяем ответственных сотрудников…", exact=True).wait_for(state="hidden")
+    object_pdf = pdf()
+    page.get_by_role("button", name="← Все объекты").click()
+    page.get_by_role("button", name="Планирование").click()
+    rendered(page, "Планирование")
+    page.get_by_role("button", name="Выгрузить в Excel").wait_for()
+    page.get_by_role("button", name="Выгрузить в Excel").click()
+    page.wait_for_function("fixture.exports.length === 1")
+    plan_pdf = pdf()
+    data = page.evaluate("""() => ({
+      periodCalls:fixture.calls.filter(x=>x.phase==='periods').map(x=>x.ids),
+      plan:fixture.exports[0]
+    })""")
+    ids = [i for batch in data["periodCalls"] for i in batch]
+    assertion(set(ids) == set(range(1,241)), "request scope no longer covers exactly known contract IDs")
+    assertion(all(0 < len(batch) <= 100 for batch in data["periodCalls"]), "oversized batch")
+    assertion(not errors, errors)
+    page.close()
+    return {"startup_calls":cold["calls"],"startup_bytes":cold["bytes"],
+            "period_calls":len(data["periodCalls"]),"price_ids_requested":len(ids)}, (data["plan"],summary_pdf,object_pdf,plan_pdf)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
@@ -203,6 +253,16 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium"), args=["--no-sandbox"])
         run_regressions(browser, current, baseline)
+        new_overlap, new_capture = overlap_case(browser, current)
+        assertion(new_overlap["period_calls"] == 4 and new_overlap["price_ids_requested"] == 240,
+                  ("unexpected re-read",new_overlap))
+        overlap = {"candidate":new_overlap}
+        if baseline:
+            old_overlap, old_capture = overlap_case(browser, baseline)
+            assertion(new_capture == old_capture, "Planning Excel or Company PDF input changed")
+            assertion(new_overlap["startup_bytes"] < old_overlap["startup_bytes"], "projection did not shrink startup")
+            assertion(new_overlap["period_calls"] < old_overlap["period_calls"], "overlap did not suppress requests")
+            overlap["baseline"] = old_overlap
         result = {}
         for label, code in (("baseline", baseline),("candidate", current)):
             if not code:
@@ -227,7 +287,8 @@ def main():
                 assertion(not errors, errors)
                 page.close()
             result[label] = {k:statistics.median(s[k] for s in samples) for k in samples[0]}
-        print(json.dumps({"tests":"passed","synthetic_chromium_medians":result}, ensure_ascii=False))
+        print(json.dumps({"tests":"passed","company_object_to_plan_synthetic":overlap,
+                          "synthetic_chromium_medians":result}, ensure_ascii=False))
         browser.close()
 
 if __name__ == "__main__":

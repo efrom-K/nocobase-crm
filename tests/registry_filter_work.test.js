@@ -52,3 +52,33 @@ test('registry search drops pending work on tab, role, input reset or unmount', 
   input.isConnected=true;onInput({target:input});await run();
   assert.equal(refreshed,1);assert.equal(filterFields,7);
 });
+
+test('sidebar shares only same-scope in-flight focus; completed and object-change reads stay fresh', async () => {
+  const counts=[], dir=[], events={}, fetchResults=[];
+  const root={isConnected:true,innerHTML:'',querySelectorAll:()=>[]};
+  const doc={getElementById:()=>null,addEventListener(){},createElement:()=>({}),head:{appendChild(){}}};
+  const api={auth:{role:'first'},resource:()=>({list:()=>new Promise(resolve=>counts.push(resolve))})};
+  const window={innerWidth:1000,addEventListener:(k,fn)=>{events[k]=fn;},__crmObjects:{
+    list:()=>new Promise(resolve=>dir.push(resolve)),canCreate:async()=>false
+  }};
+  const scope={document:doc,window,location:{pathname:'/admin/b5znz7yxpy3',search:''},localStorage:{getItem:()=> 'synthetic'},setInterval(){},clearInterval(){},
+    crmCanRequest:async()=>true,ctx:{api,element:{querySelector:s=>s==='#obj-list-root'?root:null},render(){},model:{flowEngine:{getModel(){}}}}};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const resolveRead=(i,name)=>{
+    fetchResults.push(name); dir[i]([{name}]); counts[i]({data:[{object_name:name}]});
+  };
+  vm.runInNewContext(source('objects-sidebar.js'),scope);
+  await tick();
+  events.focus();events.focus();await tick();
+  assert.equal(counts.length,1);assert.equal(dir.length,1);
+  resolveRead(0,'First');await tick();assert.match(root.innerHTML,/First/);
+  events.focus();await tick();assert.equal(counts.length,2);
+  events['crm-objects-changed']();await tick();assert.equal(counts.length,3);
+  resolveRead(2,'Newer');await tick();resolveRead(1,'Older');await tick();
+  assert.match(root.innerHTML,/Newer/);assert.doesNotMatch(root.innerHTML,/Older/);
+  events.focus();await tick();assert.equal(counts.length,4);
+  api.auth.role='second';events.focus();await tick();assert.equal(counts.length,5);
+  resolveRead(4,'Other scope');await tick();resolveRead(3,'Stale scope');await tick();
+  assert.match(root.innerHTML,/Other scope/);assert.doesNotMatch(root.innerHTML,/Stale scope/);
+  assert.equal(fetchResults.length,5);
+});

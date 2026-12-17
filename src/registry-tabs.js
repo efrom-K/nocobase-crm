@@ -823,11 +823,25 @@ function paintExtraRows() {
     });
   }
 }
-async function xcGet(url, signal) {
-  const r = await fetch(url, { headers: colAuthHeaders(), signal: signal });
+async function xcGet(url, signal, legacyUrl, current) {
+  const options = { headers: colAuthHeaders(), signal: signal };
+  let r = await fetch(url, options);
+  // A backend without the date operator can use the previous read path.
+  // Never retry on access denial, across scopes, or after a stopped read.
+  if (legacyUrl && (r.status === 400 || r.status === 422) && current()) {
+    r = await fetch(legacyUrl, options);
+  }
   if (!r.ok) return null;
   const j = await r.json();
   return j && Array.isArray(j.data) ? j.data : null;
+}
+function xcPeriodUrl(type, today) {
+  const filter = { contract_type: type };
+  if (today) filter.$or = [
+    { date_to: { $dateNotBefore: today + 'T00:00:00.000Z' } },
+    { date_to: { $empty: true } }
+  ];
+  return '/api/contract_price_periods:list?paginate=false&sort=date_from&sort=id&filter=' + encodeURIComponent(JSON.stringify(filter));
 }
 const extraFreshAt = {};
 function refreshExtraRows(force) {
@@ -837,10 +851,17 @@ function refreshExtraRows(force) {
   return registryRuntime.read('periods:' + uid, async function(signal, current) {
     try {
       if (!(await crmCanRequest('contract_price_periods', 'list')) || !current()) return;
-      const filter = encodeURIComponent(JSON.stringify({ contract_type: type }));
-      const periods = await xcGet('/api/contract_price_periods:list?paginate=false&sort=date_from&sort=id&filter=' + filter, signal);
+      // Only a date predicate: the global pin candidates still span every
+      // accessible contract, including those absent from the native page.
+      const cutoff = xcToday();
+      const legacyUrl = xcPeriodUrl(type);
+      let periods = await xcGet(xcPeriodUrl(type, cutoff), signal, legacyUrl, current);
       if (!periods || !current()) return;
       const map = {}, today = xcToday();
+      if (today < cutoff) {
+        periods = await xcGet(legacyUrl, signal);
+        if (!periods || !current()) return;
+      }
       periods.forEach(function(p) {
         if (p.contract_type !== type || !p.contract_ref_id || String(p.date_to || '9999').slice(0, 10) < today) return;
         const x = map[p.contract_ref_id] || (map[p.contract_ref_id] = { periods: [] });

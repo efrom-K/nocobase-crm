@@ -55,6 +55,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   const read = db.prepare('SELECT id,record FROM payments WHERE id=?');
   const unpack = row => row && { ...JSON.parse(row.record), id: row.id };
   const isParticipant = (r, user) => r.authorId === user.id || r.subscribers?.includes(user.id) || Object.values(r.route).some(id => id === user.id);
+  const canDiscuss = (r, user) => !user.readOnly && (!user.isDirector || !!user.isAdmin || isParticipant(r,user));
   const canRead = (r, user) => (!user.readOnly || user.directorReadOnly) && (user.isAdmin || user.isCtl || user.isDirector || user.isPaymentManager
     || r.authorId === user.id || allowed(r,user).length > 0);
   const get = (id, user) => {
@@ -223,7 +224,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
   function discuss(user,id,input,observers) {
     return transaction(() => {
       const r = get(id,user);
-      if (user.readOnly || (user.isDirector && !user.isAdmin && !isParticipant(r,user))) throw new PaymentError(403,'Обсуждение доступно участникам заявки');
+      if (!canDiscuss(r,user)) throw new PaymentError(403,'Обсуждение доступно участникам заявки');
       const subscribers = new Set(r.subscribers || []);
       let event, recipients;
       if (input.action === 'message') {
@@ -257,7 +258,7 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
     const r = get(id,user);
     return { ...summary(r,user), contact:r.contact, phone:r.phone, email:r.email, comment:r.comment,
       history:r.history, subscribers:[...new Set(r.subscribers || [])], observerExclusions:user.isAdmin ? [r.authorId, ...Object.values(r.route), ...(r.subscribers || [])] : undefined,
-      readOnly:!!user.readOnly, canWatch:!!user.isAdmin && !user.readOnly, canManage:canManage(r,user), actsAsAdmin:actionRoles(r,user).some(([,person]) => person !== user.id), revision:r.history.length, awaiting:pending(r).map(([role, id]) => ({role,id})),
+      readOnly:!!user.readOnly, canDiscuss:canDiscuss(r,user), canWatch:!!user.isAdmin && !user.readOnly, canManage:canManage(r,user), actsAsAdmin:actionRoles(r,user).some(([,person]) => person !== user.id), revision:r.history.length, awaiting:pending(r).map(([role, id]) => ({role,id})),
       files:db.prepare('SELECT id,kind,name FROM payment_files WHERE payment_id=? ORDER BY id').all(id) };
   }
   function file(id,fileId,user) {

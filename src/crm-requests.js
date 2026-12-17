@@ -156,14 +156,15 @@ if (!document.getElementById('crm-req-style')) {
     .rq-meta .l { font-size:12px; color:#5b6478; }
     .rq-desc { white-space:pre-wrap; background:#f3f5f9; border-radius:6px; padding:10px 12px; margin-top:12px; font-size:13.5px; }
     .rq-actbox { margin-top:12px; padding:12px; border:1px solid #eef2f9; background:#eef2f9; border-radius:8px; }
-    .rq-tl { margin-top:18px; border-top:1px solid #dfe3ec; padding-top:12px; }
-    .rq-ev { display:flex; gap:10px; padding:7px 0; font-size:13px; }
-    .rq-ev-d { color:#5b6478; font-size:12px; white-space:nowrap; min-width:92px; }
-    .rq-ev.sys { color:#5b6478; }
-    .rq-pub { display:inline-block; background:#eef2f9; color:#2f4a8a; border-radius:4px; padding:0 5px; font-size:11px; line-height:16px; }
-    .rq-ev a { color:#1c2d58; cursor:pointer; }
-    .rq-comment { display:flex; gap:8px; margin-top:10px; align-items:flex-start; }
-    .rq-comment textarea { flex:1; min-height:38px; resize:vertical; }
+    .rq-modal.rq-conversation { padding:8px; overflow:hidden; }
+    .rq-conversation .rq-box { max-width:1240px; min-height:0; height:calc(100dvh - 16px); overflow:hidden; }
+    #rq-card { display:grid; height:100%; grid-template-rows:auto minmax(0,1fr); overflow-wrap:anywhere; }
+    @media(max-width:850px) {
+      .rq-modal.rq-conversation { padding:0; }
+      .rq-conversation .rq-box { height:100dvh; border-radius:0; }
+      #rq-card { grid-template-rows:auto auto minmax(0,1fr); }
+      #rq-card .rq-x { min-width:44px; min-height:44px; }
+    }
     /* доска */
     #crm-req .rq-view { display:flex; gap:2px; background:#f3f5f9; border-radius:6px; padding:2px; margin-left:auto; }
     #crm-req .rq-view button { border:none; background:transparent; padding:4px 12px; border-radius:5px; font:inherit; font-size:13px; cursor:pointer; color:#3a4256; }
@@ -214,9 +215,6 @@ if (!document.getElementById('crm-req-style')) {
       .rq-form, .rq-meta { grid-template-columns:minmax(0, 1fr); }
       .rq-f :is(select, input, textarea) { min-width:0; max-width:100%; }
       .rq-btn { flex:1 1 45%; padding:10px; }
-      .rq-comment { flex-wrap:wrap; }
-      .rq-comment textarea { flex:1 1 100%; min-height:60px; }
-      .rq-comment .rq-btn { flex:1 1 auto; }
     }
   `;
   document.head.appendChild(st);
@@ -703,7 +701,9 @@ async function rqOpenCard(id) {
   // не из своего списка — только руководителю (ссылка из уведомления не открывает заявку чужого объекта)
   if (!r && rqIsBoss()) { try { r = rqRows(await ctx.api.resource('object_requests').get({ filterByTk: id }))[0]; } catch (e) { r = null; } }
   if (!r) { rqToast('Заявка №' + id + ' не найдена или недоступна'); return; }
-  const m = rqModal('<div id="rq-card"></div>');
+  window.crmTaskStyles();
+  const m = rqModal('<div id="rq-card" data-tk-card role="dialog" aria-modal="true" aria-label="Карточка заявки"></div>');
+  m.classList.add('rq-conversation');
   m.__rqId = id;
   await rqRenderCard(m, r);
 }
@@ -719,7 +719,8 @@ async function rqRenderCard(m, r) {
   box.innerHTML = '<div class="rq-box-h"><div class="rq-box-t">№' + r.id + ' · ' + rqEsc(r.title) + '<div style="margin-top:6px;font-size:13px;font-weight:400;">' + rqFromTag(r) + rqPill(r.status)
     + (r.status === 'waiting' && r.wait_reason ? ' <span style="color:#5b6478;">ждём ' + rqEsc(r.wait_reason) + '</span>' : '')
     + (RQ_URG[r.urgency] && r.urgency !== 'normal' ? ' <span class="rq-pill" style="color:' + u.c + ';border-color:' + u.c + '55;">' + rqEsc(u.l) + '</span>' : '') + '</div></div><button class="rq-x">✕</button></div>'
-    + '<div class="rq-box-b"><div class="rq-meta">'
+    + '<div class="tk-card-switch" role="group" aria-label="Разделы заявки"><button type="button" data-rq-pane="details">Сведения</button><button type="button" data-rq-pane="chat">Переписка</button></div>'
+    + '<div class="tk-card-body"><div class="tk-card-data"><div class="rq-meta">'
     + '<div><div class="l">Объект</div>' + rqEsc(r.object_name) + '</div>'
     + '<div><div class="l">Договор / арендатор</div>' + (r.contract_id ? '<a href="/admin/b5znz7yxpy3?open=active:' + r.contract_id + '" style="color:#1c2d58;">' + rqEsc(r.tenant_label || '#' + r.contract_id) + '</a>'
       + (rqCanLink(r.object_name) ? ' · <a data-plink="' + r.contract_id + '" style="color:#1c2d58;cursor:pointer;">ссылка на портал</a>' : '') : '—') + '</div>'
@@ -746,53 +747,54 @@ async function rqRenderCard(m, r) {
       }).join('')
     + '<div class="rq-actions">' + rqCan(r).map(function(a) { return '<button class="rq-btn ' + a[2] + '" data-a="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>'
     + '<div id="rq-actbox"></div>'
-    + '<div class="rq-tl"><div style="font-weight:600;margin-bottom:4px;">Переписка и история</div>'
-    + '<div data-rq-history aria-busy="true">Загрузка переписки и истории…</div>'
-    + '<div class="rq-comment"><textarea placeholder="Комментарий…" id="rq-cmt"></textarea><input type="file" id="rq-cmt-file" style="display:none;"><button class="rq-btn" id="rq-cmt-attach" title="Приложить фото или файл">📎</button><button class="rq-btn pri" id="rq-cmt-send">Отправить</button></div>'
-    + '<div id="rq-cmt-fname" class="rq-hint"></div></div></div>';
+    + '</div><section class="tk-tl"></section></div>';
   box.querySelectorAll('[data-a]').forEach(function(b) { b.addEventListener('click', function() { rqAction(m, r, b.getAttribute('data-a')); }); });
   box.querySelectorAll('[data-plink]').forEach(function(a) { a.addEventListener('click', function() { rqPortalLink(Number(a.getAttribute('data-plink')), box.querySelector('#rq-actbox')); }); });
   box.querySelectorAll('[data-dec]').forEach(function(b) { b.addEventListener('click', function() { rqDecide(m, r, Number(b.getAttribute('data-dec')), !!b.getAttribute('data-yes')); }); });
-  const fin = box.querySelector('#rq-cmt-file');
-  box.querySelector('#rq-cmt-attach').addEventListener('click', function() { fin.click(); });
-  fin.addEventListener('change', function() { box.querySelector('#rq-cmt-fname').textContent = fin.files[0] ? 'Файл: ' + fin.files[0].name : ''; });
-  box.querySelector('#rq-cmt-send').addEventListener('click', async function(e) {
-    const t = box.querySelector('#rq-cmt').value.trim();
-    if (!t && !fin.files[0]) return;
-    e.target.disabled = true;
-    try {
-      const fid = fin.files[0] ? await rqUpload(fin.files[0]) : null;
-      await rqSvc('/act', { id: r.id, a: 'comment', v: t || 'Файл', file_id: fid });
-      await rqRenderCard(m, r);
-    } catch (err) { rqToast('Не удалось отправить'); e.target.disabled = false; }
-  });
-  const history = box.querySelector('[data-rq-history]');
-  let evs = [];
   // The sole object-manager profile grants history text, not attachment metadata.
   const roles = (rq.me?.roles || []).map(role => role.name);
   const allowAttachments = roles.length !== 1 || roles[0] !== 'object_manager';
   const eventParams = {filter: {request_id: r.id}, sort: ['createdAt'], paginate: false};
   if (allowAttachments) eventParams.appends = ['file'];
-  try { evs = rqRows(await ctx.api.resource('request_events').list(eventParams)); } catch (e) {
-    history.removeAttribute('aria-busy');
-    history.textContent = 'Не удалось загрузить переписку и историю';
-    return;
-  }
-  if (!history.isConnected) return;
-  history.removeAttribute('aria-busy');
-  history.innerHTML = evs.map(function(x) {
-    const f = x.file;
-    const pub = x.visibility === 'public';   // видно арендатору на портале; без автора — написал сам арендатор
-    return '<div class="rq-ev' + (x.kind === 'comment' ? '' : ' sys') + '"><div class="rq-ev-d">' + rqDateTime(x.createdAt) + '</div><div style="min-width:0;">' + (pub ? '<span class="rq-pub">видно арендатору</span> ' : '')
-      + '<b style="color:' + (pub && !x.author_id ? '#1c2d58' : '#3a4256') + ';">' + rqEsc(pub && !x.author_id ? 'Арендатор' : rqUser(x.author_id)) + ':</b> ' + rqEsc(x.text)
-      + (f ? ' <a data-file="' + rqEsc(f.url) + '" data-fname="' + rqEsc((f.title || 'файл') + (f.extname || '')) + '">📎 ' + rqEsc((f.title || 'файл') + (f.extname || '')) + '</a>' : '') + '</div></div>';
-  }).join('');
-  history.querySelectorAll('[data-file]').forEach(function(a) {
-    a.addEventListener('click', async function() {
-      try { const res = await fetch(a.getAttribute('data-file'), { headers: { Authorization: 'Bearer ' + rqToken() } }); window.open(URL.createObjectURL(await res.blob()), '_blank'); }
-      catch (e) { rqToast('Не удалось открыть файл'); }
-    });
+  const members = [r.responsible_id,r.author_id,r.dept_user_id,r.accept_user_id].filter(Boolean).map(id => ({id,name:rqUser(id)}));
+  if (rqFromTenant(r)) members.push({name:'Арендатор'});
+  const chat = window.crmCardChat(box.querySelector('.tk-tl'), {
+    title:'Переписка по заявке', members, me:rq.me.id, internal:true,
+    readOnlyText:rq.data.svcDown ? 'Сервис заявок недоступен' : '',
+    onCount:n => { box.querySelector('[data-rq-pane="chat"]').textContent = 'Переписка' + (n ? ' (' + n + ')' : ''); },
+    fetchFile:window.crmCardFile,
+    send:rqActs(r).includes('comment') && !rq.me.crmReadOnly ? async (text,file) => {
+      const fid = file ? await rqUpload(file) : null;
+      await rqSvc('/act', {id:r.id, a:'comment', v:text || 'Файл', file_id:fid});
+      await refreshThread();
+    } : null
   });
+  const history = box.querySelector('[data-cc-thread]');
+  const panes = box.querySelectorAll('[data-rq-pane]');
+  function selectPane(pane) {
+    box.setAttribute('data-task-pane',pane);
+    panes.forEach(button => button.setAttribute('aria-pressed',String(button.dataset.rqPane === pane)));
+    history.scrollTop = history.scrollHeight;
+  }
+  panes.forEach(button => { button.onclick = () => selectPane(button.dataset.rqPane); });
+  selectPane(box.getAttribute('data-task-pane') || 'details');
+  let revision = 0;
+  async function refreshThread() {
+    const current = ++revision;
+    try {
+      const evs = rqRows(await ctx.api.resource('request_events').list(eventParams));
+      if (current !== revision || !history.isConnected) return;
+      chat.update(evs.map(x => {
+        const f = allowAttachments && x.file, pub = x.visibility === 'public';
+        return {
+          id:x.author_id, author:pub && !x.author_id ? 'Арендатор' : rqUser(x.author_id),
+          text:x.text, time:rqDateTime(x.createdAt), public:pub, system:x.kind !== 'comment' && !f && !pub,
+          file:f && {name:(f.title || 'файл') + (f.extname || ''), url:f.url, size:f.size, type:f.mimetype}
+        };
+      }));
+    } catch { if (current === revision) chat.failed(); }
+  }
+  await refreshThread();
 }
 // личная ссылка арендатора на портал заявок: даёт управляющий объекта или руководитель; новая отменяет прежнюю
 function rqCanLink(objName) { const o = rqObj(objName); return rqIsBoss() || !!(o && (Number(o.manager_user_id) === rq.me.id || Number(o.senior_user_id) === rq.me.id)); }

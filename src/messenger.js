@@ -2711,13 +2711,27 @@ async function getOrCreateConversation(otherUserIds, groupName) {
 // background list read. The separate message/thread polling is unchanged.
 let msgrListTail = Promise.resolve();
 let msgrListQueued = 0;
+let msgrListWaiting = null;
 function reloadMyConversations() {
   const scope = msgrScope();
+  // Only join a read which has not started: a mutation must not be
+  // refreshed from a snapshot requested before that mutation completed.
+  if (msgrListWaiting?.scope === scope) {
+    return msgrListWaiting.done.catch(function (error) {
+      // Preserve the queued caller's own opportunity to refresh on failure.
+      if (!authToken() || scope !== msgrScope()) throw error;
+      return reloadMyConversations();
+    });
+  }
+  const job = { scope };
   msgrListQueued++;
   const done = msgrListTail.then(async function () {
+    if (msgrListWaiting === job) msgrListWaiting = null;
     if (!authToken() || scope !== msgrScope()) return;
     return loadMyConversations();
   }).finally(function () { msgrListQueued--; });
+  job.done = done;
+  msgrListWaiting = job;
   msgrListTail = done.catch(function () {});
   return done;
 }

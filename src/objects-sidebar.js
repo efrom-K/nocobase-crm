@@ -58,8 +58,7 @@ function esc(v) {
 // на вкладке «Черновики» своей таблицы нет — фильтр ставится на «Активные»
 function getActiveTable() { const t = window.__cmRegistryTableUid ? window.__cmRegistryTableUid(window.__activeRegistryTable) : window.__activeRegistryTable; return ['ozazmpm4o4v', 'formtbl000001', 'ipb7gfluldk'].indexOf(t) !== -1 ? t : 'ozazmpm4o4v'; }
 
-async function applyFilter(name, refresh = true) {
-  const uid = getActiveTable();
+async function applyFilter(name, refresh = true, uid = getActiveTable()) {
   const target = ctx.model.flowEngine.getModel(uid);
   if (!target || !target.resource) return;
   target.resource.removeFilterGroup('search');
@@ -105,13 +104,25 @@ async function refreshObjectTables(uids) {
     return target?.resource?.refresh();
   }));
 }
-let initialObjectLoad = true, objectLoadSequence = 0, objectRead = null;
+const sidebarPath = location.pathname;
+const sidebarDetails = ctx.element ? ctx.element.querySelector('#obj-filters') : document.getElementById('obj-filters');
+let objectLoadSequence = 0, objectRead = null, sidebarTimer = null, sidebarStarted = false,
+    initialFiltersDone = false, initialFilterRefreshPending = false, sidebarPaintedScope = null;
+function sidebarLive() { return !!root?.isConnected && location.pathname === sidebarPath; }
+function sidebarOpen() { return !sidebarDetails || sidebarDetails.open; }
 function load(reuse) {
-  if (!root || !root.isConnected) return Promise.resolve();
+  if (!sidebarLive() || !sidebarOpen()) return Promise.resolve();
+  clearTimeout(sidebarTimer); sidebarTimer = null;
+  sidebarStarted = true;
   const identity = sidebarIdentity();
+  if (sidebarPaintedScope !== null && sidebarPaintedScope !== identity) {
+    root.textContent = 'Загрузка…';
+    sidebarPaintedScope = null;
+  }
   // A focus event can share the same in-flight snapshot. Explicit reloads
   // (including object changes) still read after the action, not before it.
   if (reuse === true && objectRead?.identity === identity) return objectRead.promise;
+  syncAddObjectButton(identity);
   const job = { identity: identity };
   job.promise = readObjects(identity).finally(function() {
     if (objectRead === job) objectRead = null;
@@ -121,18 +132,19 @@ function load(reuse) {
 }
 async function readObjects(identity) {
   const sequence = ++objectLoadSequence;
+  const current = function() { return sidebarLive() && sidebarOpen() && sequence === objectLoadSequence && identity === sidebarIdentity(); };
   try {
     // число активных договоров считается вживую по rental_contracts (поле count в contract_objects больше не используется)
     const [directory, contracts] = await Promise.all([
       crmCanRequest('contract_objects', 'list').then(function(allowed) {
-        return allowed ? window.__crmObjects.list() : null;
+        return allowed && current() ? window.__crmObjects.list() : null;
       }),
       crmCanRequest('rental_contracts', 'list').then(function(allowed) {
-        return allowed ? ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'object_name'] }) : null;
+        return allowed && current() ? ctx.api.resource('rental_contracts').list({ paginate: false, fields: ['id', 'object_name'] }) : null;
       })
     ]);
-    if (!root.isConnected || sequence !== objectLoadSequence || identity !== sidebarIdentity()) return;
-    if (!directory && !contracts) { root.innerHTML = ''; return; }
+    if (!current()) return;
+    if (!directory && !contracts) { root.innerHTML = ''; sidebarPaintedScope = identity; return; }
     const rows = contracts?.data?.data || contracts?.data || [];
     const counts = Object.create(null);
     if (Array.isArray(rows)) rows.forEach(function(r) {
@@ -149,55 +161,100 @@ async function readObjects(identity) {
       return '<div class="obj-item" data-obj="' + esc(o.name) + '">'
         + '<span class="obj-name">' + esc(o.name) + '</span><span class="obj-count">' + esc(o.count) + '</span></div>';
     }).join('');
-    if (root) root.innerHTML = html;
+    root.innerHTML = html;
+    sidebarPaintedScope = identity;
     if (root) root.querySelectorAll('.obj-item').forEach(function(el) {
       el.addEventListener('click', function() { applyFilter(el.getAttribute('data-obj')); });
     });
     paintActive();
-    // переход с дашборда: ?obj=<название> и/или ?status=<значение> — сразу фильтр на «Активных» (таблица может ещё не прогрузиться)
-    // ?stage=<0..5>|quick — «Формирующиеся» на этапе оформления (кружки этапов на дашборде)
-    const applyInitialFilters = initialObjectLoad; initialObjectLoad = false;
-    const mk = location.search.match(/[?&]kind=([^&]*)/);
-    const m = location.search.match(/[?&]obj=([^&]*)/);
-    const ms = location.search.match(/[?&]status=([^&]*)/);
-    const mg = location.search.match(/[?&]stage=([^&]*)/);
-    if (applyInitialFilters && (m || ms || mg || mk)) {
-      const uid = mg ? 'formtbl000001' : 'ozazmpm4o4v';
-      let tries = 0;
-      const t = setInterval(function() {
-        if (!root.isConnected || identity !== sidebarIdentity()) { clearInterval(t); return; }
-        const target = ctx.model.flowEngine.getModel(uid);
-        if (!(target && target.resource) && ++tries <= 50) return;
-        clearInterval(t);
-        if (window.switchRegistryTable) window.switchRegistryTable(uid);
-        // All groups land on their native resource before its one refresh.
-        if (mk) applyKindFilter(decodeURIComponent(mk[1].replace(/\+/g, ' ')), false);
-        if (ms) applyStatusFilter(decodeURIComponent(ms[1]), false);
-        if (mg) applyStageFilter(decodeURIComponent(mg[1]), false);
-        if (m) applyFilter(decodeURIComponent(m[1].replace(/\+/g, ' ')), false);
-        const affected = mk ? OBJ_TABLES : [
-          ...(ms ? ['ozazmpm4o4v'] : []), ...(mg ? ['formtbl000001'] : []), ...(m ? [uid] : [])
-        ];
-        refreshObjectTables(affected).catch(function() { /* native resource reports errors */ });
-        try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* песочница */ }
-      }, 200);
-    }
   } catch (e) {
-    if (root.isConnected && sequence === objectLoadSequence && identity === sidebarIdentity()) {
+    if (current()) {
       root.innerHTML = '<button type="button" style="color:#c23b3b;border:0;background:none;cursor:pointer;font:inherit;">Ошибка загрузки объектов · Повторить</button>';
       root.querySelector('button').addEventListener('click', load);
     }
   }
 }
-load();
+// Deep links do not depend on either sidebar dataset. Apply their groups
+// as soon as the target model exists, before waiting for a sidebar read.
+async function applySidebarDeepLink() {
+  const identity = sidebarIdentity(), search = location.search;
+  function param(key) {
+    const m = search.match(new RegExp('[?&]' + key + '=([^&]*)'));
+    if (!m) return '';
+    try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return ''; }
+  }
+  const kind = param('kind'), name = param('obj'), status = param('status'), stage = param('stage');
+  if (!(kind || name || status || stage)) return;
+  const uid = stage ? OBJ_TABLES[1] : OBJ_TABLES[0];
+  const current = function() { return sidebarLive() && identity === sidebarIdentity() && search === location.search; };
+  function ready() {
+    // Don't race an older native response that lacks the deep-link groups.
+    const resource = ctx.model.flowEngine.getModel(uid)?.resource;
+    return !!resource && !resource.loading && (!stage || typeof window.switchRegistryTable === 'function');
+  }
+  for (let tries = 0; current() && !ready() && tries < 100; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (!current() || !ready()) return;
+  if (window.switchRegistryTable) window.switchRegistryTable(uid);
+  if (kind) applyKindFilter(kind, false);
+  if (status) applyStatusFilter(status, false);
+  if (stage) applyStageFilter(stage, false);
+  if (name) applyFilter(name, false, uid);
+  const affected = kind ? OBJ_TABLES : [
+    ...(status ? [OBJ_TABLES[0]] : []), ...(stage ? [OBJ_TABLES[1]] : []), ...(name ? [uid] : [])
+  ];
+  initialFilterRefreshPending = true;
+  refreshObjectTables(affected).catch(function() { /* native resource reports errors */ }).finally(function() {
+    initialFilterRefreshPending = false;
+  });
+  try { window.history.replaceState(null, '', location.pathname); } catch (e) { /* sandbox */ }
+}
+function scheduleInitialSidebar() {
+  if (!initialFiltersDone || sidebarStarted || sidebarTimer !== null || !sidebarLive() || !sidebarOpen()) return;
+  let checks = 0;
+  function afterTable() {
+    sidebarTimer = null;
+    if (sidebarStarted || !sidebarLive() || !sidebarOpen()) return;
+    const r = ctx.model.flowEngine.getModel(getActiveTable())?.resource;
+    // The active model has data or an authoritative empty result. If it is
+    // absent/denied/slow, don't hold the independent filter panel forever.
+    if ((!initialFilterRefreshPending && r && !r.loading && r.getMeta?.('count') !== undefined) || ++checks >= 30) { load(true); return; }
+    sidebarTimer = setTimeout(afterTable, 50);
+  }
+  sidebarTimer = setTimeout(afterTable, 0);
+}
 const addObjectButton = ctx.element ? ctx.element.querySelector('#obj-add-button') : document.getElementById('obj-add-button');
-window.__crmObjects.canCreate().then(function(allowed) { if (addObjectButton && addObjectButton.isConnected) addObjectButton.style.display = allowed ? '' : 'none'; });
+let addObjectScope = null;
+function syncAddObjectButton(identity) {
+  if (!addObjectButton?.isConnected || addObjectScope === identity) return;
+  addObjectScope = identity;
+  addObjectButton.style.display = 'none';
+  window.__crmObjects.canCreate().then(function(allowed) {
+    if (addObjectButton.isConnected && sidebarLive() && sidebarIdentity() === identity && addObjectScope === identity)
+      addObjectButton.style.display = allowed ? '' : 'none';
+  }).catch(function() { /* keep the button hidden */ });
+}
 if (addObjectButton) addObjectButton.addEventListener('click', async function() {
   addObjectButton.disabled = true;
   try { const object = await window.__crmObjects.open(''); if (object) await load(); }
   finally { addObjectButton.disabled = false; }
 });
-window.__crmObjectsSidebarRefresh = load;
+window.__crmObjectsSidebarRefresh = function(reuse) {
+  if (reuse === true && !sidebarStarted) { scheduleInitialSidebar(); return; }
+  return load(reuse);
+};
+let sidebarWasOpen = sidebarDetails?.open;
+sidebarDetails?.addEventListener('toggle', function() {
+  const opening = sidebarDetails.open && !sidebarWasOpen;
+  sidebarWasOpen = sidebarDetails.open;
+  if (opening) load(true);
+  else if (!sidebarDetails.open && root?.isConnected && sidebarPaintedScope !== null) {
+    // The next open should not show a previous role's counts while fetching.
+    root.textContent = 'Загрузка…';
+    sidebarPaintedScope = null;
+  }
+});
 if (!window.__crmObjectsSidebarBound) {
   window.__crmObjectsSidebarBound = true;
   window.addEventListener('crm-objects-changed', function() { window.__crmObjectsSidebarRefresh?.(); });
@@ -284,3 +341,8 @@ async function applyExtraFilter(uid, filter, what, label, refresh) {
   target.resource.setPage(1);
   if (refresh) await target.resource.refresh();
 }
+
+applySidebarDeepLink().catch(function() { /* native resource reports errors */ }).finally(function() {
+  initialFiltersDone = true;
+  scheduleInitialSidebar();
+});

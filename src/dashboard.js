@@ -247,11 +247,20 @@ async function dashList(coll, extra, read, strict) {
   if (strict) throw Error('invalid dashboard list response');
   return [];
 }
+// Shared inputs for the tiles, object cards/data-quality checks, and
+// both export paths. Include the planner's dynamically read base_* rates
+// and area lines; a missing field is still missing, as decided by the ACL.
+const DASH_ACTIVE_FIELDS = [
+  'id', 'object_name', 'object_kind', 'contract_number', 'tenant_name', 'contract_status', 'status_reason',
+  'area_sqm', 'rent_amount', 'utility_amount', 'deposit_amount', 'date_signed', 'date_act', 'termination_date',
+  'inn', 'bank_account', 'bik', 'area_lines', 'base_area_sqm', 'rent_per_sqm', 'utility_per_sqm',
+  'base_rent_amount', 'base_utility_amount', 'base_rent_per_sqm', 'base_utility_per_sqm'
+];
 async function loadDashData(read) {
   if (!(await crmCanRequest('rental_contracts', 'list'))) return null;
   dashRequireLive(read);
   const all = await Promise.all([
-    dashList('rental_contracts', null, read),
+    dashList('rental_contracts', { fields: DASH_ACTIVE_FIELDS }, read),
     dashList('forming_contracts', { fields: ['id', 'object_name', 'object_kind', 'is_quick', 'current_stage'] }, read),
     dashList('completed_contracts', { fields: ['id', 'object_name', 'object_kind'] }, read),
     dashList('contract_objects', { fields: ['id', 'name', 'total_area'] }, read).catch(function() { return []; })
@@ -266,23 +275,35 @@ function dashDetail(kind, records, read) {
   const ids = dashIds(records);
   const key = kind + ':' + ids.join(',');
   if (dashDetails.has(key)) return dashDetails.get(key);
-  // A loaded Planning set can supply an object subset, but the reverse is
-  // never valid. A failed or partial lookup is not retained as empty data.
-  if (kind === 'periods' && dashState.data) {
-    const full = dashDetails.get('periods:' + dashIds(dashState.data.active).join(','));
-    if (full?.state === 'ready') {
-      const known = new Set(ids);
-      const rows = full.rows.filter(function(p) { return known.has(Number(p.contract_ref_id)); });
-      return { state: 'ready', rows: rows, promise: Promise.resolve(rows) };
+  // The cache already belongs to one generation. A completed price read
+  // covers every requested ID, including those with no periods under the
+  // current ACL. Never reuse failed, partial or still in-flight entries.
+  const inherited = [], covered = new Set(), requested = new Set(ids);
+  if (kind === 'periods' && dashReadLive(read)) {
+    for (const prior of dashDetails.values()) {
+      if (prior.kind !== kind || prior.state !== 'ready' || prior.generation !== read.generation) continue;
+      const take = new Set(prior.ids.filter(id => requested.has(id) && !covered.has(id)));
+      if (!take.size) continue;
+      prior.rows.forEach(function(row) { if (take.has(Number(row.contract_ref_id))) inherited.push(row); });
+      take.forEach(id => covered.add(id));
+      if (covered.size === ids.length) break;
     }
   }
-  const entry = { state: ids.length ? 'loading' : 'ready', rows: [] };
-  entry.promise = (async function() {
-    const rows = [];
+  const remaining = ids.filter(id => !covered.has(id));
+  function ordered(rows) {
+    if (kind === 'periods') rows.sort(function(a, b) {
+      return String(a.date_from || '9999-12-31').localeCompare(String(b.date_from || '9999-12-31')) || Number(a.id) - Number(b.id);
+    });
+    return rows;
+  }
+  const entry = { kind: kind, ids: ids, generation: read.generation,
+    state: remaining.length ? 'loading' : 'ready', rows: remaining.length ? [] : ordered(inherited) };
+  entry.promise = remaining.length ? (async function() {
+    const rows = inherited;
     let next = 0, failed = false;
     async function readBatches() {
-      while (!failed && next < ids.length) {
-        const batch = ids.slice(next, next += DASH_BATCH), known = new Set(batch);
+      while (!failed && next < remaining.length) {
+        const batch = remaining.slice(next, next += DASH_BATCH), known = new Set(batch);
         const periods = kind === 'periods';
         try {
           const list = await dashList(periods ? 'contract_price_periods' : 'rental_contracts', periods
@@ -294,17 +315,15 @@ function dashDetail(kind, records, read) {
         } catch (e) { failed = true; throw e; }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(3, Math.ceil(ids.length / DASH_BATCH)) }, readBatches));
-    if (kind === 'periods') rows.sort(function(a, b) {
-      return String(a.date_from || '9999-12-31').localeCompare(String(b.date_from || '9999-12-31')) || Number(a.id) - Number(b.id);
-    });
+    await Promise.all(Array.from({ length: Math.min(3, Math.ceil(remaining.length / DASH_BATCH)) }, readBatches));
+    dashRequireLive(read);
+    entry.rows = ordered(rows);
     entry.state = 'ready';
-    entry.rows = rows;
-    return rows;
+    return entry.rows;
   })().catch(function() {
     entry.state = 'error';
     return null;
-  });
+  }) : Promise.resolve(entry.rows);
   // Bound memory within a mount. Never evict active requests just to start
   // identical work on a fast tab switch.
   if (dashDetails.size >= DASH_DETAIL_CACHE_LIMIT) {

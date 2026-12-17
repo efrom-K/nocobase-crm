@@ -105,10 +105,22 @@ async function refreshObjectTables(uids) {
     return target?.resource?.refresh();
   }));
 }
-let initialObjectLoad = true, objectLoadSequence = 0;
-async function load() {
-  if (!root || !root.isConnected) return;
-  const sequence = ++objectLoadSequence, identity = sidebarIdentity();
+let initialObjectLoad = true, objectLoadSequence = 0, objectRead = null;
+function load(reuse) {
+  if (!root || !root.isConnected) return Promise.resolve();
+  const identity = sidebarIdentity();
+  // A focus event can share the same in-flight snapshot. Explicit reloads
+  // (including object changes) still read after the action, not before it.
+  if (reuse === true && objectRead?.identity === identity) return objectRead.promise;
+  const job = { identity: identity };
+  job.promise = readObjects(identity).finally(function() {
+    if (objectRead === job) objectRead = null;
+  });
+  objectRead = job;
+  return job.promise;
+}
+async function readObjects(identity) {
+  const sequence = ++objectLoadSequence;
   try {
     // число активных договоров считается вживую по rental_contracts (поле count в contract_objects больше не используется)
     const [directory, contracts] = await Promise.all([
@@ -188,9 +200,8 @@ if (addObjectButton) addObjectButton.addEventListener('click', async function() 
 window.__crmObjectsSidebarRefresh = load;
 if (!window.__crmObjectsSidebarBound) {
   window.__crmObjectsSidebarBound = true;
-  const refresh = function() { if (window.__crmObjectsSidebarRefresh) window.__crmObjectsSidebarRefresh(); };
-  window.addEventListener('crm-objects-changed', refresh);
-  window.addEventListener('focus', refresh);
+  window.addEventListener('crm-objects-changed', function() { window.__crmObjectsSidebarRefresh?.(); });
+  window.addEventListener('focus', function() { window.__crmObjectsSidebarRefresh?.(true); });
 }
 
 // вид объекта: фильтр сразу на все три таблицы реестра (переключение вкладок его не сбрасывает); ?kind=<значение> с дашборда

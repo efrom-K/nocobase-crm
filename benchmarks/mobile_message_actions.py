@@ -14,7 +14,7 @@ FIXTURE = r"""
   window.__mlBadgeTimer=true;
   navigator.clipboard.writeText = async text => { qa.copy = text; };
   window.__crmRtc = {}; // Include real call buttons without opening the signalling stream.
-  window.crmCall = (ids, opts) => qa.calls.push(opts.video);
+  window.crmCall = (ids, opts) => qa.calls.push({ids,video:opts.video,title:opts.title});
   window.SpeechRecognition = window.webkitSpeechRecognition = undefined;
   // No permission requests: local synthetic audio and a still canvas, never camera/mic.
   navigator.mediaDevices.getUserMedia = async opts => {
@@ -33,9 +33,12 @@ FIXTURE = r"""
     return stream;
   };
   const people = [{id:1,nickname:'Тестовый пользователь'}, {id:2,nickname:'Саша'}, {id:3,nickname:'Женя'}];
+  people.push({id:4,nickname:'Тестовый контакт'});
   const titles = ['Команда проекта','Дизайн','Заметки'];
   const date = i => new Date(Date.now()-1000000+1000*i).toISOString();
   const conversations = titles.map((name,i)=>({id:i+1,name,is_group:true,membership:{user_id:1,conversation_id:i+1}}));
+  const roster = c => people.filter(user => c.users ? c.users.includes(user.id) : user.id<4)
+    .map(user=>({conversation_id:c.id,user_id:user.id,user}));
   const history = {
     1:Array.from({length:500},(_,i)=>({id:i+1,conversation_id:1,author_id:i%2+1,created_at:date(i),
       author:people[i%2],message:['Покажу макет после обеда','Готово! Зацени новый экран.','Когда созвонимся?','Давай в три.'][i%4]})).reverse(),
@@ -47,7 +50,7 @@ FIXTURE = r"""
   history[1][5].message='https://example.invalid/long';
   Object.assign(history[1][11],{message:'Фото',attachment:{id:45,url:'/storage/uploads/demo.svg',
     title:'Эскиз "апрель"',extname:'.svg',mimetype:'image/svg+xml',size:120}});
-  window.qa = {attempts:0,calls:[],history, sends:[],uploads:0,reads:[],denied:false,delay:0,fail:false,failedThread:false};
+  window.qa = {conversations,attempts:0,calls:[],history, sends:[],uploads:0,reads:[],denied:false,delay:0,fail:false,failedThread:false};
   const json = (v, status=200)=>new Response(JSON.stringify(v),{status,headers:{'Content-Type':'application/json'}});
   window.fetch = async (url,opt={})=>{
     const route = String(url).split('?')[0];
@@ -60,15 +63,27 @@ FIXTURE = r"""
     if (route.endsWith('/api/auth:check')) return json({data:{...people[0],roles:[{name:'employee'}],crmReadOnly:!!qa.readOnly}});
     if (route.endsWith('/setup')) return json({users:people,folders:[{id:77,name:'Работа',convIds:[1]}]});
     if (route.endsWith('/read') && !id) return json({
-        conversations, members:conversations.flatMap(c=>people.map(user=>({conversation_id:c.id,user_id:user.id,user}))),
+        conversations, members:conversations.flatMap(roster),
         messages:conversations.map(c=>history[c.id][0]).filter(Boolean)
     });
     if (route.endsWith('/read') && id) {
       qa.reads.push(id);
       if (qa.denied) return json({},403);
       if (qa.failedThread) return json({},503);
-      return json({messages:history[id].slice(0,body.limit||500),members:[], conversations:[conversations[id-1]]});
+      return json({messages:history[id].slice(0,body.limit||500),members:roster(conversations[id-1]), conversations:[conversations[id-1]]});
     }
+    if (route.endsWith('/members')) {
+      if(!id) {
+        const newId = conversations.length+1;
+        history[newId]=[];
+        conversations.push({id:newId,users:[1,...body.userIds],is_group:body.userIds.length>1,name:body.name,membership:{user_id:1,conversation_id:newId}});
+        return json({conversationId:newId});
+      }
+      conversations[id-1].users.push(...body.userIds);
+      conversations[id-1].is_group=true;
+      return json({});
+    }
+    if (route.endsWith('/preferences') && body.operation==='group-update') conversations[id-1].name=body.name;
     if (route.endsWith('/send')) {
       if(qa.delay) await new Promise(resolve=>setTimeout(resolve,qa.delay));
       if(qa.fail) return json({},503);
@@ -168,7 +183,8 @@ def run(browser, width, read_only=False):
         return
     p.locator('[data-call-go]').first.click()
     p.locator('[data-call-go]').last.click()
-    assert p.evaluate('qa.calls') == [False, True]
+    p.wait_for_function('qa.calls.length===2')
+    assert p.evaluate('qa.calls.map(c=>c.video)') == [False, True]
     if touch:
         for mode in ('tap','scroll','cancel'):
             gesture(mode=mode)
@@ -296,6 +312,51 @@ def run(browser, width, read_only=False):
         assert 'Кружок:' in rec.get_attribute('title')
         record('release')
         assert p.evaluate('qa.sends[6].message.startsWith("::circle:") && !qa.stream.active')
+    p.locator('#msgr-chat-close').click()
+    p.locator('#msgr-chat-window').wait_for(state='detached')
+    for ids in ([2],[2,3]):
+        p.locator('#msgr-new-btn').click()
+        for uid in ids: p.locator(f'#msgr-modal-box [data-uid="{uid}"]').check()
+        if len(ids)>1: p.locator('#msgr-group-name').fill('Рабочий чат')
+        p.locator('#msgr-modal-create').click()
+        p.get_by_text('Сообщений пока нет',exact=False).wait_for()
+        assert p.locator('[data-call-go]').first.get_attribute('data-call-ids')==','.join(map(str,ids))
+        if len(ids)==1:
+            p.locator('#msgr-chat-close').click()
+            p.locator('#msgr-chat-window').wait_for(state='detached')
+    p.locator('#msgr-chat-head').click()
+    p.locator('#msgr-hero-edit').click()
+    p.locator('#msgr-hero-title input').fill('Новая группа')
+    p.locator('#msgr-hero-title input').press('Enter')
+    p.locator('#msgr-hero-title input').wait_for(state='detached')
+    p.locator('#msgr-add-member-btn').click()
+    p.locator('#msgr-addmember-box [data-uid="4"]').check()
+    p.locator('#msgr-addmember-confirm').click()
+    p.locator('#msgr-addmember-box').wait_for(state='detached')
+    p.locator('#msgr-info-close').click()
+    calls = p.locator('[data-call-go]')
+    assert p.locator('#msgr-chat-sub').inner_text()=='4 участника'
+    for b in calls.all():
+        assert b.get_attribute('data-call-title')=='Новая группа'
+        assert b.get_attribute('data-call-ids')=='2,3,4'
+    calls.first.click()
+    p.wait_for_function('qa.calls.length===3')
+    assert p.evaluate('qa.calls[2]')=={'title':'Новая группа','ids':[2,3,4],'video':False}
+    # Simulate another client removing a recipient after the last summary.
+    # Make the change on pointerdown so an idle poll cannot race this check.
+    calls.last.evaluate("b=>b.addEventListener('pointerdown',()=>qa.conversations[4].users=[1,2,4],{once:true})")
+    calls.last.click()
+    p.get_by_text('Состав или название чата изменились.', exact=False).wait_for()
+    assert p.evaluate('qa.calls.length')==3
+    assert calls.last.get_attribute('data-call-ids')=='2,4'
+    calls.last.click()
+    p.wait_for_function('qa.calls.length===4')
+    assert p.evaluate('qa.calls[3]')=={'title':'Новая группа','ids':[2,4],'video':True}
+    p.evaluate('qa.denied=true')
+    calls.first.click()
+    p.get_by_text('Переписка недоступна.').wait_for()
+    assert p.evaluate('qa.calls.length')==4
+    assert calls.first.is_disabled() and calls.last.is_disabled()
     p.evaluate("ctx.api.auth.role='other';dispatchEvent(new Event('storage'))")
     assert not p.locator('.msgr-msg-row').count()
     assert not errors, errors

@@ -1064,7 +1064,7 @@ function closeAddPopover(root) {
   if (pop) pop.classList.remove('open');
 }
 
-function renderMembers(root, contractId, members, allUsers, isAdmin, contractNumber, state, collectionName, notifSource) {
+function renderMembers(root, contractId, members, directory, isAdmin, contractNumber, state, collectionName, notifSource) {
   collectionName = collectionName || 'rental_contracts';
   notifSource = notifSource || 'active';
   const listEl = root.querySelector('#cm-members-list');
@@ -1091,10 +1091,13 @@ function renderMembers(root, contractId, members, allUsers, isAdmin, contractNum
   addBtn.style.display = '';
 
   const memberIds = members.map(function(m) { return m.id; });
-  const available = allUsers.filter(function(u) { return memberIds.indexOf(u.id) === -1; });
+  const allUsers = directory.users;
+  const available = allUsers ? allUsers.filter(function(u) { return memberIds.indexOf(u.id) === -1; }) : [];
   addBtn.disabled = false;
 
-  if (!available.length) {
+  if (!allUsers) {
+    popoverList.innerHTML = '<div class="cm-add-popover-empty">Загрузка…</div>';
+  } else if (!available.length) {
     popoverList.innerHTML = '<div class="cm-add-popover-empty">Все сотрудники уже добавлены</div>';
   } else {
     popoverList.innerHTML = available.map(function(u) {
@@ -1111,13 +1114,17 @@ function renderMembers(root, contractId, members, allUsers, isAdmin, contractNum
       const uid = btn.getAttribute('data-remove-id');
       btn.disabled = true;
       try {
+        // The same directory supplies audit names, but only a real remove
+        // action pays for this lookup if the picker was never opened.
+        const users = await directory.read().catch(function() { return []; });
+        if (!cmCardLive(root)) return;
         await fetch('/api/' + collectionName + '/' + contractId + '/contract_members:remove', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + authToken(), 'Content-Type': 'application/json' },
           body: JSON.stringify([Number(uid)])
         });
-        logHistory(HIST_TYPE_BY_COLL[collectionName] || 'active', contractId, [{ action: 'member', text: 'Сотрудник убран из договора: ' + userNameById(allUsers, uid) }]);
-        await refreshMembers(root, contractId, allUsers, isAdmin, contractNumber, state, collectionName, notifSource);
+        logHistory(HIST_TYPE_BY_COLL[collectionName] || 'active', contractId, [{ action: 'member', text: 'Сотрудник убран из договора: ' + userNameById(users, uid) }]);
+        await refreshMembers(root, contractId, directory, isAdmin, contractNumber, state, collectionName, notifSource);
       } catch (e2) {
         cmToast('Не удалось убрать сотрудника');
         btn.disabled = false;
@@ -1128,6 +1135,7 @@ function renderMembers(root, contractId, members, allUsers, isAdmin, contractNum
   popoverList.querySelectorAll('.cm-add-popover-item').forEach(function(item) {
     item.addEventListener('click', async function() {
       const uid = item.getAttribute('data-add-id');
+      if (!cmCardLive(root)) return;
       try {
         await fetch('/api/' + collectionName + '/' + contractId + '/contract_members:add', {
           method: 'POST',
@@ -1136,7 +1144,7 @@ function renderMembers(root, contractId, members, allUsers, isAdmin, contractNum
         });
         createNotification(Number(uid), contractId, 'Договор ' + contractNumber, 'Вас добавили к договору ' + contractNumber, notifSource, 'assigned');
         logHistory(HIST_TYPE_BY_COLL[collectionName] || 'active', contractId, [{ action: 'member', text: 'Сотрудник добавлен к договору: ' + userNameById(allUsers, uid) }]);
-        await refreshMembers(root, contractId, allUsers, isAdmin, contractNumber, state, collectionName, notifSource);
+        await refreshMembers(root, contractId, directory, isAdmin, contractNumber, state, collectionName, notifSource);
         closeAddPopover(root);      // список не должен оставаться открытым поверх карточки
       } catch (e2) {
         cmToast('Не удалось добавить сотрудника');
@@ -1145,40 +1153,67 @@ function renderMembers(root, contractId, members, allUsers, isAdmin, contractNum
   });
 }
 
-async function refreshMembers(root, contractId, allUsers, isAdmin, contractNumber, state, collectionName, notifSource) {
+async function refreshMembers(root, contractId, directory, isAdmin, contractNumber, state, collectionName, notifSource) {
   collectionName = collectionName || 'rental_contracts';
   const res = await ctx.api.resource(collectionName).get({ filterByTk: contractId, appends: ['contract_members'] });
   const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
+  if (!cmCardLive(root)) return [];
   if (state) state.members = r.contract_members || [];
-  renderMembers(root, contractId, r.contract_members || [], allUsers, isAdmin, contractNumber, state, collectionName, notifSource);
+  renderMembers(root, contractId, r.contract_members || [], directory, isAdmin, contractNumber, state, collectionName, notifSource);
   return r.contract_members || [];
 }
 
-async function initMembers(contractId, root, initialMembers, isAdmin, contractNumber, state, collectionName, notifSource) {
-  let allUsers = [];
-  if (isAdmin) {
-    try {
-      if (canManageContractLifecycle(await getCurrentUser())) {
+function cmMemberDirectory(root, currentUser) {
+  let pending = null;
+  const directory = { users: null, read: function() {
+    if (!cmCardLive(root)) return Promise.resolve([]);
+    if (directory.users) return Promise.resolve(directory.users);
+    if (pending) return pending;
+    const job = Promise.resolve().then(async function() {
+      if (!cmCardLive(root)) return [];
+      let users;
+      if (canManageContractLifecycle(currentUser)) {
         const employees = histPayload(await ctx.api.resource('crm_employees').list({
           fields: ['user_id', 'full_name'], filter: { status: { $ne: 'fired' }, user_id: { $ne: null } }, paginate: false, sort: ['full_name']
         }));
-        allUsers = employees.map(function(employee) { return { id: Number(employee.user_id), nickname: employee.full_name }; });
+        users = employees.map(function(employee) { return { id: Number(employee.user_id), nickname: employee.full_name }; });
       } else {
-        allUsers = await loadAllUsers();
+        users = await loadAllUsers();
       }
-    } catch (e) { allUsers = []; }
-  }
-  renderMembers(root, contractId, initialMembers, allUsers, isAdmin, contractNumber, state, collectionName, notifSource);
+      if (!cmCardLive(root)) return [];
+      directory.users = users;
+      return users;
+    }).finally(function() { if (pending === job) pending = null; });
+    pending = job;
+    return job;
+  } };
+  return directory;
+}
+
+function initMembers(contractId, root, initialMembers, isAdmin, contractNumber, state, collectionName, notifSource, currentUser) {
+  const directory = cmMemberDirectory(root, currentUser);
+  renderMembers(root, contractId, initialMembers, directory, isAdmin, contractNumber, state, collectionName, notifSource);
 
   const addBtn = root.querySelector('#cm-members-add-btn');
   const popover = root.querySelector('#cm-add-popover');
   if (!isAdmin) return;
 
-  addBtn.addEventListener('click', function(e) {
+  addBtn.addEventListener('click', async function(e) {
     e.stopPropagation();
-    popover.classList.toggle('open');
+    if (!cmCardLive(root) || !popover.classList.toggle('open')) return;
+    const popoverList = root.querySelector('#cm-add-popover-list');
+    if (!directory.users) popoverList.textContent = 'Загрузка…';
+    try {
+      await directory.read();
+      if (!cmCardLive(root) || !popover.classList.contains('open')) return;
+      renderMembers(root, contractId, (state && state.members) || initialMembers, directory, isAdmin, contractNumber, state, collectionName, notifSource);
+    } catch (e2) {
+      if (cmCardLive(root) && popover.classList.contains('open')) {
+        popoverList.textContent = 'Не удалось загрузить сотрудников. Закройте и откройте список снова.';
+      }
+    }
   });
-  document.addEventListener('click', function(e) {
+  root.addEventListener('click', function(e) {
     if (!popover.contains(e.target) && e.target !== addBtn) {
       popover.classList.remove('open');
     }
@@ -3444,7 +3479,7 @@ async function openCompletedContractModal(id) {
     }
     bindFileOpenLinks(overlay);
 
-    initMembers(id, overlay, members, canManage, contractNumber, state, 'completed_contracts', 'completed');
+    initMembers(id, overlay, members, canManage, contractNumber, state, 'completed_contracts', 'completed', currentUser);
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }
@@ -3597,7 +3632,7 @@ async function openContractModal(id) {
     bindFileDeleteLinks(overlay, id, 'rental_contracts', refreshActiveFiles);
     bindFileUpload(overlay, id, 'rental_contracts', { input: 'cm-active-file-input', btn: 'cm-active-upload-btn', status: 'cm-active-upload-status' }, refreshActiveFiles, r);
 
-    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state);
+    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state, 'rental_contracts', 'active', currentUser);
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }
@@ -4621,11 +4656,11 @@ async function wireAddendums(overlay, prefix, contractType, contractId, currentU
     keepFiles = []; newFiles = []; renderChosen();
     saveBtn.textContent = 'Сохранить';
   }
-  async function refresh() {
+  async function refresh(updateStatus) {
     items = await loadAddendums(contractType, contractId);
     if (!cmCardLive(overlay)) return;
     listEl.innerHTML = renderAddendumsList(items, canEdit);
-    if (overlay.__cmRefreshStatus) overlay.__cmRefreshStatus();
+    if (updateStatus !== false && overlay.__cmRefreshStatus) overlay.__cmRefreshStatus();
     bindFileOpenLinks(listEl);
     if (!canEdit) return;
     listEl.querySelectorAll('[data-addendum-edit]').forEach(function(el) {
@@ -4655,7 +4690,7 @@ async function wireAddendums(overlay, prefix, contractType, contractId, currentU
       });
     });
   }
-  await refresh();
+  await refresh(false); // The core GET already supplied current status when opening.
   if (!cmCardLive(overlay)) return;
 
   addBtn.addEventListener('click', function() {
@@ -5962,7 +5997,7 @@ async function openFormingContractModal(id) {
       });
     }
 
-    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state, 'forming_contracts', 'forming');
+    initMembers(id, overlay, members, !!(currentUser && (currentUser.__isAdmin || canManageContractLifecycle(currentUser))), contractNumber, state, 'forming_contracts', 'forming', currentUser);
   } catch (e) {
     body.innerHTML = '<span style="color:#c23b3b;">Ошибка загрузки договора: ' + esc(e && e.message ? e.message : e) + '</span>';
   }

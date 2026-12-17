@@ -374,6 +374,220 @@
       + (layout === value ? ' class="on"' : '') + '>' + label + '</button>').join('') + '</div>';
   };
 
+  // Common card thread. Only data and capabilities supplied by this card are used;
+  // no directory/role lookups, no access to the standalone messenger.
+  window.crmCardChat = function (root, options) {
+    const {title, members, send, accept, limit, internal, readOnlyText, me} = options;
+    const colors = ['#1c2d58', '#722ed1', '#13a8a8', '#d4380d', '#08979c', '#c41d7f', '#2f4373', '#389e0d'];
+    const avatar = (id, label) => '<span class="cc-avatar" aria-hidden="true" style="background:' + colors[Math.abs(Number(id) || 0) % colors.length] + '">'
+      + e((String(label || '?').trim().split(/\s+/).slice(0,2).map(s => s[0]).join('') || '?').toUpperCase()) + '</span>';
+    const linkify = text => String(text || '').split(/(https?:\/\/[^\s<>"']+)/gi).map((part,i) => {
+      if (!(i % 2)) return e(part);
+      const url = part.replace(/[.,;:!?)\]]+$/, '');
+      return '<a href="' + e(url) + '" target="_blank" rel="noopener noreferrer">' + e(url) + '</a>' + e(part.slice(url.length));
+    }).join('');
+    const clip = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a5 5 0 01-7.07-7.07l9.19-9.19a3.5 3.5 0 014.95 4.95l-9.19 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>';
+    const arrow = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.5 21.5L23 12 2.5 2.5 2.5 10 17 12 2.5 14z"/></svg>';
+    const q = key => root.querySelector('[data-cc-' + key + ']');
+    const hasFiles = !!options.fetchFile;
+    root.classList.add('crm-card-chat');
+    root.innerHTML = '<button type="button" class="cc-head" data-cc-title aria-expanded="false"><b>' + e(title)
+      + '</b><span>Участники' + (hasFiles ? ' · Медиа' : '') + ' ›</span></button>'
+      + '<div data-cc-info hidden><div class="cc-tabs"><button type="button" data-cc-members aria-pressed="true">Участники</button>'
+      + (hasFiles ? '<button type="button" data-cc-media aria-pressed="false">Медиа</button>' : '')
+      + '<button type="button" data-cc-close aria-label="Закрыть сведения">×</button></div>'
+      + '<div data-cc-people></div><div data-cc-files hidden><input type="search" data-cc-search placeholder="Поиск по имени файла" aria-label="Поиск по имени файла"><div data-cc-results></div></div></div>'
+      + '<div class="cc-log"><div data-cc-history hidden><label><input type="checkbox" data-cc-toggle> История изменений <span data-cc-count></span></label></div>'
+      + '<div class="tk-thread" data-cc-thread tabindex="0" role="region" aria-label="' + e(title) + '" aria-busy="true">Загрузка переписки и истории…</div></div>'
+      + '<div data-cc-status role="alert"></div>'
+      + (send ? (internal ? '<small class="cc-note">Внутренний комментарий · арендатор не увидит</small>' : '')
+        + '<form data-cc-compose class="tk-comment">'
+        + (hasFiles ? '<input type="file" name="file" hidden' + (accept ? ' accept="' + e(accept) + '"' : '') + '><button type="button" data-cc-attach title="Прикрепить файл" aria-label="Прикрепить файл">' + clip + '</button>' : '')
+        + '<textarea name="body" aria-label="Сообщение" rows="1" placeholder="' + (internal ? 'Комментарий для сотрудников…' : 'Написать сообщение…') + '"' + (limit ? ' maxlength="' + Number(limit) + '"' : '') + '></textarea>'
+        + '<button type="submit" data-cc-send aria-label="Отправить сообщение" title="Отправить (Enter) · новая строка (Shift + Enter)">' + arrow + '</button></form>'
+        + '<div data-cc-selection hidden><span aria-live="polite"></span><button type="button" data-cc-remove aria-label="Убрать вложение">×</button></div>'
+        : '<div class="cc-readonly">' + e(readOnlyText || 'Переписка доступна только для чтения') + '</div>');
+    const thread = q('thread'), info = q('info'), heading = q('title'), status = q('status');
+    const seen = new Set();
+    q('people').innerHTML = members.filter(person => {
+      const key = Number(person.id) || person.name;
+      if (!person.name || seen.has(key)) return false;
+      seen.add(key); return true;
+    }).map(person => '<div class="cc-person">' + avatar(person.id,person.name) + '<span>' + e(person.name)
+      + (person.id && Number(person.id) === Number(me) ? ' · это вы' : '') + '</span></div>').join('')
+      || '<div class="cc-empty">Нет данных об участниках</div>';
+    function showInfo(open) {
+      heading.setAttribute('aria-expanded', String(open));
+      info.hidden = !open; root.querySelector('.cc-log').hidden = open;
+      if (open) q('members').click();
+    }
+    heading.onclick = () => showInfo(info.hidden);
+    q('close').onclick = () => { showInfo(false); heading.focus(); };
+    q('members').onclick = () => {
+      q('members').setAttribute('aria-pressed','true'); q('people').hidden = false;
+      q('media')?.setAttribute('aria-pressed','false'); q('files').hidden = true;
+    };
+    let files = [];
+    function fileButton(file,index) {
+      const size = Number(file.size);
+      const unit = size >= 1048576 ? (size/1048576).toFixed(1) + ' МБ' : Math.ceil(size/1024) + ' КБ';
+      return '<button type="button" class="cc-file" data-cc-file="' + index + '">' + clip + '<span>' + e(file.name)
+        + (size > 0 ? '<small>' + unit + '</small>' : '') + '</span></button>';
+    }
+    // Bound thumbnail requests and use the same file reader as an explicit click.
+    // Reader failures leave a normal document button, never a broken image.
+    async function previews(container) {
+      const buttons = [...container.querySelectorAll('[data-cc-file]')].reverse();
+      let remaining = 8;
+      for (const button of buttons) {
+        if (!button.isConnected || remaining === 0) break;
+        const file = files[Number(button.dataset.ccFile)];
+        if (!file || !/\.(jpe?g|png|gif|webp)$/i.test(file.name) || file.size > 5242880) continue;
+        remaining--;
+        try {
+          const blob = await options.fetchFile(file);
+          if (!button.isConnected || blob.size > 5242880) continue;
+          const image = document.createElement('img'), url = URL.createObjectURL(blob);
+          image.alt = '';
+          image.onload = image.onerror = () => URL.revokeObjectURL(url);
+          image.src = url;
+          await image.decode();
+          if (!button.isConnected) continue;
+          button.querySelector('svg').replaceWith(image);
+          button.classList.add('cc-image');
+        } catch { /* file can still be downloaded manually */ }
+      }
+    }
+    function renderFiles() {
+      const filter = q('search').value.toLowerCase().trim();
+      const found = files.some(file => file.name.toLowerCase().includes(filter));
+      const results = q('results');
+      results.querySelectorAll('[data-cc-file]').forEach(button => {
+        button.hidden = !files[Number(button.dataset.ccFile)].name.toLowerCase().includes(filter);
+      });
+      const empty = results.querySelector('.cc-empty');
+      empty.hidden = found;
+      empty.textContent = filter ? 'Файлы не найдены' : 'В переписке нет вложений';
+    }
+    function buildFiles() {
+      q('results').innerHTML = files.map(fileButton).reverse().join('') + '<div class="cc-empty"></div>';
+      renderFiles();
+      previews(q('results'));
+    }
+    if (hasFiles) {
+      q('media').onclick = () => {
+        q('members').setAttribute('aria-pressed','false'); q('people').hidden = true;
+        q('media').setAttribute('aria-pressed','true'); q('files').hidden = false;
+        if (!q('results').childElementCount) buildFiles();
+      };
+      q('search').oninput = renderFiles;
+      root.addEventListener('click', async event => {
+        const button = event.target.closest('[data-cc-file]');
+        if (!button || button.disabled) return;
+        const file = files[Number(button.dataset.ccFile)];
+        button.disabled = true; status.textContent = '';
+        try {
+          const blob = await options.fetchFile(file);
+          if (!root.isConnected) return;
+          const link = document.createElement('a'), url = URL.createObjectURL(blob);
+          link.href = url; link.download = file.name;
+          if (!options.downloadOnly && /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/i.test(blob.type)) {
+            link.removeAttribute('download'); link.target = '_blank'; link.rel = 'noopener noreferrer';
+          }
+          root.appendChild(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(url),60000);
+        } catch { status.textContent = 'Не удалось открыть файл'; }
+        finally { button.disabled = false; }
+      });
+    }
+    function toggleHistory() {
+      thread.querySelectorAll('[data-cc-system]').forEach(row => { row.hidden = !q('toggle').checked; });
+      const empty = thread.querySelector('.cc-empty');
+      if (empty) empty.hidden = q('toggle').checked && !q('history').hidden;
+    }
+    q('toggle').onchange = toggleHistory;
+    function update(entries) {
+      if (!root.isConnected) return;
+      const count = entries.filter(row => row.system).length;
+      q('history').hidden = !count; q('count').textContent = '(' + count + ')';
+      files = [];
+      thread.innerHTML = entries.map(row => {
+        const own = !!row.id && Number(row.id) === Number(me);
+        const author = row.author || 'Пользователь';
+        if (row.system) return '<div class="cc-system" data-cc-system>' + e(row.time) + ' · ' + e(author) + ': ' + e(row.text) + '</div>';
+        const attachment = hasFiles && row.file ? fileButton(row.file, files.push(row.file) - 1) : '';
+        return '<div class="cc-row' + (own ? ' own' : '') + '">' + avatar(row.id, author)
+          + '<div class="cc-bubble">' + (own ? '' : '<b>' + e(author) + '</b>')
+          + (row.public ? '<span class="cc-public">Видно арендатору</span>' : '')
+          + attachment + '<div>' + linkify(row.text) + '</div>'
+          + (Number(row.task) > 0 ? '<a href="/admin/tskpage01?open=task:' + Number(row.task) + '">Задача №' + Number(row.task) + '</a>' : '')
+          + '<time>' + e(row.time) + '</time></div></div>';
+      }).join('') + (entries.length === count ? '<div class="cc-empty">Пока нет сообщений.' + (send ? '<br>Начните переписку.' : '') + '</div>' : '');
+      thread.removeAttribute('aria-busy');
+      toggleHistory();
+      if (hasFiles) {
+        q('results').textContent = '';
+        if (!q('files').hidden) buildFiles();
+        previews(thread);
+      }
+      thread.scrollTop = thread.scrollHeight;
+      options.onCount?.(entries.length - count);
+    }
+    const form = q('compose');
+    if (form) {
+      const input = form.elements.body, file = form.elements.file;
+      const resize = () => { input.style.height = '34px'; input.style.height = Math.min(input.scrollHeight + 2,90) + 'px'; };
+      input.oninput = resize;
+      input.onkeydown = event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+          event.preventDefault();
+          if (!event.repeat) q('send').click();
+        }
+      };
+      if (file) {
+        q('attach').onclick = () => file.click();
+        file.onchange = () => {
+          q('selection').hidden = !file.files.length;
+          q('selection').querySelector('span').textContent = file.files[0]?.name || '';
+        };
+        q('remove').onclick = () => { file.value = ''; file.onchange(); input.focus(); };
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const text = input.value.trim(), selected = file?.files[0];
+        if (input.disabled || (!text && !selected)) return;
+        const controls = [...form.elements, q('remove')];
+        controls.forEach(control => { control.disabled = true; });
+        status.textContent = '';
+        try {
+          await send(text, selected);
+          input.value = ''; resize();
+          if (file) { file.value = ''; file.onchange(); }
+          showInfo(false);
+        } catch (error) { status.textContent = error.message || 'Не удалось отправить сообщение'; }
+        finally {
+          controls.forEach(control => { control.disabled = false; });
+          if (root.isConnected) input.focus({preventScroll:true});
+        }
+      };
+    }
+    return {update, failed() {
+      if (!root.isConnected) return;
+      thread.removeAttribute('aria-busy');
+      thread.textContent = 'Не удалось загрузить переписку и историю';
+    }};
+  };
+
+  window.crmCardFile = async function (file) {
+    if (!file.url) throw new Error('Вложение недоступно');
+    const url = new URL(file.url, location.href);
+    if (url.origin !== location.origin) throw new Error('Вложение недоступно');
+    const response = await fetch(url.href, {headers:{Authorization:'Bearer ' + localStorage.getItem('NOCOBASE_TOKEN')}});
+    if (!response.ok) throw new Error('Вложение недоступно');
+    return response.blob();
+  };
+
+
   window.crmTaskStyles = function () {
     if (!document.getElementById('crm-controls-style')) {
       const st = document.createElement('style');
@@ -589,24 +803,61 @@
       .tk-more-menu { display:none; gap:6px; flex-wrap:wrap; margin-top:8px; }
       .tk-more-menu.on { display:flex; }
       .tk-tl { margin-top:18px; border:1px solid #dfe3ec; border-radius:14px; overflow:hidden; background:#fff; }
-      .tk-tl-h { display:flex; align-items:center; gap:10px; padding:10px 14px; flex-wrap:wrap; }
-      .tk-tl-h b { font-size:14.5px; }
-      .tk-thread { background:#f3f5f9; padding:14px; min-height:88px; max-height: min(360px, 45vh); overflow-y:auto; overscroll-behavior:contain; }
-      .tk-msg { display:flex; gap:8px; align-items:flex-end; margin:0 0 6px; }
-      .tk-msg.own { justify-content:flex-end; }
-      .tk-msg .tk-ava { width:28px; height:28px; font-size:11px; flex-shrink:0; }
-      .tk-msg-b { min-width:0; max-width:72%; padding:8px 12px; border-radius:16px 16px 16px 5px; background:#fff; color:#1f2433; font-size:13.5px; line-height:1.42; overflow-wrap:anywhere; box-shadow:0 1px 2px rgba(20,30,60,.06); }
-      .tk-msg.own .tk-msg-b { background:#1c2d58; color:#fff; border-radius:16px 16px 5px 16px; }
-      .tk-msg-author { display:block; color:#1c2d58; font-size:11px; margin-bottom:2px; }
-      .tk-msg-time { display:block; text-align:right; font-size:11px; opacity:.8; margin-top:2px; }
-      .tk-msg-t { white-space:pre-wrap; }
-      .tk-msg.sys { display:block; text-align:center; font-size:12px; color:#5b6478; padding:4px; overflow-wrap:anywhere; }
+      .crm-card-chat { background:#f3f5f9; color:#1f2433; }
+      .crm-card-chat [hidden] { display:none !important; }
+      .crm-card-chat button { font:inherit; border:0; color:inherit; background:none; padding:0; cursor:pointer; }
+      .crm-card-chat button:disabled { opacity:.55; cursor:wait; }
+      .crm-card-chat .cc-head { display:flex; flex:none; align-items:center; justify-content:space-between; gap:4px 8px; flex-wrap:wrap; padding:14px 16px; border-bottom:1px solid #dfe3ec; background:#fff; font-size:14px; text-align:left; }
+      .crm-card-chat .cc-head:hover { background:#eef2f9; }
+      .crm-card-chat .cc-head span { font-size:11px; color:#5b6478; }
+      .crm-card-chat .cc-log, .crm-card-chat [data-cc-info] { flex:1; display:flex; min-height:0; flex-direction:column; }
+      .crm-card-chat [data-cc-people], .crm-card-chat [data-cc-files] { flex:1; padding:8px 12px; overflow-y:auto; overscroll-behavior:contain; }
+      .crm-card-chat .cc-tabs { display:flex; padding:6px 12px 0; gap:8px; }
+      .crm-card-chat .cc-tabs button { padding:8px; font-size:13px; border-bottom:2px solid transparent; }
+      .crm-card-chat .cc-tabs button[aria-pressed] { flex:1; font-weight:600; }
+      .crm-card-chat .cc-tabs button[aria-pressed=true] { border-color:#1c2d58; color:#1c2d58; }
+      .crm-card-chat .cc-person { display:flex; gap:8px; align-items:center; padding:8px; font-size:13px; overflow-wrap:anywhere; }
+      .crm-card-chat input[data-cc-search] { width:100%; min-width:0; box-sizing:border-box; border-radius:16px; border:1px solid #c3cad8; padding:7px 12px; }
+      .crm-card-chat [data-cc-history] { padding:7px 16px; font-size:12px; color:#5b6478; }
+      .crm-card-chat [data-cc-history] label { cursor:pointer; margin:0; }
+      .crm-card-chat .tk-thread { overflow-y:auto; overscroll-behavior:contain; background:#f3f5f9; padding:12px 16px; min-height:0; }
+      .crm-card-chat .cc-row { display:flex; gap:6px; align-items:flex-end; margin-bottom:6px; }
+      .crm-card-chat .cc-row.own { flex-direction:row-reverse; }
+      .crm-card-chat .cc-avatar { flex:0 0 24px; height:24px; border-radius:50%; font-size:10px; font-weight:700; color:#fff; display:flex; align-items:center; justify-content:center; }
+      .crm-card-chat .cc-bubble { min-width:0; max-width:calc(88% - 30px); padding:7px 10px; box-sizing:border-box; border-radius:13px 13px 13px 4px; background:#fff; border:1px solid #dfe3ec; font-size:12.5px; line-height:1.42; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:0 1px 2px rgba(20,30,60,.06); }
+      .crm-card-chat .own .cc-bubble { background:#1c2d58; color:#fff; border:0; border-radius:13px 13px 4px 13px; }
+      .crm-card-chat .cc-bubble b { display:block; font-size:10px; color:#1c2d58; margin-bottom:2px; }
+      .crm-card-chat .cc-bubble a { color:inherit; text-decoration:underline; }
+      .crm-card-chat .cc-bubble time { font-size:9px; opacity:.75; float:right; margin:4px 0 0 8px; }
+      .crm-card-chat .cc-system { padding:4px 0; text-align:center; font-size:12px; color:#5b6478; overflow-wrap:anywhere; white-space:pre-wrap; }
+      .crm-card-chat .cc-empty { color:#5b6478; font-size:13px; text-align:center; padding:24px 8px; }
+      .crm-card-chat .cc-public { display:block; width:fit-content; background:#e5f1ea; color:#285d40; border-radius:4px; padding:0 5px; margin:2px 0 4px; font-size:11px; font-weight:600; }
+      .crm-card-chat .cc-file { display:flex; align-items:center; gap:7px; padding:6px 8px; border-radius:9px; background:#f3f5f9; text-align:left; overflow-wrap:anywhere; max-width:100%; font-size:12px; }
+      .crm-card-chat .cc-file svg { flex:none; }
+      .crm-card-chat .cc-file.cc-image { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; }
+      .crm-card-chat .cc-image img { width:100%; max-width:170px; max-height:170px; border-radius:9px; object-fit:contain; }
+      .crm-card-chat .cc-file small { display:block; opacity:.75; }
+      .crm-card-chat .own .cc-file { background:rgba(255,255,255,.18); }
+      .crm-card-chat [data-cc-results] .cc-file { margin-top:6px; background:#fff; width:100%; }
+      .crm-card-chat .cc-file:hover { text-decoration:underline; }
+      .crm-card-chat .tk-comment { display:flex; gap:8px; align-items:flex-end; background:#fff; padding:10px 12px; border-top:1px solid #dfe3ec; }
+      .crm-card-chat .tk-comment button { width:34px; height:34px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; background:#1c2d58; color:white; }
+      .crm-card-chat .tk-comment button[data-cc-attach] { background:#f3f5f9; color:#5b6478; border:1px solid #dfe3ec; }
+      .crm-card-chat .tk-comment textarea { flex:1; min-width:0; box-sizing:border-box; resize:none; width:0; height:34px; min-height:34px; max-height:90px; padding:7px 12px; border:1px solid #c3cad8; border-radius:16px; background:#f3f5f9; color:#1f2433; font:inherit; font-size:13px; }
+      .crm-card-chat .tk-comment textarea:focus { border-color:#2f4a8a; background:#fff; }
+      .crm-card-chat .cc-note { padding:6px 12px; font-size:11px; color:#5b6478; }
+      .crm-card-chat [data-cc-selection] { background:#fff; padding:0 12px 8px; display:flex; align-items:center; gap:6px; overflow-wrap:anywhere; font-size:12px; }
+      .crm-card-chat [data-cc-selection] span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+      .crm-card-chat [data-cc-remove] { padding:4px 8px; font-size:16px; }
+      .crm-card-chat [data-cc-status]:not(:empty) { padding:8px 12px; color:#a83232; background:#faeeee; font-size:13px; overflow-wrap:anywhere; }
+      .crm-card-chat .cc-readonly { padding:12px; text-align:center; font-size:12.5px; background:#f6eedb; color:#8a5a00; }
+      @media (max-width:850px) {
+        .crm-card-chat .cc-bubble { font-size:14px; max-width:calc(100% - 30px); }
+        .crm-card-chat .tk-comment button, .crm-card-chat .cc-tabs button { min-width:44px; min-height:44px; }
+        .crm-card-chat .tk-comment textarea, .crm-card-chat input[data-cc-search] { font-size:16px; min-height:44px; }
+      }
+
       .tk-msg-file { display:block; background:transparent; border:0; padding:2px 0; color:inherit; font:inherit; text-align:left; text-decoration:underline; cursor:pointer; overflow-wrap:anywhere; }
-      .tk-comment { display:flex; gap:8px; padding:10px 12px; align-items:flex-end; border-top:1px solid #dfe3ec; }
-      .tk-comment textarea { flex:1; min-width:0; min-height:40px; max-height:110px; resize:vertical; background:#f3f5f9; border-radius:14px; }
-      .tk-comment textarea:focus { background:#fff; }
-      .tk-comment .tk-btn { flex:0 0 40px; width:40px; height:40px; padding:0; border-radius:50%; font-size:17px; }
-      .tk-comment-file:not(:empty) { padding:0 14px 8px; overflow-wrap:anywhere; }
       .tk-card-modal > .tk-box { max-width:none; overflow:hidden; }
       .tk-card-modal .tk-box-h { padding:18px 24px; }
       .tk-card-modal .tk-box-t { font-size:clamp(18px, 2vw, 24px); overflow-wrap:anywhere; }
@@ -617,7 +868,7 @@
       .tk-card-section .tk-desc { margin:0; }
       .tk-card-body .tk-tl { grid-area:thread; display:flex; flex-direction:column; min-width:0; min-height:0; margin:0; border:0; border-right:1px solid #dfe3ec; border-radius:0; }
       .tk-card-body .tk-thread { flex:1; max-height:none; }
-      .tk-card-body .tk-tl-h, .tk-card-body .tk-comment { flex-shrink:0; }
+      .tk-card-body .tk-comment { flex-shrink:0; }
       @media (min-width: 851px) {
         .tk-card-modal { padding:8px; }
         .tk-card-modal > .tk-box { height:calc(100dvh - 16px); min-height:440px; }
@@ -640,7 +891,6 @@
         .tk-card-modal [data-tk-card] :is(input[type=text], input[type=date], textarea, select) { font-size:16px; }
         .tk-card-body .tk-tl { display:none; border:0; padding-bottom:env(safe-area-inset-bottom); }
         .tk-card-body .tk-thread { min-height:0; }
-        .tk-card-body .tk-comment .tk-btn { flex-basis:44px; width:44px; height:44px; }
         [data-tk-card][data-task-pane="chat"] .tk-card-body { grid-template-areas:"thread"; }
         [data-tk-card][data-task-pane="chat"] .tk-card-data { display:none; }
         [data-tk-card][data-task-pane="chat"] .tk-tl { display:flex; }
@@ -660,7 +910,6 @@
         .tk-box { border-radius:0; min-height:100%; max-width:none; }
         .tk-form, .tk-meta { grid-template-columns:1fr; }
         .tk-btn { flex:1 1 45%; padding:10px; }
-        .tk-msg-b { max-width:84%; font-size:15px; }
         .tk-thread { padding:10px; }
       }
     `;
@@ -740,8 +989,6 @@
     .crm-pay-card [data-pay-status] { position:absolute; bottom:0; right:0; margin:0; background:#fff; }
     .crm-pay-card { position:relative; }
     .crm-pay-card [data-pay-status]:not(:empty) { padding:4px 14px; }
-    .crm-pay-card .tk-msg[hidden] { display:none; }
-    .crm-pay-card .tk-tl-h label { margin:0 0 0 auto; }
     .crm-pay-card [data-pay-files] { display:grid; gap:6px; }
 
 `;
@@ -1324,7 +1571,7 @@
         const isSystem = entry => entry.kind !== 'message' && !entry.fileId && /^(Подана заявка$|Согласовано(?: старшим управляющим)?(?::|$)|Оплата подтверждена(?::|$)|Закрывающие документы проверены(?::|$)|Передано:|Срок перенесён:|Возврат на этап:|(?:Добавлен|Удалён) наблюдающий:|Заявка закрыта$|Этап изменён$)/.test(entry.text);
         const systemCount = r.history.filter(isSystem).length;
         const messageCount = r.history.length - systemCount;
-        const showSystem = body.querySelector('[data-pay-show-system]')?.checked || false;
+        const showSystem = body.querySelector('[data-cc-toggle]')?.checked || false;
         const restoreFocus = body.contains(document.activeElement);
         body.innerHTML = '<header class="tk-box-h"><div class="tk-box-t">' + e(r.purpose || 'Заявка на оплату')
           + '<small><span class="tk-pill" style="color:'+color+';border-color:'+color+'55;background:'+color+'10">' + e(data.statuses[r.status])
@@ -1349,23 +1596,25 @@
           + (r.files.length ? '<section class="tk-card-section"><h3>Документы</h3><div data-pay-files>' + r.files.map(f=>'<div><span class="tk-hint">'
             + e(data.fileLabels[f.kind] || 'Документ') + '</span>' + fileButton(f) + '</div>').join('') + '</div></section>' : '')
           + (manage ? '<section class="tk-card-section">' + manage + '</section>' : '') + '</aside>'
-          + '<section class="tk-tl" aria-label="Переписка"><div class="tk-tl-h"><b>Обсуждение</b>'
-          + (systemCount ? '<label class="tk-hint"><input type="checkbox" data-pay-show-system' + (showSystem ? ' checked' : '') + '> история изменений (' + systemCount + ')</label>' : '') + '</div>'
-          + '<div class="tk-thread" tabindex="0" role="region" aria-label="Переписка по заявке">' + r.history.map(entry => {
-            const file = r.files.find(x => x.id === entry.fileId);
-            const time = e(paymentDate(entry.date) + (entry.date?.includes('T') ? ' · ' + new Date(entry.date).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}) : ''));
-            if (isSystem(entry)) return '<div class="tk-msg sys" data-pay-system' + (showSystem ? '' : ' hidden') + '>'+time+' · '+e(entry.author)+': '+e(entry.text)+'</div>';
-            const own = entry.authorId && entry.authorId === P.me?.id;
-            return '<div class="tk-msg' + (own ? ' own' : '') + '">'
-              + (own ? '' : avaHtml(P.byId[entry.authorId] || {id:0},28,entry.author)) + '<div class="tk-msg-b">'
-              + (own ? '' : '<b class="tk-msg-author">'+e(entry.author)+'</b>') + '<div class="tk-msg-t">'+e(entry.text)+'</div>'
-              + (file ? fileButton(file) : '') + '<time class="tk-msg-time">'+time+'</time></div></div>';
-          }).join('') + (messageCount ? '' : '<div class="tk-hint">Сообщений пока нет.</div>') + '</div>'
-          + (r.readOnly ? '' : '<form class="tk-comment" data-pay-message><textarea name="comment" aria-label="Сообщение" placeholder="Написать сообщение…" maxlength="2000"></textarea>'
-          + '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" hidden><button type="button" class="tk-btn" data-pay-attach title="Приложить файл" aria-label="Приложить файл">📎</button>'
-          + '<button type="submit" class="tk-btn pri" title="Отправить (Ctrl/⌘ + Enter)" aria-label="Отправить сообщение">➤</button></form>')
-          + '<div class="tk-hint tk-comment-file" data-pay-filename aria-live="polite"></div></section></div><p class="tk-hint" role="status" data-pay-status></p>';
+          + '<section class="tk-tl"></section></div><p class="tk-hint" role="status" data-pay-status></p>';
         bindTaskPeople(body);
+        const chat = window.crmCardChat(body.querySelector('.tk-tl'), {
+          title:'Переписка по оплате', me:P.me?.id,
+          members:[{name:r.author}, ...r.awaiting, ...(r.subscribers || [])],
+          limit:2000, accept:'.pdf,.jpg,.jpeg,.png', downloadOnly:true,
+          fetchFile:file => paymentApi('payments/' + id + '/files/' + file.id),
+          send:r.readOnly || r.canDiscuss === false ? null : async (text, file) => {
+            await paymentApi('payments/' + id, {action:'message',comment:text,file:await paymentFile(file)});
+            if (body.isConnected) await render();
+            body.querySelector('[data-cc-compose] textarea')?.focus({preventScroll:true});
+          }
+        });
+        body.querySelector('[data-cc-toggle]').checked = showSystem;
+        chat.update(r.history.map(entry => ({
+          author:entry.author, id:entry.authorId, text:entry.text, system:isSystem(entry),
+          file:entry.fileId && r.files.find(file => file.id === entry.fileId),
+          time:paymentDate(entry.date) + (entry.date?.includes('T') ? ' · ' + new Date(entry.date).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}) : '')
+        })));
         const thread = body.querySelector('.tk-thread');
         const panes = body.querySelectorAll('[data-pay-pane]');
         function selectPane(pane) {
@@ -1378,10 +1627,6 @@
         panes.forEach(button => { button.onclick = () => selectPane(button.getAttribute('data-pay-pane')); });
         selectPane(body.getAttribute('data-task-pane') || 'details');
         if (transition && canConfirm && !restoreFocus) body.querySelector('[data-pay-advance] textarea')?.focus();
-        const show = body.querySelector('[data-pay-show-system]');
-        if (show) show.onchange = () => {
-          body.querySelectorAll('[data-pay-system]').forEach(event => { event.hidden = !show.checked; });
-        };
         const status = body.querySelector('[data-pay-status]');
         body.querySelectorAll('[data-pay-file]').forEach(button => {
           button.onclick = async () => {
@@ -1404,24 +1649,6 @@
             const feedback = body.querySelector('[data-pay-status]');
             if (feedback) feedback.textContent = 'Сохранено';
           } catch (error) { status.textContent = error.message; button.disabled = false; }
-        }
-        const message = body.querySelector('[data-pay-message]');
-        if (message) {
-          message.querySelector('[data-pay-attach]').onclick = () => message.elements.file.click();
-          message.elements.file.onchange = () => {
-            body.querySelector('[data-pay-filename]').textContent = message.elements.file.files[0]?.name || '';
-          };
-          message.elements.comment.onkeydown = event => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault();
-              message.requestSubmit();
-            }
-          };
-          message.onsubmit = event => {
-            event.preventDefault();
-            discuss(message.querySelector('[type=submit]'),async () => ({action:'message',comment:message.elements.comment.value,
-              file:await paymentFile(message.elements.file.files[0])}));
-          };
         }
         const watchForm = body.querySelector('[data-pay-watch]');
         if (watchForm) watchForm.onsubmit = event => {

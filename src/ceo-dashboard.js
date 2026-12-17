@@ -115,8 +115,8 @@ const ceoReadDefinitions = {
   skud: ['crm_skud_events', ['card']],
   periods: ['contract_price_periods']
 };
-const ceoPrimary = ['active', 'forming', 'drafts', 'completed', 'requests', 'tasks', 'users'];
-const ceoSecondary = ['periods', 'emps', 'vacations', 'safety', 'vacancies', 'candidates', 'events',
+const ceoPrimary = ['active', 'requests', 'tasks'];
+const ceoSecondary = ['periods', 'forming', 'drafts', 'completed', 'emps', 'vacations', 'safety', 'vacancies', 'candidates', 'events',
   'exp', 'subs', 'routines', 'poa', 'fire', 'mail', 'fines', 'cards', 'skud'];
 let ceoMount, ceoRun, ceoScope, ceoFrame = null;
 function ceoIdentity() {
@@ -131,6 +131,7 @@ async function cList(key, run) {
   const [coll, fields] = ceoReadDefinitions[key];
   const params = { paginate: false };
   if (fields) params.fields = fields;
+  if (key === 'users' && run.userIds.length <= 40) params.filter = { id: { $in: run.userIds } };
   if (key === 'skud') params.filter = { day: run.today };
   if (key === 'periods') { params.filter = { contract_type: 'active' }; params.sort = ['date_from', 'id']; }
   try {
@@ -168,7 +169,27 @@ function ceoSchedule(run) {
     }
     ceo.data = ceoCalc(run.rows, run.plan);
     ceoRender(run);
+    if (ceoPrimary.some(function(key) { return run.status[key] === 'ready'; })) run.releaseSecondary?.();
   }, 16);
+}
+async function ceoReadWorkNames(run) {
+  if (!ceoLive(run)) return;
+  if (ceoStatus(run, ['requests', 'tasks']) !== 'ready') {
+    // The combined workload card is unavailable without both sources.
+    run.status.users = 'unavailable';
+  } else {
+    const ids = new Set();
+    function include(r, id) {
+      if (id && CEO_OPEN.indexOf(r.status) !== -1) ids.add(id);
+    }
+    run.rows.requests.forEach(function(r) { if (!r.demo) include(r, r.responsible_id); });
+    run.rows.tasks.forEach(function(r) { if (!r.executor_name) include(r, r.executor_id); });
+    run.userIds = Array.from(ids);
+    if (run.userIds.length) return ceoLane(run, ['users'], 1);
+    // No potentially visible workload name depends on the directory.
+    run.status.users = 'ready';
+  }
+  ceoSchedule(run);
 }
 function ceoStatus(run, keys) {
   if (keys.some(function(k) { return run.status[k] === 'pending'; })) return 'pending';
@@ -432,6 +453,7 @@ function ceoRoot() { return ceoMount; }
 function ceoClearStale() {
   const current = ceoIdentity();
   if (ceoSame(ceoScope, current) || !ceoMount.isConnected || !ctx.element.contains(ceoMount)) return false;
+  ceoRun?.releaseSecondary?.();
   ceoScope = current; ceoRun = null; ceo.loading = ceo.data = null;
   if (ceoFrame !== null) { clearTimeout(ceoFrame); ceoFrame = null; }
   ceoMount.innerHTML = '<div class="c-empty">Права изменились. <button class="c-btn" data-act="refresh">↻ Обновить</button></div>';
@@ -446,7 +468,22 @@ async function ceoRefresh() {
   ceoMount.innerHTML = ceoShell();
   ceo.data = ceoCalc(run.rows, null);
   ceoRender(run);
-  const task = Promise.all([ceoLane(run, ceoPrimary, 6), ceoLane(run, ceoSecondary, 3)]).finally(function() {
+  let releaseTimer;
+  const firstCore = new Promise(function(resolve) {
+    run.releaseSecondary = function() {
+      clearTimeout(releaseTimer);
+      run.releaseSecondary = null;
+      resolve();
+    };
+    // Do not block the rest of the dashboard on a slow/denied core.
+    releaseTimer = setTimeout(run.releaseSecondary, 250);
+  });
+  const primary = ceoLane(run, ceoPrimary, 3);
+  const names = primary.then(function() { return ceoReadWorkNames(run); });
+  const secondary = firstCore.then(function() {
+    if (ceoLive(run)) return ceoLane(run, ceoSecondary, 3);
+  });
+  const task = Promise.all([primary, names, secondary]).finally(function() {
     if (ceo.loading === task) ceo.loading = null;
   });
   ceo.loading = task;
@@ -457,6 +494,7 @@ const ceoWatch = window.__crmCeoScopeWatch || (window.__crmCeoScopeWatch = {});
 function ceoProbe() {
   if (ceoMount.isConnected && ctx.element.contains(ceoMount)) { ceoClearStale(); return; }
   if (ceoWatch.current === ceoProbe) ceoWatch.current = null;
+  ceoRun?.releaseSecondary?.();
   ceoRun = ceo.data = null;
 }
 ceoWatch.current = ceoProbe;

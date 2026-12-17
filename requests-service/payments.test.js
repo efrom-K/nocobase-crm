@@ -217,6 +217,10 @@ test('authors retain their own conversation, and assigned staff read only their 
   assert.throws(() => db.submit(viewer,input),{status:403});
   assert.equal(db.detail(id,director).nextStatus,null);
   assert.equal(db.detail(id,director).canManage,false);
+  assert.equal(db.detail(id,director).canDiscuss,false);
+  assert.equal(db.detail(id,viewer).canDiscuss,false);
+  assert.equal(db.detail(id,author).canDiscuss,true);
+  assert.equal(db.detail(id,{...senior,isDirector:true}).canDiscuss,true);
   assert.throws(() => db.discuss(director,id,{action:'message',comment:'Тест'},[]),{status:403});
   assert.throws(() => db.detail(other.id,author),{status:404});
   assert.throws(() => db.discuss(author,other.id,{action:'message',comment:'Тест'},[]),{status:404});

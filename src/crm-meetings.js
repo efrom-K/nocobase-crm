@@ -70,8 +70,7 @@ function mtInstallStyles() {
 #crm-meetings dialog[data-card]{width:min(1240px,calc(100% - 24px));height:min(820px,calc(100dvh - 24px));overflow:hidden}
 #crm-meetings .mt-modal{max-width:none;min-width:0;min-height:0}
 #crm-meetings [data-card] .mt-modal{height:100%;display:flex;flex-direction:column}
-#crm-meetings [data-card] .tk-card-body{flex:1;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-template-areas:"details thread"}
-#crm-meetings .tk-card-body .tk-tl{border-right:0;border-left:1px solid var(--mt-line)}
+#crm-meetings [data-card] .tk-card-body{flex:1}
 #crm-meetings .tk-box-t{margin:0;overflow-wrap:anywhere}
 #crm-meetings .tk-box-h{align-items:flex-start}
 #crm-meetings .tk-box-h .tk-x{flex-shrink:0}
@@ -83,7 +82,8 @@ function mtInstallStyles() {
 #crm-meetings .tk-form .mt-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px}
 #crm-meetings dialog :is(input:not([type=checkbox]),textarea,select){border:1px solid #c3cad8;border-radius:6px;padding:7px 10px;font:inherit;font-size:13.5px;background:#fff;color:#1f2433;box-sizing:border-box;min-width:0}
 #crm-meetings dialog :is(input,textarea,select):focus-visible{outline:2px solid #2f4a8a;outline-offset:1px}
-#crm-meetings .tk-comment textarea{background:var(--mt-surface);border-radius:8px}
+#crm-meetings dialog .crm-card-chat textarea{background:#f3f5f9;border-radius:16px;padding:7px 12px}
+#crm-meetings dialog .crm-card-chat textarea:focus{background:#fff}
 #crm-meetings .tk-pill.st-ok{color:#2f7d4f;background:#e5f1ea;border-color:#bdd9c8}
 #crm-meetings .tk-pill.st-badt{color:#a83232;background:#faeeee;border-color:#edc4c4}
 #crm-meetings .tk-f input[type=checkbox]{width:auto;margin:0}
@@ -94,10 +94,6 @@ function mtInstallStyles() {
 #crm-meetings .mt-text{white-space:pre-wrap;overflow-wrap:anywhere}
 #crm-meetings .mt-section-form{margin-top:12px}
 #crm-meetings .mt-section-form + .mt-section-form,#crm-meetings .mt-cancel{border-top:1px solid var(--mt-line);padding-top:12px}
-#crm-meetings .mt-thread{padding:12px;background:var(--mt-surface);min-height:0}
-#crm-meetings .mt-msg{background:#fff;border:1px solid var(--mt-line);border-radius:8px;padding:8px 12px;margin-bottom:8px;overflow-wrap:anywhere}
-#crm-meetings .mt-msg small{color:var(--mt-muted)}
-#crm-meetings .mt-msg p{margin:4px 0}
 #crm-meetings .mt-selected-people{display:flex;flex-wrap:wrap;gap:6px}
 #crm-meetings .mt-selected-people:not(:empty){margin-top:8px}
 #crm-meetings .mt-selected-people button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;background:var(--mt-surface)}
@@ -394,16 +390,38 @@ function mtCard(data) {
     if (meeting.status === 'planned') content += '<div class="tk-actions mt-cancel"><button type="button" class="tk-btn warn" data-cancel="one">Отменить встречу</button>'
       + (meeting.series ? '<button type="button" class="tk-btn warn" data-cancel="series">Отменить эту и следующие</button>' : '') + '</div>';
   }
-  content += '</section></div><section class="tk-tl"><div class="tk-tl-h"><b>Переписка</b></div><div class="tk-thread mt-thread" tabindex="0" role="region" aria-label="Переписка по совещанию">' + (entries.map(entry =>
-    '<div class="mt-msg"><small>' + mtEsc(entry.author + ' · ' + new Date(entry.created).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'}))
-    + '</small><p class="mt-text">' + mtEsc(entry.body) + '</p>' + (entry.task_id ? '<a href="/admin/tskpage01?open=task:' + Number(entry.task_id) + '">Задача №' + Number(entry.task_id) + '</a>' : '') + '</div>').join('')
-    || mtNotice('Сообщений пока нет')) + '</div>';
-  if (canWrite) content += '<form data-form="comment" class="tk-comment"><textarea name="body" maxlength="8000" required aria-label="Сообщение" placeholder="Написать сообщение…"></textarea><button type="submit" class="tk-btn pri" aria-label="Отправить">➤</button></form>';
-  mtShow(meeting.title, content + '</section></div>', status);
-  mtScrollThread();
+  content += '</section></div><section class="tk-tl"></section></div>';
+  mtShow(meeting.title, content, status);
+  const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.map(p => ({id:p.user_id, name:p.name}))];
+  const me = window.__crmProf?.me;
+  const chat = window.crmCardChat(mtModal.querySelector('.tk-tl'), {
+    title:'Переписка по совещанию', members, me:me?.id, limit:8000,
+    send:canWrite ? async text => {
+      if (mtState.saving) throw new Error('Дождитесь сохранения изменений');
+      mtState.saving = true;
+      try {
+        const updated = await mtApi('', {action:'comment',id:meeting.id,body:text});
+        if (mtState.card !== data || !mtDialog.open) return;
+        data.entries = updated.entries;
+        refreshThread(updated.entries);
+      } finally { mtState.saving = false; }
+    } : null
+  });
+  function refreshThread(rows) {
+    chat.update(rows.map(entry => {
+      // Older entries have no author ID. Only a unique roster match is a visual hint.
+      const matches = members.filter(p => p.name === entry.author);
+      return {
+        id:entry.author_id || (matches.length === 1 ? matches[0].id : null),
+        author:entry.author, text:entry.body, task:entry.task_id,
+        time:new Date(entry.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})
+      };
+    }));
+  }
+  refreshThread(entries);
 }
 function mtScrollThread() {
-  const thread = mtModal.querySelector('.mt-thread');
+  const thread = mtModal.querySelector('[data-cc-thread]');
   if (thread) thread.scrollTop = thread.scrollHeight;
 }
 async function mtOpen(id) {
@@ -473,7 +491,6 @@ mt.addEventListener('submit', event => {
     place: value('place'), agenda: value('agenda'), people: (value('people') ? value('people').split(',').map(Number) : []), repeat: value('repeat'), months: value('repeat') === 'no' ? 1 : Number(value('months'))});
   else {
     payload.id = mtState.card.meeting.id;
-    if (action === 'comment') payload.body = value('body');
     if (action === 'protocol') Object.assign(payload, {progress: value('progress'), decisions: value('decisions'), present: values('present')});
     if (action === 'task') Object.assign(payload, {title: value('title'), due: value('due'), person: Number(value('person'))});
   }

@@ -594,7 +594,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action');
+    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action' || p === '/messenger/group-call-members');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p === '/registry/counterparty-review' && req.method === 'POST') {
       limit('counterparty-review:' + user.id, 40, 60000);
@@ -752,6 +752,9 @@ http.createServer(async (req, res) => {
         throw new ApiError(403, 'Мессенджер доступен сотрудникам компании');
       }
       switch (p) {
+        case '/messenger/group-call-members':
+          limit('group-call-members:' + user.id, 90, 60000);
+          return send(res, 200, await messenger.groupCallMembers(user, await readJson(req, 1024)), origin);
         case '/messenger/setup': return send(res, 200, await messenger.setup(user), origin);
         case '/messenger/unread': return send(res, 200, await messenger.unread(user, await readJson(req, 2048)), origin);
         case '/messenger/read': return send(res, 200, await messenger.read(user, await readJson(req, 12288), token), origin);

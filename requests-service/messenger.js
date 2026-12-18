@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHmac } = require('node:crypto');
+const reactionEmoji = Object.freeze(['👍','❤️','😂','😮','😢','🔥']);
 
 const memberFields = ['id', 'user_id', 'conversation_id', 'last_read_at', 'joined_at'];
 const messageFields = ['id', 'conversation_id', 'author_id', 'message', 'attachment_id', 'created_at'];
@@ -86,7 +87,7 @@ function createMessenger({nb, list, q, ApiError, query}) {
         }) : []
     ]);
     if (!Array.isArray(otherMembers) || !Array.isArray(page)) throw new ApiError(502, 'Не удалось прочитать диалог');
-    return result({
+    const snapshot = {
       ...(actions ? { messageActions: { deleteOwn: canDeleteOwn } } : {}),
       ...(tracked !== undefined ? { deletedMessageIds } : {}),
       conversations: own.filter(row => row.conversation && ids.includes(row.conversation.id)).map(row => ({
@@ -103,7 +104,39 @@ function createMessenger({nb, list, q, ApiError, query}) {
         ...(row.message === TOMBSTONE ? { attachment_id: null } : {}),
         attachment: row.message !== TOMBSTONE && row.attachment ? pick(row.attachment, attachmentFields) : null
       }))
+    };
+    const response = result(snapshot);
+    if (conversationId == null || media || typeof sessionToken !== 'string' || !validCursor(body?.reactionCursor) || !query) return response;
+    const messageIds = [...new Set(snapshot.messages.slice(0, limit).map(row => row.id).filter(validId))];
+    const { rows } = await query('SELECT public.crm_messenger_reaction_state($1,$2,$3) AS result',
+      [user.id, conversationId, messageIds]).catch(error => {
+      if (['42883','42501'].includes(error.code)) return { rows: [] }; // rolling deploy before migration
+      throw error;
     });
+    if (!rows.length) return response;
+    const reactions = rows[0].result;
+    if (reactions == null) throw new ApiError(404, 'Диалог недоступен');
+    const reactionCursor = createHmac('sha256', sessionToken).update(JSON.stringify([
+      'messenger-reactions-v1', user.id, conversationId, messageIds, reactions
+    ])).digest('hex');
+    return { ...response, reactionCapability: { emoji: reactionEmoji, canReact: !user.readOnly && !user.crmReadOnly }, reactionCursor,
+      ...(reactionCursor !== body.reactionCursor ? { reactions } : {}) };
+  }
+
+  async function reaction(user, body) {
+    const { conversationId, messageId, emoji } = body || {};
+    if (!validId(conversationId) || !validId(messageId) || (emoji !== null && !reactionEmoji.includes(emoji))) {
+      throw new ApiError(400, 'Неверная реакция');
+    }
+    if (user.readOnly || user.crmReadOnly) throw new ApiError(403, 'Доступ только для просмотра');
+    if (!query) throw new ApiError(503, 'Реакции пока недоступны');
+    const { rows } = await query('SELECT public.crm_messenger_reaction_set($1,$2,$3,$4) AS result',
+      [user.id, conversationId, messageId, emoji]).catch(error => {
+      if (['42883','42501'].includes(error.code)) throw new ApiError(503, 'Реакции пока недоступны');
+      throw error;
+    });
+    if (!rows[0]?.result) throw new ApiError(404, 'Сообщение недоступно');
+    return { messageId, reactions: rows[0].result };
   }
 
   async function unread(user, body) {
@@ -250,7 +283,7 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return rows[0].result;
   }
 
-  return { read, unread, send, deleteOwn, markRead, setup, changeMembers, preferences };
+  return { read, unread, send, deleteOwn, markRead, setup, changeMembers, preferences, reaction };
 }
 
 module.exports = { createMessenger };

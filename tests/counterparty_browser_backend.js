@@ -1,7 +1,8 @@
 // Loopback-only disposable harness. Browser -> actual review() -> stub NocoBase ACL -> real SQLite index.
 'use strict';
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
-const {createReview}=require('../requests-service/counterparty');
+const {createReview,createAffiliationReview}=require('../requests-service/counterparty');
+const {createAffiliated}=require('../requests-service/affiliations');
 const src=fs.readFileSync(path.join(__dirname,'../src/contract-modals.js'),'utf8');
 const panel=fs.readFileSync(path.join(__dirname,'../src/_counterparty-review.js'),'utf8');
 const npd=fs.readFileSync(path.join(__dirname,'../src/_npd-status.js'),'utf8');
@@ -63,23 +64,30 @@ const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="
 <label>Тип контрагента <select data-field="tenant_type"><option>Юрлицо</option><option>ИП</option><option>Физлицо</option><option>Самозанятый</option></select></label>
 <label>ОГРН<input data-field="ogrn"></label><label>Дата договора<input type="date" data-field="date_signed"></label><div class="cm-stage-edit-actions"><button type="button">Сохранить</button></div></form>
 </div></div></main><script src="/fixture.js"></script>`;
-let review,counts={};
+let review,affiliations,providerCalls=0,counts={};
 const server=http.createServer(async(req,res)=>{
  const send=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(obj));};
  if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});return res.end(html);}
  if(req.url==='/fixture.js'){res.writeHead(200,{'Content-Type':'application/javascript;charset=utf-8'});return res.end(script);}
  if(req.url==='/counts')return send(200,counts);
+ if(req.url==='/affiliation-counts')return send(200,{providerCalls});
  if(req.url.startsWith('/api/rental_contracts:get?')){
    if(req.headers.authorization!=='Bearer fixture'||req.headers['x-role']!=='manager')return send(403,{});
    const id=Number(req.url.match(/filterByTk=(\d+)/)?.[1]);
-   if(![37,38,39,40].includes(id))return send(404,{});
-   return send(200,{data:{id,inn:id===40?'000000000184':'0000000018',tenant_type:id===40?'Самозанятый':'Юрлицо'}});
+   if(![37,38,39,40,41].includes(id))return send(404,{});
+   return send(200,{data:{id,inn:id>=40?'000000000184':'0000000018',tenant_type:id>=40?'Самозанятый':'Юрлицо'}});
+ }
+ if(req.url==='/rqsvc/registry/counterparty-affiliations'&&req.method==='POST'){
+   let buf='';for await(const chunk of req)buf+=chunk;
+   const body=JSON.parse(buf);
+   try{return send(200,await affiliations({token:req.headers.authorization?.slice(7),userId:1,role:req.headers['x-role'],body}));}
+   catch(e){return send(e.status||500,{error:e.message});}
  }
  if(req.url==='/rqsvc/registry/counterparty-review'&&req.method==='POST'){
    let buf='';for await(const chunk of req)buf+=chunk;
    const body=JSON.parse(buf);counts[body.inn]=(counts[body.inn]||0)+1;
    try{
-     const result=await review[body.id===38?1:body.id===39?2:0]({token:req.headers.authorization?.slice(7),role:req.headers['x-role'],body});
+     const result=await review[body.id===38?1:body.id===39?2:body.id===41?3:0]({token:req.headers.authorization?.slice(7),role:req.headers['x-role'],body});
      if(body.inn==='0000000032') await new Promise(resolve=>setTimeout(resolve,1100));
      return send(200,result);
    }catch(e){return send(e.status||500,{error:e.message});}
@@ -87,6 +95,17 @@ const server=http.createServer(async(req,res)=>{
  send(404,{});
 });
 server.listen(0,'127.0.0.1',()=>{const port=server.address().port;
- review=[process.argv[2],process.argv[3],'/nonexistent-fixture-index'].map(indexFile=>createReview({nbUrl:'http://127.0.0.1:'+port,indexFile}));
+ const nbUrl='http://127.0.0.1:'+port;
+ review=[process.argv[2],process.argv[3],'/nonexistent-fixture-index',process.argv[2]]
+   .map((indexFile,i)=>createReview({nbUrl,indexFile,affiliationsEnabled:i===3}));
+ affiliations=createAffiliationReview({nbUrl,enabled:true,lookup:createAffiliated({enabled:true,getToken:async()=> 'synthetic',fetchImpl:async(url,opts)=>{
+   providerCalls++;
+   const isFounder=JSON.parse(opts.body).scope[0]==='FOUNDERS';
+   return new Response(JSON.stringify({suggestions:isFounder ? [
+      {data:{type:'LEGAL',ogrn:'0000000000011',state:{status:'ACTIVE'}}},
+      {data:{type:'LEGAL',ogrn:'0000000000011',state:{status:'ACTIVE'}}}
+   ] : [{data:{type:'LEGAL',ogrn:'0000000000022'}}]}));
+ }})});
+
  console.log(port);
 });

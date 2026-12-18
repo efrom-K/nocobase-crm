@@ -339,9 +339,11 @@ function injectStyle() {
 
     .msgr-attach-btn { width:38px; height:38px; border-radius:50%; background:#f3f5f9; border:1px solid #dfe3ec; color:#5b6478; cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; transition:background .12s; }
     .msgr-attach-btn:hover { background:#eef2f9; color:#1c2d58; }
-    .msgr-att-image { max-width:220px; max-height:220px; border-radius:12px; display:block; cursor:pointer; background:#dfe3ec; }
+    .msgr-att-image { width:100%; height:100%; object-fit:contain; border-radius:12px; display:block; cursor:pointer; background:#dfe3ec; }
     .msgr-image-button { padding:0; border:0; background:none; cursor:zoom-in; max-width:100%; }
     .msgr-image-button img { max-width:min(220px, 100%); cursor:inherit; }
+    .msgr-inline-image { position:relative; width:clamp(128px, 48vw, 200px); aspect-ratio:4/3; }
+    .msgr-inline-image img { position:absolute; inset:0; }
     .msgr-image-view { position:fixed; inset:0; box-sizing:border-box; width:100%; height:100dvh; max-width:none; max-height:none; margin:0; border:0; padding:12px; background:#101522; color:#fff; }
     .msgr-image-view[open] { display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; }
     .msgr-image-view header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
@@ -1771,7 +1773,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
     let attHtml = '';
     if (att) {
       if (isImageMime(att.mimetype)) {
-        attHtml = '<button type="button" class="msgr-image-button" data-image-url="' + esc(att.url) + '" data-image-name="' + esc(attachmentName(att)) + '" aria-label="Открыть изображение"><img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(attachmentName(att)) + '" style="min-height:80px"></button>';
+        attHtml = '<button type="button" class="msgr-image-button msgr-inline-image" data-image-url="' + esc(att.url) + '" data-image-name="' + esc(attachmentName(att)) + '" aria-label="Открыть изображение"><img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(attachmentName(att)) + '"></button>';
       } else {
         attHtml = '<div class="msgr-att-file" data-att-url="' + esc(att.url) + '" data-att-name="' + esc((att.title || 'file') + (att.extname || '')) + '" style="cursor:pointer">' +
           '<div class="msgr-att-file-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg></div>' +

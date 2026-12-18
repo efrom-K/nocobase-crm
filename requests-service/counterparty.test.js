@@ -28,6 +28,11 @@ test('NocoBase row/field ACL uses user token and active role before reading fact
   assert.equal(count,1);assert.equal(r.saved,true);
   assert.match(last.url,/rental_contracts:get\?filterByTk=37&fields=id,inn,tenant_type$/);
   assert.equal(last.opts.headers.Authorization,'Bearer fixture');assert.equal(last.opts.headers['X-Role'],'manager');
+  const npd={...body,inn:ip,partyType:'Самозанятый'};
+  assert.deepEqual(await review({token:'fixture',role:'manager',body:npd}),{saved:false});
+  assert.deepEqual(await make(200,{id:37,inn:ip,tenant_type:'Самозанятый'})({token:'fixture',role:'manager',body:npd}),{saved:true});
+  await assert.rejects(make(403,{})({token:'fixture',role:'manager',body:npd}),e=>e.status===403);
+  assert.equal(count,1,'NPD must not read the business debt snapshot');
 });
 test('local database: record / absence / stale / unavailable / not applicable, without remote IO',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fns-fixture-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

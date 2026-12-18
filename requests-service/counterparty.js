@@ -39,7 +39,7 @@ function createReview({nbUrl, indexFile, fetchImpl=fetch, readIndex=localSnapsho
     if (!token) throw httpError(401,'Войдите в CRM заново');
     const {collection,id,inn,partyType} = body || {};
     if (!collections.has(collection) || !Number.isSafeInteger(id) || id<1 || !validInn(inn) ||
-        !['Юрлицо','ИП'].includes(partyType) || (inn.length===12)!==(partyType==='ИП'))
+        !['Юрлицо','ИП','Самозанятый'].includes(partyType) || (inn.length===12)!==(partyType!=='Юрлицо'))
       throw httpError(400,'Проверьте тип контрагента и ИНН');
     const headers={Authorization:'Bearer '+token,'X-Authenticator':'basic'};
     if (role) headers['X-Role']=role;
@@ -57,7 +57,10 @@ function createReview({nbUrl, indexFile, fetchImpl=fetch, readIndex=localSnapsho
       throw httpError(403,'Карточка недоступна');
     // Public, locally indexed company facts ONLY for an unsaved 10-digit input.
     // Never call a remote service or return facts about a private person from this endpoint.
-    return {fns:readIndex(inn,indexFile), saved:String(rec.inn || '')===inn && rec.tenant_type===partyType};
+    const saved=String(rec.inn || '')===inn && rec.tenant_type===partyType;
+    // The local route only checks card access. The official status, if needed, is requested by the browser.
+    if (partyType==='Самозанятый') return {saved};
+    return {fns:readIndex(inn,indexFile), saved};
   };
 }
 module.exports={validInn,localSnapshot,createReview,passport};

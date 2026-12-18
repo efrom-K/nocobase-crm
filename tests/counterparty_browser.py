@@ -53,7 +53,7 @@ def main():
                 expect(hint.locator('.cm-review-positive')).to_contain_text('действует')
                 assert hint.locator('.cm-review-alert').count()==0,'stale debt is never red'
                 assert page.evaluate('fx.fixture.calls')==1 and counts()=={'0000000018':1}
-                assert hint.evaluate("e => e.parentElement === document.querySelector('form') && e.previousElementSibling.contains(document.querySelector('[data-field=ogrn]'))")
+                assert hint.evaluate("e => e.parentElement === document.querySelector('form') && e.previousElementSibling.contains(document.querySelector('[data-field=date_signed]'))")
                 assert not page.locator('details').count() and field.evaluate('e => e === document.activeElement')
                 assert raw.get_attribute('aria-live')=='polite' and raw.get_attribute('aria-atomic')=='true'
                 assert hint.locator('.cm-review-icon[aria-hidden=true]').count()>=2
@@ -79,7 +79,11 @@ def main():
                 page.wait_for_timeout(520)
                 assert counts().get('0000000032')==1
                 field.fill('0000000025')
-                expect(hint).to_contain_text('строки по этому ИНН нет. Это не означает отсутствия долгов')
+
+                expect(hint).to_contain_text('ФНС · на 10.01.2025: опубликованной налоговой задолженности не найдено.')
+                assert hint.get_by_text('опубликованной налоговой задолженности не найдено',exact=False).evaluate("e => !e.className && e.querySelector('span') === null")
+                assert hint.get_by_role('link',name='ФНС: участие в ЮЛ (руководитель или учредитель)').get_attribute('href')=='https://pb.nalog.ru/'
+                assert '₽' not in hint.inner_text()
                 expect(hint.locator('.cm-review-alert')).to_contain_text('ликвидируется')
                 assert 'банкротство по статусу' not in hint.inner_text()
                 page.wait_for_timeout(1100)
@@ -98,7 +102,11 @@ def main():
                 page.locator('select').select_option('Физлицо');field.fill('000000000184')
                 page.wait_for_timeout(450);assert '000000000184' not in counts() and not hint.is_visible()
                 page.locator('select').select_option('ИП')
-                expect(hint).to_contain_text('только для юрлиц, не для ИП')
+                expect(hint).to_contain_text('Долги ИП по ней не проверяются')
+                expect(hint.locator('.cm-review-positive')).to_contain_text('ИП действует. ЕГРИП через DaData')
+                ogrn.fill('000000000000022')
+                expect(hint).to_contain_text('ОГРНИП в карточке не совпадает с ОГРНИП из ЕГРИП')
+                assert 'опубликованной налоговой задолженности не найдено' not in hint.inner_text()
                 page.evaluate("fx.ctx.api.auth.role='unprivileged'; fx.mount()")
                 page.locator('select').select_option('Юрлицо');field.fill('0000000018')
                 expect(hint).to_contain_text('Нет доступа к проверке для этой карточки.')
@@ -110,7 +118,67 @@ def main():
                 expect(hint.locator('.cm-review-caution').filter(has_text='снимок недоступен')).to_contain_text('Задолженность не проверена.')
                 assert '2,43 ₽' not in hint.inner_text() and not hint.locator('.cm-review-alert').count()
                 assert errors==[] and foreign==[],(errors,foreign)
+                npd=browser.new_page(viewport={'width':390,'height':844})
+                npd.on('pageerror',lambda e:errors.append(str(e)))
+                npd.route('**/*',route); npd.goto(url)
+                npd.evaluate("window.mockNow=Date.parse('2026-02-01T22:30:00Z'); Date.now=()=>window.mockNow; fx.useNpdFixture()")
+                status=npd.get_by_role('status',name='Проверка контрагента по ИНН')
+                expect(status.locator('.cm-review-positive')).to_contain_text('НПД подтверждён на 10.01.2025 (дата договора)')
+                assert npd.locator('[data-active-readonly] .cm-counterparty-result').is_visible()
+                assert npd.evaluate("fx.fixture.npd.map(r=>r.body)")==[{'inn':'000000000184','requestDate':'2025-01-10'}]
+                assert npd.evaluate("fx.fixture.npd[0].options.credentials==='omit' && fx.fixture.npd[0].options.referrerPolicy==='no-referrer'")
+                npd.evaluate("fx.viewMode('edit')")
+                expect(status).to_contain_text('НПД подтверждён на 10.01.2025')
+                assert npd.evaluate("fx.fixture.npd.length")==1
+                date=npd.get_by_label('Дата договора')
+                date.fill('2025-01-11')
+                expect(status.locator('.cm-review-caution')).to_contain_text('НПД не подтверждён на 11.01.2025 (дата из формы)')
+                assert npd.evaluate("fx.fixture.npd.length")==2
+                date.fill('2025-01-12')
+                expect(status).to_contain_text('статус НПД на 12.01.2025 (дата из формы) сейчас недоступен')
+                assert npd.evaluate("fx.fixture.npd.length")==2,'local budget must prevent a third request'
+                npd.evaluate('window.mockNow+=61000')
+                date.fill('2025-01-12')
+                expect(status).to_contain_text('статус НПД на 12.01.2025 (дата из формы) сейчас недоступен')
+                assert npd.evaluate("fx.fixture.npd.length")==3
+                date.fill('2025-01-13')
+                expect(status).to_contain_text('статус НПД на 13.01.2025 (дата из формы) сейчас недоступен')
+                assert npd.evaluate("fx.fixture.npd.length")==3,'provider cooldown must be honored'
+                npd.evaluate('window.mockNow+=61000')
+                date.fill('2025-01-14')
+                npd.wait_for_timeout(600)
+                assert npd.evaluate("fx.fixture.npd.length")==4
+                date.fill('2025-01-13')
+                expect(status).to_contain_text('статус НПД на 13.01.2025 (дата из формы) сейчас недоступен')
+                npd.wait_for_timeout(800)
+                assert '14.01.2025' not in status.inner_text() and not status.locator('.cm-review-positive').count()
+                date.fill('2027-01-01')
+                expect(status).to_contain_text('не позже сегодняшнего дня')
+                npd.evaluate("document.querySelector('[data-npd-signed-date]').setAttribute('data-npd-signed-date',''); fx.viewMode('read')")
+                expect(status).to_contain_text('Дата договора не указана. Статус НПД не проверен.')
+                assert npd.evaluate("fx.fixture.npd.length")==5
+                npd.evaluate("window.mockNow+=61000; fx.viewMode('edit'); fx.ctx.api.auth.role='unprivileged'; fx.mount(40)")
+                date.fill('2025-01-15')
+                expect(status).to_contain_text('Нет доступа к проверке для этой карточки.')
+                assert npd.evaluate("fx.fixture.npd.length")==5
+                npd.evaluate("fx.ctx.api.auth.role='manager'; fx.mount(40)")
+                date.fill('')
+                expect(status).to_contain_text('02.02.2026 (сегодня; дата договора не указана)')
+                assert npd.evaluate("fx.fixture.npd.at(-1).body.requestDate")=='2026-02-02'
+                before=npd.evaluate("fx.fixture.npd.length")
+                npd.locator('select').select_option('Физлицо')
+                npd.wait_for_timeout(450)
+                assert not status.is_visible() and npd.evaluate("fx.fixture.npd.length")==before
+                npd.evaluate("window.mockNow+=61000");date.fill('2025-01-16')
+                npd.evaluate("document.querySelector('main').__counterpartyPromptNpd('000000000184',()=>{document.querySelector('select').value='Самозанятый';document.querySelector('select').dispatchEvent(new Event('change',{bubbles:true}));})")
+                expect(status).to_contain_text('НПД подтверждён на 16.01.2025')
+                assert 'НПД — статус налогового режима, не проверка долгов' in status.inner_text()
+                assert status.get_by_role('link',name='ФНС: участие в ЮЛ (руководитель или учредитель)').get_attribute('href')=='https://pb.nalog.ru/'
+                status.get_by_role('button',name='Отметить как самозанятого').click()
+                expect(status).to_contain_text('НПД подтверждён на 16.01.2025')
+                assert npd.evaluate("fx.fixture.npd.length")==before+1
+                assert errors==[] and foreign==[],(errors,foreign)
                 browser.close()
-            print('PASS: inline edit/read, 3 widths, contrast and live region, delay/race, matching and mismatched OGRN, actual status vs stale/unavailable/absent, ACL and no outbound calls.')
+            print('PASS: LLC/IP/NPD inline, 3 widths, contrast/date/ACL/races, neutral FNS absence, manual affiliations and NPD, no outbound calls.')
         finally:srv.terminate();srv.wait(timeout=5)
 if __name__=='__main__':main()

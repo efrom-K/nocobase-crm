@@ -85,3 +85,46 @@ BEGIN
   THEN RAISE EXCEPTION 'Disabling deletion altered history'; END IF;
 END $$;
 ROLLBACK;
+
+-- Run both additive migrations against the same isolated PostgreSQL snapshot.
+CREATE TABLE public.users (id bigint PRIMARY KEY);
+INSERT INTO public.users VALUES (1),(2),(3);
+\ir ../db/migrations/043_messenger_reactions.sql
+\ir ../db/migrations/043_messenger_reactions.sql
+DO $$
+BEGIN
+  IF has_table_privilege('crm_push_service','public.crm_messenger_reactions','SELECT')
+     OR has_function_privilege('synthetic_staff','public.crm_messenger_reaction_set(bigint,bigint,bigint,text)','EXECUTE')
+  THEN RAISE EXCEPTION 'Reaction privileges leak direct storage'; END IF;
+END $$;
+SET ROLE crm_push_service;
+DO $$
+DECLARE
+  one jsonb := '{"mine":"👍","counts":[{"emoji":"👍","count":1}]}'::jsonb;
+BEGIN
+  IF public.crm_messenger_reaction_set(1,11,101,'👍') IS NOT NULL
+     OR public.crm_messenger_reaction_set(3,11,103,'👍') IS NOT NULL
+     OR public.crm_messenger_reaction_set(1,22,103,'👍') IS NOT NULL
+  THEN RAISE EXCEPTION 'Reaction escaped accessible live messages'; END IF;
+  IF public.crm_messenger_reaction_set(1,11,103,'👍') IS DISTINCT FROM one
+  THEN RAISE EXCEPTION 'First reaction was not saved'; END IF;
+  IF public.crm_messenger_reaction_set(1,11,103,'👍') IS DISTINCT FROM one
+  THEN RAISE EXCEPTION 'Reaction lost idempotence'; END IF;
+  IF public.crm_messenger_reaction_state(2,11,ARRAY[103]::bigint[]) IS DISTINCT FROM '{"103":{"mine":null,"counts":[{"emoji":"👍","count":1}]}}'::jsonb
+  THEN RAISE EXCEPTION 'Reaction leaked another actor'; END IF;
+  IF public.crm_messenger_reaction_set(2,11,103,'👍') IS DISTINCT FROM '{"mine":"👍","counts":[{"emoji":"👍","count":2}]}'::jsonb
+  THEN RAISE EXCEPTION 'Two-user reaction totals are incorrect'; END IF;
+  IF public.crm_messenger_reaction_set(2,11,103,NULL) IS DISTINCT FROM '{"mine":null,"counts":[{"emoji":"👍","count":1}]}'::jsonb
+  THEN RAISE EXCEPTION 'Removing a reaction erased another actor'; END IF;
+  IF public.crm_messenger_delete_own(2,11,ARRAY[103]::bigint[]) IS DISTINCT FROM '{"deleted":[103]}'::jsonb
+  THEN RAISE EXCEPTION 'Author could not delete own message'; END IF;
+  IF public.crm_messenger_reaction_state(1,11,ARRAY[103]::bigint[]) IS DISTINCT FROM '{}'::jsonb
+  THEN RAISE EXCEPTION 'Deleting a message did not hide reactions'; END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM public.crm_messenger_reactions)
+     OR (SELECT COUNT(*) FROM public.crm_messenger_deletion_audit) <> 3
+  THEN RAISE EXCEPTION 'Tombstone did not remove reactions or preserve audit'; END IF;
+END $$;

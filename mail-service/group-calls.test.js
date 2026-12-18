@@ -97,3 +97,16 @@ test('concurrent joins/rejoins accept at most one authenticated session for a me
   r = await Promise.allSettled([x.rejoin(33), x.rejoin(33)]);
   assert.equal(r.filter(v => v.status === 'fulfilled').length,1);
 });
+
+test('standard deploy ships every mail-service Docker COPY input in service order', () => {
+  const fs = require('node:fs');
+  const services = require('../deploy/services.json');
+  const list = Object.keys(services);
+  assert.ok(list.indexOf('requests-service') < list.indexOf('mail-service'));
+  const dockerfile = fs.readFileSync(__dirname + '/Dockerfile','utf8');
+  for (const line of dockerfile.split('\n').filter(l => /^COPY /.test(l))) {
+    for (const src of line.trim().split(/\s+/).slice(1,-1))
+      assert.ok(services['mail-service'].files.includes(src), src);
+  }
+  assert.ok(services['requests-service'].files.includes('messenger.js'));
+});

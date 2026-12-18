@@ -860,7 +860,7 @@ function rtcFinish(callId) {
     notifyUser(uid, 'Пропущенный звонок', pr.fromName + (pr.msg.data && pr.msg.data.video ? ' — видеозвонок' : ' — звонок'), '/admin/msgspage01');
   }
 }
-const groupRingInFlight = new Set();
+const groupRingInFlight = new Set(), groupRingIdsInFlight = new Set();
 async function rtcSend(user, b, token) {
   const type = String(b.type || '');
   if (RTC_TYPES.indexOf(type) === -1) throw new ApiError(400, 'BAD_TYPE');
@@ -871,17 +871,18 @@ async function rtcSend(user, b, token) {
   const pr = rtcPending.get(call);
   if (type === 'ring') {
     if (pr) return {delivered: {}};
+    if (groupRingIdsInFlight.has(call) || groupCalls.reserved(call)) throw new ApiError(409, 'CALL_ID_IN_USE');
     if ([...rtcPending.values()].some(pending => pending.from === me)) throw new ApiError(429, 'CALL_PENDING');
   }
   let data = b.data == null ? null : b.data, signalType = type;
   if (type === 'ring') {
     if (groupRingInFlight.has(me)) throw new ApiError(429, 'CALL_PENDING');
     if (groupMembersUrl && data?.groupRejoinV === 1) {
-      groupRingInFlight.add(me);
+      groupRingInFlight.add(me); groupRingIdsInFlight.add(call);
       try {
         const enhanced = await groupCalls.ring(user, call, to, data, token);
         data = enhanced || { ...data, groupConvId:null, groupRejoinV:0 };
-      } finally { groupRingInFlight.delete(me); }
+      } finally { groupRingInFlight.delete(me); groupRingIdsInFlight.delete(call); }
     } else if (data?.groupRejoinV === 1 || data?.groupConvId != null) {
       data = { ...data, groupConvId:null, groupRejoinV:0 };
     }
@@ -938,7 +939,7 @@ function readBody(req, limit) {
     req.on('error', reject);
   });
 }
-async function readJson(req) { const b = await readBody(req, 8 * 1024 * 1024); try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { throw new ApiError(400, 'BAD_JSON'); } }
+async function readJson(req, limit = 8 * 1024 * 1024) { const b = await readBody(req, limit); try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { throw new ApiError(400, 'BAD_JSON'); } }
 function uidList(v) { return [].concat(v || []).map(Number).filter(n => n > 0); }
 
 function requireMailboxAccess(user) { if (user.readOnly) throw new ApiError(403, 'READ_ONLY', 'Режим просмотра CRM не включает почту и переписки'); }

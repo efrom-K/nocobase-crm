@@ -330,3 +330,61 @@ test('thread can advertise deletion and refresh tracked tombstones beyond the pa
   await assert.rejects(read({ id: 8 }, body), { status: 404 });
   await assert.rejects(read({ id: 7 }, { ...body, trackedMessageIds: [null] }), { status: 400 });
 });
+
+test('reaction cursor clocks an older in-window change without resending the thread', async () => {
+  const account = {id: 7}, session = 'fixture-session';
+  const page = Array.from({length: 120}, (_, i) => ({id: 120-i, conversation_id:12, message:'fixture'}));
+  const membership = {id:1,user_id:7,conversation_id:12,conversation:{id:12}};
+  let state = {}, queries = 0, scoped, available = true;
+  const {read} = createMessenger({
+    ApiError, q: encodeURIComponentJson, list: async () => [membership], nb: async () => page,
+    query: async (sql, args) => {
+      assert.match(sql,/crm_messenger_reaction_state/);
+      queries++;
+      scoped=args;
+      if (!available) throw Object.assign(new Error('no migration'),{code:'42883'});
+      return {rows:[{result:state}]};
+    },
+  });
+  const base={conversationId:12,limit:120,threadCursor:'',reactionCursor:''};
+  const first=await read(account,base,session);
+  assert.deepEqual(scoped,[7,12,page.map(m=>m.id)]);
+  assert.ok(first.reactionCapability.canReact);
+  assert.deepEqual(first.reactions,{});
+  const next={...base,threadCursor:first.threadCursor,reactionCursor:first.reactionCursor};
+  state={1:{mine:'👍',counts:[{emoji:'👍',count:2}]}};
+  const updated=await read(account,next,session);
+  assert.equal(updated.unchanged,true);
+  assert.equal(updated.messages,undefined);
+  assert.notEqual(updated.reactionCursor,first.reactionCursor);
+  assert.deepEqual(updated.reactions,state);
+  const same=await read({...account,crmReadOnly:true},{...next,reactionCursor:updated.reactionCursor},session);
+  assert.equal(same.reactions,undefined);
+  assert.equal(same.reactionCapability.canReact,false);
+  state={};
+  const removed=await read(account,{...next,reactionCursor:updated.reactionCursor},session);
+  assert.deepEqual(removed.reactions,{});
+  assert.equal(queries,4);
+  available=false;
+  const rolling=await read(account,next,session);
+  assert.deepEqual(rolling,{threadCursor:first.threadCursor,unchanged:true});
+});
+
+test('set reaction validates desired state and forwards only authenticated actor', async () => {
+  const args=[];
+  let valid=true;
+  const {reaction} = createMessenger({ApiError, query:async(sql, values) => {
+    assert.match(sql,/crm_messenger_reaction_set/);
+    args.push(values);
+    return {rows:[{result:valid?{mine:values[3],counts:[]}:null}]};
+  }});
+  const account={id:7}, body={conversationId:12,messageId:8,emoji:'👍',userId:99};
+  assert.deepEqual(await reaction(account,body),{messageId:8,reactions:{mine:'👍',counts:[]}});
+  assert.deepEqual(await reaction(account,{...body,emoji:null}),{messageId:8,reactions:{mine:null,counts:[]}});
+  assert.deepEqual(args,[[7,12,8,'👍'],[7,12,8,null]]);
+  await assert.rejects(reaction(account,{...body,emoji:'💸'}),{status:400});
+  await assert.rejects(reaction(account,{...body,emoji:undefined}),{status:400});
+  await assert.rejects(reaction({...account,crmReadOnly:true},body),{status:403});
+  valid=false;
+  await assert.rejects(reaction(account,body),{status:404});
+});

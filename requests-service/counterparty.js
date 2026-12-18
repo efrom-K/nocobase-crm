@@ -34,17 +34,14 @@ function localSnapshot(inn, filename, now = Date.now()) {
   } catch { return base; } finally { if (db) db.close(); }
 }
 
-function createReview({nbUrl, indexFile, fetchImpl=fetch, readIndex=localSnapshot}) {
-  return async function review({token, role, body}) {
+function createReader(nbUrl, fetchImpl) {
+  return async function read({token, role, collection, id}) {
     if (!token) throw httpError(401,'Войдите в CRM заново');
-    const {collection,id,inn,partyType} = body || {};
-    if (!collections.has(collection) || !Number.isSafeInteger(id) || id<1 || !validInn(inn) ||
-        !['Юрлицо','ИП','Самозанятый'].includes(partyType) || (inn.length===12)!==(partyType!=='Юрлицо'))
-      throw httpError(400,'Проверьте тип контрагента и ИНН');
+    if (!collections.has(collection) || !Number.isSafeInteger(id) || id<1)
+      throw httpError(400,'Проверьте карточку контрагента');
     const headers={Authorization:'Bearer '+token,'X-Authenticator':'basic'};
     if (role) headers['X-Role']=role;
     // The user's NocoBase token AND active role govern record & field visibility.
-    // The requests-service account must not read records for this action.
     let response, rec;
     try {
       response=await fetchImpl(nbUrl+'/api/'+collection+':get?filterByTk='+id+'&fields=id,inn,tenant_type',
@@ -55,12 +52,38 @@ function createReview({nbUrl, indexFile, fetchImpl=fetch, readIndex=localSnapsho
       throw httpError(503,'Не удалось проверить доступ к карточке');
     if (!response.ok || Number(rec?.id)!==id || !Object.hasOwn(rec,'inn') || !Object.hasOwn(rec,'tenant_type'))
       throw httpError(403,'Карточка недоступна');
-    // Public, locally indexed company facts ONLY for an unsaved 10-digit input.
-    // Never call a remote service or return facts about a private person from this endpoint.
-    const saved=String(rec.inn || '')===inn && rec.tenant_type===partyType;
-    // The local route only checks card access. The official status, if needed, is requested by the browser.
-    if (partyType==='Самозанятый') return {saved};
-    return {fns:readIndex(inn,indexFile), saved};
+    return rec;
   };
 }
-module.exports={validInn,localSnapshot,createReview,passport};
+function supportsAffiliation(rec) {
+  return ['ИП','Самозанятый'].includes(rec.tenant_type) && validInn(rec.inn) && rec.inn.length===12;
+}
+function createReview({nbUrl, indexFile, fetchImpl=fetch, readIndex=localSnapshot, affiliationsEnabled=false}) {
+  const read=createReader(nbUrl,fetchImpl);
+  return async function review({token, role, body}) {
+    if (!token) throw httpError(401,'Войдите в CRM заново');
+    const {collection,id,inn,partyType} = body || {};
+    if (!validInn(inn) || !['Юрлицо','ИП','Самозанятый'].includes(partyType) ||
+        (inn.length===12)!==(partyType!=='Юрлицо')) throw httpError(400,'Проверьте тип контрагента и ИНН');
+    const rec=await read({token,role,collection,id});
+    const saved=String(rec.inn || '')===inn && rec.tenant_type===partyType;
+    const result={saved};
+    if (affiliationsEnabled && saved && supportsAffiliation(rec)) result.affiliationsAvailable=true;
+    if (partyType!=='Самозанятый') result.fns=readIndex(inn,indexFile);
+    return result;
+  };
+}
+function createAffiliationReview({nbUrl,enabled=false,lookup,fetchImpl=fetch}) {
+  const read=createReader(nbUrl,fetchImpl);
+  return async function affiliationReview({token, role, userId, body}) {
+    if (!token) throw httpError(401,'Войдите в CRM заново');
+    if (!enabled) return {status:'disabled'};
+    if (!body || Object.keys(body).some(k=>!['collection','id'].includes(k)))
+      throw httpError(400,'Для проверки нужна только карточка контрагента');
+    const rec=await read({token,role,collection:body.collection,id:body.id});
+    // Deliberately never accept a personal INN, name or supposed manager from the browser.
+    if (!supportsAffiliation(rec)) return {status:'not_applicable'};
+    return lookup({inn:rec.inn,userId,session:token,role});
+  };
+}
+module.exports={validInn,localSnapshot,createReview,createAffiliationReview,passport};

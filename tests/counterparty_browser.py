@@ -177,6 +177,13 @@ def main():
                 status.get_by_role('button',name='Отметить как самозанятого').click()
                 expect(status).to_contain_text('НПД подтверждён на 16.01.2025')
                 assert npd.evaluate("fx.fixture.npd.length")==before+1
+                assert json.load(urlopen(url+'/affiliation-counts'))=={'providerCalls':0}
+                npd.locator('select').select_option('Самозанятый')
+                npd.evaluate('window.mockNow+=61000; fx.mount(41); fx.viewMode("read")')
+                expect(status).to_contain_text('Учредитель (участник): 1 ЮЛ по результатам DaData · действующих среди полученных: 1')
+                expect(status).to_contain_text('Руководитель: 1 ЮЛ по результатам DaData · статус неизвестен: 1')
+                assert json.load(urlopen(url+'/affiliation-counts'))=={'providerCalls':2}
+                assert '0000000000011' not in status.inner_text()
                 assert errors==[] and foreign==[],(errors,foreign)
                 browser.close()
             print('PASS: LLC/IP/NPD inline, 3 widths, contrast/date/ACL/races, neutral FNS absence, manual affiliations and NPD, no outbound calls.')

@@ -17,7 +17,9 @@
       "purge_stale_drafts.py",
       "request_reminders.py",
       "serve_backup.sh",
-      "skud_sync.py"
+      "skud_sync.py",
+      "import_counterparty_fns.py",
+      "update_counterparty_fns.py"
     ]
   },
   "mail-service": {
@@ -67,7 +69,8 @@
       "object-map.html",
       "package.json",
       "Dockerfile",
-      "docker-compose.yml"
+      "docker-compose.yml",
+      "counterparty.js"
     ]
   }
 }

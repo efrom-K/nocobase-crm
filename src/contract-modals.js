@@ -2695,10 +2695,31 @@ const PARTY_STATUS = { LIQUIDATING: 'ликвидируется', LIQUIDATED: '�
 function tenantTypeShowsRegistryStatus(type, registryType) {
   return !type || ((type === 'ИП' || type === 'Юрлицо') && (!registryType || type === registryType));
 }
-window.__cmPartyCache = window.__cmPartyCache || {};
-// { found:false } | { found:true, values:{…поля договора}, status, statusText, name } ; null — DaData недоступна
-async function lookupParty(inn) {
-  if (window.__cmPartyCache[inn]) return window.__cmPartyCache[inn];
+// Keep only recent observations for the active identity/role. An in-flight lookup is shared between
+// the existing requisite hint/badge and the fact panel. The panel cannot trigger an external lookup.
+const partyStore = {context:'', entries:new Map()};
+function partyEntries() {
+  const identity=String(authToken() || '')+'|'+String(ctx.api.auth && ctx.api.auth.role || '');
+  if (partyStore.context!==identity) { partyStore.context=identity;partyStore.entries=new Map(); }
+  return partyStore.entries;
+}
+function existingPartyLookup(inn) {
+  const current=partyEntries().get(inn);
+  return current && current.until>Date.now() ? current.promise : null;
+}
+function lookupParty(inn) {
+  const current=existingPartyLookup(inn);
+  if(current) return current;
+  const entries=partyEntries();
+  const promise=fetchParty(inn).then(function(value){
+    if (!value && entries.get(inn)?.promise===promise) entries.delete(inn);
+    return value;
+  });
+  if(entries.size>=200)entries.delete(entries.keys().next().value);
+  entries.set(inn,{until:Date.now()+3600000,promise:promise});
+  return promise;
+}
+async function fetchParty(inn) {
   let sug;
   try { sug = await registryRequisite('inn', inn); }
   catch (e) { return null; }
@@ -2717,7 +2738,7 @@ async function lookupParty(inn) {
         : { tenant_type: 'Юрлицо', tenant_name: (d.name && d.name.short_with_opf) || sug.value || '', kpp: d.kpp || '', ogrn: d.ogrn || '',
             legal_address: (d.address && (d.address.unrestricted_value || d.address.value)) || '', director_post: mgmtPost, director: mgmtName } };
   }
-  window.__cmPartyCache[inn] = out;
+  out.checkedAt = new Date().toISOString();
   return out;
 }
 // самозанятый ли (плательщик НПД) — открытый сервис ФНС; лимит у них ~2 запроса в минуту, поэтому кэш по ИНН
@@ -2846,6 +2867,8 @@ function attachInnLookup(el) {
   el.addEventListener('input', run);
   if (el.value) run();
 }
+// @include src/_counterparty-review.js
+
 // метка «ликвидирована / банкротство» у ИНН в режиме просмотра карточки
 async function paintInnStatus(root, rec) {
   const cells = root.querySelectorAll('[data-inn-ro]');
@@ -3455,6 +3478,7 @@ async function openCompletedContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = html;
+    wireCounterpartyReview(overlay, 'completed_contracts', id, r);
     wireContractPdf(overlay, 'completed_contracts', id, pending ? 'Закрытие документов' : 'Договор в архиве');
     cmSidePanel(overlay, '[data-closing-list]', function() {
       return wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
@@ -3597,6 +3621,7 @@ async function openContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = html;
+    wireCounterpartyReview(overlay, 'rental_contracts', id, r);
     wireContractPdf(overlay, 'rental_contracts', id, 'Активный договор');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-active', 'active', id, currentUser, canEditActiveBlocks(currentUser), r);
@@ -5428,6 +5453,7 @@ async function openDraftModal(id, isQuickHint) {
     overlay.__cmContractId = realId;
     body.style.color = '';
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
+    wireCounterpartyReview(overlay, 'draft_contracts', realId, r);
     wireContractPdf(overlay, 'draft_contracts', realId, 'Черновик договора');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-forming', 'draft', realId, currentUser, canEditActiveBlocks(currentUser), r);
@@ -5899,6 +5925,7 @@ async function openFormingContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
+    wireCounterpartyReview(overlay, 'forming_contracts', id, r);
     wireContractPdf(overlay, 'forming_contracts', id, 'Договор в оформлении');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-forming', 'forming', id, currentUser, canEditActiveBlocks(currentUser), r);

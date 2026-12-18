@@ -10,6 +10,7 @@ services:
       - "8097:8097"
     volumes:
       - ./brand:/app/brand:ro   # фирменный кит из brand/ репозитория (выкладывает nb_deploy, запись «brand»)
+      - ${COUNTERPARTY_FNS_DIR:-./counterparty-data}:/app/counterparty:ro
       - knowledge:/app/knowledge
       - ${MOBILE_PUSH_FCM_KEY_FILE:-/dev/null}:/run/secrets/crm-fcm.json:ro
     networks:

@@ -14,6 +14,7 @@ const iconv = require('iconv-lite');
 const libqp = require('libqp');
 const { convert: htmlToText } = require('html-to-text');
 const { ZipArchive } = require('archiver');
+const { createGroupCalls } = require('./group-calls');
 
 const env = process.env;
 const PORT = Number(env.PORT) || 8096;
@@ -790,6 +791,33 @@ setInterval(schedLoop, 30 * 1000);
 // между браузерами (WebRTC, шифруется DTLS-SRTP); если напрямую нельзя — через coturn на svc (/opt/coturn).
 // Ключ TURN временный (12 ч): имя «срок:пользователь», пароль — HMAC-SHA1 общим секретом coturn (TURN_SECRET в .env).
 const rtcStreams = new Map();   // userId → Set(res)
+// Configured server-side origin only; user credentials are never sent through redirects.
+function groupRequestsUrl() {
+  const raw = env.CRM_GROUP_REQUESTS_URL || '';
+  if (!raw) return null;
+  try {
+    const base = new URL(raw);
+    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) return null;
+    return base.href.replace(/\/$/, '') + '/messenger/group-call-members';
+  } catch { return null; }
+}
+const groupMembersUrl = groupRequestsUrl();
+const groupCalls = createGroupCalls({
+  ApiError, enabled: !!groupMembersUrl, push: rtcPush,
+  async members(user, conversationId, token) {
+    const response = await fetch(groupMembersUrl, {
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(3500),
+      headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
+      body:JSON.stringify({conversationId})
+    }).catch(() => null);
+    if (response && [401,403,404].includes(response.status)) return null;
+    if (!response?.ok) throw new ApiError(503, 'GROUP_MEMBERS_UNAVAILABLE');
+    const body = await response.json().catch(() => null);
+    return body?.members;
+  }
+});
+setInterval(groupCalls.sweep, 15000).unref();
+
 const RTC_TYPES = ['ring', 'accept', 'decline', 'cancel', 'busy', 'join', 'offer', 'answer', 'ice', 'hangup', 'media'];
 function rtcPush(uid, msg) {
   const set = rtcStreams.get(Number(uid)); if (!set || !set.size) return 0;
@@ -803,10 +831,11 @@ function rtcStream(req, res, user, origin) {
   const uid = Number(user.userId);
   if (!rtcStreams.has(uid)) rtcStreams.set(uid, new Set());
   rtcStreams.get(uid).add(res);
+  groupCalls.connection(uid, true);
   // открыл CRM, пока ему звонят — вызов приходит сразу
   for (const pr of rtcPending.values()) if (pr.to.get(uid) === 'ringing') { try { res.write('data: ' + JSON.stringify(pr.msg) + '\n\n'); } catch (e) { /* */ } }
   const ping = setInterval(function() { try { res.write(': ping\n\n'); } catch (e) { /* */ } }, 25000);
-  req.on('close', function() { clearInterval(ping); const set = rtcStreams.get(uid); if (set) { set.delete(res); if (!set.size) rtcStreams.delete(uid); } });
+  req.on('close', function() { clearInterval(ping); const set = rtcStreams.get(uid); if (set) { set.delete(res); if (!set.size) { rtcStreams.delete(uid); groupCalls.connection(uid, false); } } });
 }
 // вызов ждёт человека до минуты: кто откроет CRM за это время — получит звонок; кто так и не ответил — «пропущенный» в колокольчик
 const rtcPending = new Map();   // callId → { from, fromName, to: Map(uid → 'ringing'|'done'), msg, timer }
@@ -831,19 +860,37 @@ function rtcFinish(callId) {
     notifyUser(uid, 'Пропущенный звонок', pr.fromName + (pr.msg.data && pr.msg.data.video ? ' — видеозвонок' : ' — звонок'), '/admin/msgspage01');
   }
 }
-function rtcSend(user, b) {
+const groupRingInFlight = new Set(), groupRingIdsInFlight = new Set();
+async function rtcSend(user, b, token) {
   const type = String(b.type || '');
   if (RTC_TYPES.indexOf(type) === -1) throw new ApiError(400, 'BAD_TYPE');
   const me = Number(user.userId);
-  const to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me).slice(0, 20);
+  let to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me).slice(0, 20);
   const call = String(b.call || '');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(call)) throw new ApiError(400, 'BAD_CALL');
   const pr = rtcPending.get(call);
   if (type === 'ring') {
     if (pr) return {delivered: {}};
+    if (groupRingIdsInFlight.has(call) || groupCalls.reserved(call)) throw new ApiError(409, 'CALL_ID_IN_USE');
     if ([...rtcPending.values()].some(pending => pending.from === me)) throw new ApiError(429, 'CALL_PENDING');
   }
-  const msg = { type: type, call: call, from: me, fromName: user.name, data: b.data == null ? null : b.data };
+  let data = b.data == null ? null : b.data, signalType = type;
+  if (type === 'ring') {
+    if (groupRingInFlight.has(me)) throw new ApiError(429, 'CALL_PENDING');
+    if (groupMembersUrl && data?.groupRejoinV === 1) {
+      groupRingInFlight.add(me); groupRingIdsInFlight.add(call);
+      try {
+        const enhanced = await groupCalls.ring(user, call, to, data, token);
+        data = enhanced || { ...data, groupConvId:null, groupRejoinV:0 };
+      } finally { groupRingInFlight.delete(me); groupRingIdsInFlight.delete(call); }
+    } else if (data?.groupRejoinV === 1 || data?.groupConvId != null) {
+      data = { ...data, groupConvId:null, groupRejoinV:0 };
+    }
+  } else {
+    const scoped = await groupCalls.signal(user, call, to, type, data, token);
+    if (scoped) { to = scoped.to; data = scoped.data; signalType = scoped.type || type; }
+  }
+  const msg = { type:signalType, call, from:me, fromName:user.name, data };
   const delivered = {};
   to.forEach(function(u) { delivered[u] = rtcPush(u, msg); });
   if (type === 'ring') {
@@ -892,7 +939,7 @@ function readBody(req, limit) {
     req.on('error', reject);
   });
 }
-async function readJson(req) { const b = await readBody(req, 8 * 1024 * 1024); try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { throw new ApiError(400, 'BAD_JSON'); } }
+async function readJson(req, limit = 8 * 1024 * 1024) { const b = await readBody(req, limit); try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { throw new ApiError(400, 'BAD_JSON'); } }
 function uidList(v) { return [].concat(v || []).map(Number).filter(n => n > 0); }
 
 function requireMailboxAccess(user) { if (user.readOnly) throw new ApiError(403, 'READ_ONLY', 'Режим просмотра CRM не включает почту и переписки'); }
@@ -932,7 +979,15 @@ const server = http.createServer(async (req, res) => {
     requireMailboxAccess(user);
     // звонки мессенджера — всем вошедшим (не только тем, кому включена почта)
     if (p === '/rtc/stream') return rtcStream(req, res, user, origin);
-    if (p === '/rtc/send' && req.method === 'POST') return send(res, 200, rtcSend(user, await readJson(req)), origin);
+    if (p === '/rtc/send' && req.method === 'POST') return send(res, 200, await rtcSend(user, await readJson(req), token), origin);
+    if (p === '/rtc/group/status' && req.method === 'POST') {
+      const body = await readJson(req, 1024);
+      return send(res, 200, await groupCalls.status(user, body?.conversationId, token), origin);
+    }
+    if (p === '/rtc/group/rejoin' && req.method === 'POST') {
+      const body = await readJson(req, 1024);
+      return send(res, 200, await groupCalls.rejoin(user, body?.conversationId, body?.call, token), origin);
+    }
     if (p === '/rtc/ice') return send(res, 200, rtcIce(user), origin);
     if (!mailEnabled(user.email)) throw new ApiError(403, 'NOT_ENABLED', 'Почта для вашей учётной записи пока не подключена');
     if (p === '/api/boxes') {

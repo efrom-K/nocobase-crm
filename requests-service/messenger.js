@@ -139,6 +139,19 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return { messageId, reactions: rows[0].result };
   }
 
+  async function groupCallMembers(user, body) {
+    const { conversationId } = body || {};
+    const notFound = () => new ApiError(404, 'Групповой звонок недоступен');
+    if (!validId(conversationId) || user.readOnly || user.crmReadOnly) throw notFound();
+    const rows = await list('chat_conversation_members', '&fields=user_id,conversation_id&filter='
+      + q({ conversation_id: conversationId }) + '&appends[]=conversation');
+    if (!Array.isArray(rows)) throw new ApiError(502, 'Не удалось прочитать список участников');
+    const exact = rows.filter(row => row?.conversation_id === conversationId && validId(row.user_id));
+    if (!exact.some(row => row.user_id === user.id && row.conversation?.id === conversationId
+      && row.conversation.is_group === true)) throw notFound();
+    return { members: [...new Set(exact.map(row => row.user_id))] };
+  }
+
   async function unread(user, body) {
     const { conversationId = null } = body || {};
     if (conversationId !== null && !validId(conversationId)) throw new ApiError(400, 'Неверный диалог');
@@ -283,7 +296,7 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return rows[0].result;
   }
 
-  return { read, unread, send, deleteOwn, markRead, setup, changeMembers, preferences, reaction };
+  return { read, unread, send, deleteOwn, markRead, setup, changeMembers, preferences, reaction, groupCallMembers };
 }
 
 module.exports = { createMessenger };

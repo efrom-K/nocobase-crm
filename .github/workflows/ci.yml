@@ -49,6 +49,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix mail-service
           node mail-service/security.test.js
+          node --test mail-service/group-calls.test.js requests-service/messenger.group-call.test.js
       - name: AHO routine dates
         run: node tests/aho_dates_test.js
       - name: Object directory and contract selection

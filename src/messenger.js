@@ -253,6 +253,11 @@ function injectStyle() {
     .msgr-folder-pill.active { background:#1c2d58; color:#fff; }
     .msgr-folder-pill.add { background:transparent; border:1px dashed #c3cad8; color:#8a92a3; }
     .msgr-conv-list { max-height:560px; overflow-y:auto; padding:2px 8px 10px; }
+    .msgr-rejoin-strip { display:flex; flex-wrap:wrap; flex:none; gap:4px 8px; align-items:center; padding:4px 10px; background:#edf5ef; color:#214c32; font-size:13px; }
+    .msgr-rejoin-strip[hidden],.msgr-rejoin-strip button[hidden],.msgr-chat-head [data-call-go][hidden] { display:none !important; }
+    .msgr-rejoin-strip span { flex:1 1 98px; }
+    .msgr-rejoin-strip button { min-height:44px; padding:6px 10px; background:transparent; color:inherit; font:inherit; font-weight:650; border:0; border-radius:8px; cursor:pointer; }
+    .msgr-rejoin-strip button:focus-visible { outline:2px solid currentColor; }
     .msgr-conv-item { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; border-radius:8px; position:relative; transition:background .12s; }
     .msgr-conv-item:hover { background:#f3f5f9; }
     .msgr-conv-item:is(:hover,:focus-within) .msgr-kebab { opacity:1; }
@@ -1069,6 +1074,7 @@ async function openChatWindow(rootPage, convId) {
         '<button type="button" class="msgr-chat-close" id="msgr-chat-close" aria-label="Закрыть переписку"><span class="msgr-close-text">&times;</span>' +
           '<svg class="msgr-back-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button>' +
       '</div>' +
+      '<div class="msgr-rejoin-strip" hidden><span>Групповой звонок идёт</span><button type="button" data-call-rejoin>Вернуться в звонок</button><button type="button" data-call-rejoin-video hidden>С видео</button></div>' +
       '<div class="msgr-search-thread" hidden><input type="search" aria-label="Поиск по загруженным сообщениям" placeholder="Поиск по загруженным">' +
         '<button type="button" data-search-prev aria-label="Предыдущий результат" disabled>‹</button>' +
         '<button type="button" data-search-next aria-label="Следующий результат" disabled>›</button>' +
@@ -1324,15 +1330,54 @@ function syncCallHeader(lease, conv) {
 function bindChatCall(lease, conv) {
   const head = lease.win.querySelector('#msgr-chat-head');
   syncCallHeader(lease, conv);
+  const strip = lease.win.querySelector('.msgr-rejoin-strip');
+  let activeRoom = null, seq = 0, lookup = null;
+  const canResume = () => lease.current() && !lease.blocked && lease.roster?.ids.length && conv.is_group && typeof window.crmRejoinGroupCall === 'function';
+  function paintRoom(room) {
+    activeRoom = room && typeof room.call === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(room.call) ? room : null;
+    strip.hidden = !activeRoom;
+    strip.querySelector('[data-call-rejoin-video]').hidden = !activeRoom?.video;
+    head.querySelectorAll('[data-call-go]').forEach(b => { b.hidden = !!activeRoom; });
+  }
+  async function queryRoom() {
+    const n = ++seq;
+    lookup?.abort(); lookup = null;
+    if (!canResume() || document.hidden) { paintRoom(null); return; }
+    const token = authToken();
+    const ctrl = window.AbortController ? new window.AbortController() : null;
+    lookup = ctrl;
+    const timeout = setTimeout(() => ctrl?.abort(), 4000);
+    try {
+      const base = location.port ? location.protocol + '//' + location.hostname + ':8096' : '/mailsvc';
+      const r = await fetch(base + '/rtc/group/status', { method:'POST', headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},
+        body: JSON.stringify({conversationId:conv.id}), signal:ctrl?.signal });
+      const data = r.ok ? await r.json() : null;
+      if (n === seq && token === authToken() && canResume()) paintRoom(data?.active);
+    } catch (e) { if (n === seq) paintRoom(null); }
+    finally { clearTimeout(timeout); }
+  }
+  const onRoomChange = () => { if (!document.hidden) queryRoom(); };
+  window.addEventListener('crm-group-call-change', onRoomChange);
+  window.addEventListener('focus', onRoomChange);
+  document.addEventListener('visibilitychange', onRoomChange);
+  if (canResume()) queryRoom();
+  lease.cleanup.push(() => {
+    ++seq; lookup?.abort();
+    window.removeEventListener('crm-group-call-change', onRoomChange);
+    window.removeEventListener('focus', onRoomChange);
+    document.removeEventListener('visibilitychange', onRoomChange);
+  });
   // Capture before the shared document handler, without touching other entry points.
   async function check(e) {
-    const button = e.target.closest?.('[data-call-go]');
-    if (!button || !head.contains(button)) return;
+    const button = e.target.closest?.('[data-call-go],[data-call-rejoin],[data-call-rejoin-video]');
+    if (!button || (!head.contains(button) && !strip.contains(button))) return;
+    const resume = strip.contains(button), room = activeRoom;
+    if (resume && (!room || !canResume())) return;
     e.preventDefault(); e.stopPropagation();
     if (lease.checkingCall || !lease.current() || lease.blocked || !lease.roster || button.disabled) return;
     const shown = lease.roster;
     lease.checkingCall = true;
-    const buttons = head.querySelectorAll('[data-call-go]');
+    const buttons = lease.win.querySelectorAll('[data-call-go],[data-call-rejoin],[data-call-rejoin-video]');
     buttons.forEach(function (b) { b.disabled = true; });
     const ctrl = window.AbortController ? new window.AbortController() : null;
     const timer = setTimeout(function () { ctrl?.abort(); }, 8000);
@@ -1354,8 +1399,18 @@ function bindChatCall(lease, conv) {
         await refreshLoop(root).catch(function () {});
         return;
       }
-      await window.crmCall(roster.ids, { video:button.hasAttribute('data-call-video'), title:roster.title,
-        names:roster.names, conv:conv.id, freshChat:true });
+      const options = { video:button.hasAttribute('data-call-video') || button.hasAttribute('data-call-rejoin-video'),
+        title:roster.title, names:roster.names, conv:conv.id, freshChat:true, isGroup:!!group.is_group,
+        isCurrent:() => lease.current() && !lease.blocked };
+      if (resume) {
+        if (group.is_group && activeRoom?.call === room.call) {
+          options.call = room.call;
+          await window.crmRejoinGroupCall(roster.ids, options);
+          if (lease.current()) await queryRoom();
+        }
+      } else {
+        await window.crmCall(roster.ids, options);
+      }
     } catch (error) {
       if (!lease.current() || lease.blocked) return;
       toastRec(lease.win, 'Не удалось проверить участников. Повторите звонок.');

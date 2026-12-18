@@ -729,7 +729,8 @@ function renderFolders() {
   });
   const inbox = folderBySpecial('\\Inbox');
   if (inbox && window.__mlBadgePaint && !S.box) window.__mlBadgePaint(inbox.unseen);   // в меню — основной ящик
-  try { document.title = (inbox && inbox.unseen ? '(' + inbox.unseen + ') ' : '') + 'Почта'; } catch (e) { /* ignore */ }
+  if (window.crmTabNoticeTitle) window.crmTabNoticeTitle.setMailTitle();
+  else try { document.title = (inbox && inbox.unseen ? '(' + inbox.unseen + ') ' : '') + 'Почта'; } catch (e) { /* ignore */ }
 }
 function folderMenu(path, x, y) {
   const f = S.folders.find(function(z) { return z.path === path; });

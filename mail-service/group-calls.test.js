@@ -48,6 +48,7 @@ test('host may return; after only one remains the call cannot be revived', async
   await x.leave(33); await x.leave(11);
   assert.equal((await x.status(33)).active,null);
   await assert.rejects(x.rejoin(33),{status:409});
+  assert.ok(x.pushed.some(x => x.uid === 33 && JSON.stringify(x.message) === '{"type":"group-state"}'));
   assert.deepEqual(await x.c.signal(user(33),'X',[11,22],'offer',{},'33'),{to:[],data:null});
 });
 

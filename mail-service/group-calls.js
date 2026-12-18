@@ -19,6 +19,9 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     if (conversations.get(r.conv) === r) conversations.delete(r.conv);
     recentlyEnded.set(r.call, now() + 120_000);
     if (recentlyEnded.size > 2 * MAX_ROOMS) recentlyEnded.delete(recentlyEnded.keys().next().value);
+    // Generic invalidation only: no room ID, name or participant identity.
+    if (r.established) for (const uid of r.joined)
+      if (r.invited.has(uid) && !r.active.has(uid)) push(uid, {type:'group-state'});
   }
   function announceLeave(r, uid, name = '') {
     for (const other of r.active.keys()) push(other, {type:'hangup', call:r.call, from:uid, fromName:name, data:null});

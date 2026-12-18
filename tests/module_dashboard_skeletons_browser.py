@@ -27,6 +27,8 @@ def run():
                     page.add_script_tag(content=fixture+GATE+code)
                     pending=page.locator('[data-kn-sk="'+shape+'"]')
                     pending.wait_for(timeout=2000)
+                    if name=='it':
+                        assert pending.get_attribute('role') is None  # The existing live wrapper speaks once.
                     page.wait_for_function("getComputedStyle(document.querySelector('.knsk-band')).visibility==='visible'")
                     assert pending.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),(name,width)
                     page.evaluate('(fail)=>{window.failed=fail;finish()}',failure)

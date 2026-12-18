@@ -1,5 +1,5 @@
 // Static placeholders: the wrapper reserves space now; only the ink waits for a slow read.
-function crmLoadingShape(kind, label) {
+function crmLoadingShape(kind, label, announce = true) {
   const layouts = {
     list:['item','item','item'], table:['heading','row','row','row'], board:['columns','columns'],
     form:['field','field','field'],calendar:['week','week','week','week','week'],
@@ -13,5 +13,5 @@ function crmLoadingShape(kind, label) {
     (document.head||document.documentElement).appendChild(s);
   }
   const labelText=String(label||'Загрузка…').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-  return '<div class="knsk" role="status" data-kn-sk="'+kind+'"><span class="knsk-reader">'+labelText+'</span>'+layouts[kind].map(row=>'<span aria-hidden="true" class="knsk-band knsk-'+row+'">'+'<i></i>'.repeat(({row:4,week:7,item:3,columns:3})[row]||1)+'</span>').join('')+'</div>';
+  return '<div class="knsk"'+(announce?' role="status"':'')+' data-kn-sk="'+kind+'"><span class="knsk-reader">'+labelText+'</span>'+layouts[kind].map(row=>'<span aria-hidden="true" class="knsk-band knsk-'+row+'">'+'<i></i>'.repeat(({row:4,week:7,item:3,columns:3})[row]||1)+'</span>').join('')+'</div>';
 }

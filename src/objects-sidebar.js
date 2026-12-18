@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-permissions.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
@@ -47,7 +48,9 @@ if (card) {
   card.style.background = 'transparent';
 }
 
-ctx.render('<div><div id="obj-status-filter"></div><details id="obj-filters"' + (window.innerWidth > 700 ? ' open' : '') + '><summary>Фильтры по объектам <span id="obj-filter-selection"></span></summary><div class="obj-filter-content"><div class="obj-filter-title">Вид объекта</div><div id="obj-kind-filter" role="group" aria-label="Вид объекта"></div><div class="obj-filter-title">Объекты</div><div id="obj-list-root">Загрузка…</div><button type="button" id="obj-add-button" style="display:none;margin:10px 0 0;padding:8px 10px;border:1px solid #c3cad8;border-radius:6px;background:#fff;color:#1c2d58;cursor:pointer;font:inherit;font-size:13px;width:100%;text-align:left;">＋ Добавить объект</button></div></details></div>');
+function listLoading() { return crmLoadingShape('list', 'Загрузка объектов…'); }
+
+ctx.render('<div><div id="obj-status-filter"></div><details id="obj-filters"' + (window.innerWidth > 700 ? ' open' : '') + '><summary>Фильтры по объектам <span id="obj-filter-selection"></span></summary><div class="obj-filter-content"><div class="obj-filter-title">Вид объекта</div><div id="obj-kind-filter" role="group" aria-label="Вид объекта"></div><div class="obj-filter-title">Объекты</div><div id="obj-list-root">' + listLoading() + '</div><button type="button" id="obj-add-button" style="display:none;margin:10px 0 0;padding:8px 10px;border:1px solid #c3cad8;border-radius:6px;background:#fff;color:#1c2d58;cursor:pointer;font:inherit;font-size:13px;width:100%;text-align:left;">＋ Добавить объект</button></div></details></div>');
 
 const root = ctx.element ? ctx.element.querySelector('#obj-list-root') : document.getElementById('obj-list-root');
 
@@ -116,7 +119,7 @@ function load(reuse) {
   sidebarStarted = true;
   const identity = sidebarIdentity();
   if (sidebarPaintedScope !== null && sidebarPaintedScope !== identity) {
-    root.textContent = 'Загрузка…';
+    root.innerHTML = listLoading();
     sidebarPaintedScope = null;
   }
   // A focus event can share the same in-flight snapshot. Explicit reloads
@@ -251,7 +254,7 @@ sidebarDetails?.addEventListener('toggle', function() {
   if (opening) load(true);
   else if (!sidebarDetails.open && root?.isConnected && sidebarPaintedScope !== null) {
     // The next open should not show a previous role's counts while fetching.
-    root.textContent = 'Загрузка…';
+    root.innerHTML = listLoading();
     sidebarPaintedScope = null;
   }
 });

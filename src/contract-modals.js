@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-permissions.js
 // @include src/_crm-objects.js
 // @include src/_crm-plan.js
@@ -826,7 +827,7 @@ async function renderChatInfoPanel(root, contractId, source, members, currentUse
   if (tab === 'media') {
     body.innerHTML = '<div class="cm-media-search"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>'
       + '<input id="cm-media-search-input" placeholder="Поиск по файлам"></div>'
-      + '<div id="cm-media-list"><div class="cm-chat-empty">Загрузка…</div></div>';
+      + '<div id="cm-media-list">' + crmLoadingShape('list', 'Загрузка файлов переписки…') + '</div>';
     let withMedia = [];
     try {
       const res = await ctx.api.resource('contract_chat_messages').list({
@@ -886,7 +887,7 @@ async function renderChatInfoPanel(root, contractId, source, members, currentUse
     const searchInput = body.querySelector('#cm-media-search-input');
     if (searchInput) searchInput.addEventListener('input', function(e) { draw(e.target.value); });
   } else {
-    body.innerHTML = '<div class="cm-chat-empty">Загрузка…</div>';
+    body.innerHTML = crmLoadingShape('list', 'Загрузка участников…');
     const list = members || [];
     const memberIds = list.map(function(m) { return m.id; });
     const presence = await loadContractPresenceMap(memberIds);
@@ -1097,7 +1098,7 @@ function renderMembers(root, contractId, members, directory, isAdmin, contractNu
   addBtn.disabled = false;
 
   if (!allUsers) {
-    popoverList.innerHTML = '<div class="cm-add-popover-empty">Загрузка…</div>';
+    popoverList.innerHTML = crmLoadingShape('list', 'Загрузка сотрудников…');
   } else if (!available.length) {
     popoverList.innerHTML = '<div class="cm-add-popover-empty">Все сотрудники уже добавлены</div>';
   } else {
@@ -1203,7 +1204,7 @@ function initMembers(contractId, root, initialMembers, isAdmin, contractNumber, 
     e.stopPropagation();
     if (!cmCardLive(root) || !popover.classList.toggle('open')) return;
     const popoverList = root.querySelector('#cm-add-popover-list');
-    if (!directory.users) popoverList.textContent = 'Загрузка…';
+    if (!directory.users && !popoverList.querySelector('[data-kn-sk]')) popoverList.innerHTML = crmLoadingShape('list', 'Загрузка сотрудников…');
     try {
       await directory.read();
       if (!cmCardLive(root) || !popover.classList.contains('open')) return;
@@ -1830,7 +1831,7 @@ function wireHistory(overlay, prefix, type, id) {
     if (open) { listEl.style.display = 'none'; btn.textContent = 'Показать'; return; }
     listEl.style.display = 'block'; btn.textContent = 'Скрыть';
     if (loaded) return;
-    listEl.innerHTML = '<div style="color:#5b6478;font-size:12px;">Загрузка…</div>';
+    listEl.innerHTML = crmLoadingShape('list', 'Загрузка истории…');
     try { listEl.innerHTML = renderHistoryList(await loadHistory(type, id)); loaded = true; }
     catch (e) { listEl.innerHTML = '<span style="color:#c23b3b;font-size:12px;">Не удалось загрузить историю</span>'; }
   });
@@ -2195,7 +2196,7 @@ function renderPricesSection(prefix, areaFields) {
     + '<button class="cm-stage-edit-toggle" id="' + prefix + '-price-add-btn" style="display:none;"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Период</button></div>'
     + (areaFields || '')
     + '<div id="' + prefix + '-price-summary" class="cm-price-summary" style="display:none;"></div>'
-    + '<div id="' + prefix + '-price-list"><div style="color:#5b6478;font-size:12px;">Загрузка…</div></div>'
+    + '<div id="' + prefix + '-price-list">' + crmLoadingShape('table', 'Загрузка расчётов аренды…') + '</div>'
     + '<div class="cm-price-form" id="' + prefix + '-price-form" style="display:none;">'
     + '<div class="cm-price-form-grid">'
     + '<div class="cm-field-row"><div class="cm-label">Начало периода</div><input type="date" class="cm-field-input"' + DATE_ATTRS + ' id="' + prefix + '-price-from"></div>'
@@ -2894,7 +2895,7 @@ function renderContactsSection(prefix) {
   return '<div class="cm-section" id="' + prefix + '-contacts-section">'
     + '<div class="cm-section-title-row"><div class="cm-section-title" style="margin-bottom:0;flex:1;">Контактные данные</div>'
     + '<button class="cm-stage-edit-toggle" id="' + prefix + '-contact-add-btn" style="display:none;"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Контакт</button></div>'
-    + '<div id="' + prefix + '-contacts-list"><div style="color:#5b6478;font-size:12px;">Загрузка…</div></div>'
+    + '<div id="' + prefix + '-contacts-list">' + crmLoadingShape('list', 'Загрузка контактов…') + '</div>'
     + '<div class="cm-contact-form" id="' + prefix + '-contact-form" style="display:none;">'
     + '<div class="cm-contact-form-grid">'
     + '<div class="cm-field-row"><div class="cm-label">Фамилия, имя, отчество</div><input type="text" class="cm-field-input" id="' + prefix + '-contact-name"></div>'
@@ -3304,7 +3305,7 @@ async function openManagerContract(collection, id) {
         <div class="ant-modal-content" style="position:relative;background:#fff;border-radius:8px;padding:24px;">
           <div class="cm-modal-toolbar"><button type="button" class="ant-btn" aria-label="Закрыть карточку">✕</button></div>
           <h2 class="ant-modal-title" id="cm-manager-title">Карточка договора</h2>
-          <div class="cm-section" aria-live="polite">Загрузка…</div>
+          <div class="cm-section" aria-live="polite">${crmLoadingShape('detail', 'Загрузка договора…', false)}</div>
         </div>
       </div>
     </div>`;
@@ -3373,11 +3374,11 @@ async function openCompletedContractModal(id) {
                 <div class="cm-chat-title">Переписка по договору</div>
                 <div class="cm-chat-head-hint">Участники · Медиа ›</div>
               </div>
-              <div class="cm-chat-messages" id="cm-chat-messages">Загрузка…</div>
+              <div class="cm-chat-messages" id="cm-chat-messages">${crmLoadingShape('list', 'Загрузка переписки…')}</div>
               <div id="cm-chat-input-area"></div>
             </div>
             <div class="cm-info-panel" id="cm-info-panel"></div>
-            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">Загрузка…</div>
+            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">${crmLoadingShape('detail', 'Загрузка договора…')}</div>
           </div>
           <div class="cm-members-footer" id="cm-members-footer">
             <div class="cm-members-head">
@@ -3525,11 +3526,11 @@ async function openContractModal(id) {
                 <div class="cm-chat-title">Переписка по договору</div>
                 <div class="cm-chat-head-hint">Участники · Медиа ›</div>
               </div>
-              <div class="cm-chat-messages" id="cm-chat-messages">Загрузка…</div>
+              <div class="cm-chat-messages" id="cm-chat-messages">${crmLoadingShape('list', 'Загрузка переписки…')}</div>
               <div id="cm-chat-input-area"></div>
             </div>
             <div class="cm-info-panel" id="cm-info-panel"></div>
-            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">Загрузка…</div>
+            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">${crmLoadingShape('detail', 'Загрузка договора…')}</div>
           </div>
           <div class="cm-members-footer" id="cm-members-footer">
             <div class="cm-members-head">
@@ -4596,7 +4597,7 @@ function renderAddendumsSection(prefix) {
   return '<div class="cm-section cm-addendums-section" id="' + prefix + '-addendums-section" style="margin-bottom:0;">'
     + '<div class="cm-section-title-row"><div class="cm-section-title" style="margin-bottom:0;flex:1;">Дополнительные соглашения</div>'
     + '<button type="button" class="cm-stage-edit-toggle cm-addendum-add" id="' + prefix + '-addendum-add-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Дополнительное соглашение</button></div>'
-    + '<div id="' + prefix + '-addendums-list" style="margin-top:6px;"><div style="color:#5b6478;font-size:12px;">Загрузка…</div></div>'
+    + '<div id="' + prefix + '-addendums-list" style="margin-top:6px;">' + crmLoadingShape('list', 'Загрузка допсоглашений…') + '</div>'
     + '<div class="cm-contact-form" id="' + prefix + '-addendum-form" style="display:none;">'
     + '<div class="cm-contact-form-grid">'
     + '<div class="cm-field-row"><div class="cm-label">Название</div><input type="text" class="cm-field-input" id="' + prefix + '-addendum-title" placeholder="Например, соглашение № 1"></div>'
@@ -5436,7 +5437,7 @@ async function openDraftModal(id, isQuickHint) {
             <div class="ant-modal-title" style="font-weight:600;font-size:16px;">Черновик договора <span style="font-weight:400;font-size:12px;color:#5b6478;">— виден только вам, пока не опубликован</span></div>
           </div>
           <div class="cm-body-flex" style="flex:1;min-height:0;">
-            <div class="cm-data-col" id="cm-body" style="color:#5b6478;flex:1;">Загрузка…</div>
+            <div class="cm-data-col" id="cm-body" style="color:#5b6478;flex:1;">${crmLoadingShape('detail', 'Загрузка черновика…')}</div>
           </div>
         </div>
       </div>
@@ -5634,7 +5635,7 @@ function ensureDraftsPanel() {
   panel = document.createElement('div');
   panel.id = 'cm-drafts-panel';
   panel.style.display = 'none';
-  panel.innerHTML = '<div id="cm-drafts-list" style="padding:4px 0;color:#5b6478;font-size:13px;">Загрузка…</div>';
+  panel.innerHTML = '<div id="cm-drafts-list" style="padding:4px 0;color:#5b6478;font-size:13px;">' + crmLoadingShape('list', 'Загрузка черновиков…') + '</div>';
   if (card && card.parentNode) card.parentNode.insertBefore(panel, card.nextSibling);
   else document.body.appendChild(panel);
   return panel;
@@ -5860,11 +5861,11 @@ async function openFormingContractModal(id) {
                 <div class="cm-chat-title">Переписка по договору</div>
                 <div class="cm-chat-head-hint">Участники · Медиа ›</div>
               </div>
-              <div class="cm-chat-messages" id="cm-chat-messages">Загрузка…</div>
+              <div class="cm-chat-messages" id="cm-chat-messages">${crmLoadingShape('list', 'Загрузка переписки…')}</div>
               <div id="cm-chat-input-area"></div>
             </div>
             <div class="cm-info-panel" id="cm-info-panel"></div>
-            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">Загрузка…</div>
+            <div class="cm-data-col" id="cm-body" style="color:#5b6478;">${crmLoadingShape('detail', 'Загрузка договора…')}</div>
           </div>
           <div class="cm-members-footer" id="cm-members-footer">
             <div class="cm-members-head">

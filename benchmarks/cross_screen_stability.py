@@ -43,7 +43,7 @@ def messenger(browser,rev,w,scrolled=False):
  const base=fetch;window.fetch=async(url,o)=>{if(String(url).includes('synthetic-image')){await new Promise(r=>setTimeout(r,350));return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1200"/>',{headers:{'Content-Type':'image/svg+xml'}})}return base(url,o)};
  const img=STUB.history[31][up ? 6 : 1];img.attachment={id:99,url:'/synthetic-image',mimetype:'image/png',title:'Fixture image'};img.attachment_id=99;
  }""",scrolled)
- p.add_script_tag(content=src('src/messenger.js',rev))
+ p.add_script_tag(content=(ROOT/'src/_crm-loading-shapes.js').read_text()+'\n'+src('src/messenger.js',rev))
  p.locator('.msgr-conv-item[data-id="31"]').click()
  img=p.locator('img.msgr-att-image')
  img.wait_for()
@@ -65,9 +65,9 @@ with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN','/tmp/chromium'),args=['--no-sandbox'])
  for rev in ('7e0a73f','working'):
   reg=registry(b,rev)
- photos={f'{w}/{mode}':messenger(b,rev,w,mode=='history') for w in (390,1200) for mode in ('tail','history')}
- print(json.dumps({'rev':rev,'registry':reg,'messenger':photos},ensure_ascii=False),flush=True)
- if rev=='working':
-  assert all(at==[0,0] for at in reg.values())
-  assert all(x[:2]==x[2:4] and abs(x[4])<=1 for x in photos.values())
+  photos={f'{w}/{mode}':messenger(b,rev,w,mode=='history') for w in (390,1200) for mode in ('tail','history')}
+  print(json.dumps({'rev':rev,'registry':reg,'messenger':photos},ensure_ascii=False),flush=True)
+  if rev=='working':
+   assert all(at==[0,0] for at in reg.values())
+   assert all(x[:2]==x[2:4] and abs(x[4])<=1 for x in photos.values())
  b.close()

@@ -6,6 +6,7 @@ const memberFields = ['id', 'user_id', 'conversation_id', 'last_read_at', 'joine
 const messageFields = ['id', 'conversation_id', 'author_id', 'message', 'attachment_id', 'created_at'];
 const personFields = ['id', 'nickname', 'username'];
 const attachmentFields = ['id', 'url', 'title', 'filename', 'extname', 'mimetype', 'size'];
+const TOMBSTONE = '::deleted:';
 const conversationFields = ['id', 'name', 'is_group', 'created_by_id', 'created_at', 'avatar_id'];
 
 function pick(row, fields) {
@@ -17,12 +18,25 @@ function validId(value) {
 }
 
 function createMessenger({nb, list, q, ApiError, query}) {
+  async function deleteOwnEnabled(user) {
+    return !user.readOnly && !user.crmReadOnly && !!query &&
+      await query("SELECT coalesce(has_function_privilege(current_user,to_regprocedure('public.crm_messenger_delete_own(bigint,bigint,bigint[])'),'EXECUTE'),false) AS enabled", [])
+        .then(result => result.rows[0]?.enabled === true).catch(() => false);
+  }
+
   async function read(user, body, sessionToken) {
     const { conversationId, media = false, limit = 500 } = body || {};
     if ((conversationId != null && !validId(conversationId))
       || typeof media !== 'boolean' || (media && conversationId == null)
       || !Number.isInteger(limit) || limit < 1 || limit > 500) {
       throw new ApiError(400, 'Неверные параметры диалога');
+    }
+
+    const tracked = body?.trackedMessageIds;
+    const actions = body?.messageActions === true;
+    if ((actions || tracked !== undefined) && (conversationId == null || media)
+      || (tracked !== undefined && (!Array.isArray(tracked) || tracked.length > 500 || tracked.some(id => !validId(id))))) {
+      throw new ApiError(400, 'Неверный список сообщений');
     }
 
     const preview = conversationId == null && !media && body?.summaryShape === 'preview-v1';
@@ -58,13 +72,23 @@ function createMessenger({nb, list, q, ApiError, query}) {
 
     const scope = { conversation_id: { $in: ids } };
     const messages = media ? { ...scope, attachment_id: { $ne: null } } : scope;
-    const [otherMembers, page] = await Promise.all([
+    const [otherMembers, page, canDeleteOwn, deletedMessageIds] = await Promise.all([
       list('chat_conversation_members', '&filter=' + q(scope) + '&appends[]=user'),
       nb('GET', 'chat_messages:list?filter=' + q(messages) + '&sort[]=-created_at&sort[]=-id&pageSize=' + limit
-        + (preview ? '&fields=' + messageFields.join(',') : conversationId == null ? '&appends[]=author' : '&appends[]=author&appends[]=attachment'))
+        + (preview ? '&fields=' + messageFields.join(',') : conversationId == null ? '&appends[]=author' : '&appends[]=author&appends[]=attachment')),
+      actions ? deleteOwnEnabled(user) : false,
+      tracked?.length && query ? query('SELECT public.crm_messenger_deleted_ids($1,$2,$3) AS ids',
+        [user.id, conversationId, [...new Set(tracked)]])
+        .then(result => Array.isArray(result.rows[0]?.ids) ? result.rows[0].ids : [])
+        .catch(error => {
+          if (error.code === '42883' || error.code === '42501') return [];
+          throw error;
+        }) : []
     ]);
     if (!Array.isArray(otherMembers) || !Array.isArray(page)) throw new ApiError(502, 'Не удалось прочитать диалог');
     return result({
+      ...(actions ? { messageActions: { deleteOwn: canDeleteOwn } } : {}),
+      ...(tracked !== undefined ? { deletedMessageIds } : {}),
       conversations: own.filter(row => row.conversation && ids.includes(row.conversation.id)).map(row => ({
         ...pick(row.conversation, conversationFields),
         avatar: row.conversation.avatar ? pick(row.conversation.avatar, attachmentFields) : null,
@@ -73,10 +97,11 @@ function createMessenger({nb, list, q, ApiError, query}) {
       members: otherMembers.filter(row => ids.includes(row.conversation_id)).map(row => ({
         ...pick(row, memberFields), user: row.user ? pick(row.user, personFields) : null
       })),
-      messages: page.filter(row => ids.includes(row.conversation_id)).map(row => ({
+      messages: page.filter(row => ids.includes(row.conversation_id) && (!media || row.message !== TOMBSTONE)).map(row => ({
         ...pick(row, messageFields),
         author: !preview && row.author ? pick(row.author, personFields) : null,
-        attachment: row.attachment ? pick(row.attachment, attachmentFields) : null
+        ...(row.message === TOMBSTONE ? { attachment_id: null } : {}),
+        attachment: row.message !== TOMBSTONE && row.attachment ? pick(row.attachment, attachmentFields) : null
       }))
     });
   }
@@ -95,7 +120,8 @@ function createMessenger({nb, list, q, ApiError, query}) {
         conversation_id: row.conversation_id, created_at: { $gt: row.last_read_at || '1970-01-01T00:00:00.000Z' }
       }));
       const result = await nb('GET', 'chat_messages:list?pageSize=1&fields=id&filter='
-        + q({ author_id: { $ne: user.id }, $or: match }), undefined, true);
+        + q({ $and: [{ author_id: { $ne: user.id } }, { $or: match },
+          { $or: [{ message: null }, { message: { $ne: TOMBSTONE } }] }] }), undefined, true);
       count += result.meta.count;
     }
     return { count, hasRead: own.some(row => row.last_read_at) };
@@ -116,20 +142,39 @@ function createMessenger({nb, list, q, ApiError, query}) {
       const { rows } = await query('SELECT public.crm_messenger_owns_attachment($1, $2) AS owned', [user.id, attachmentId]);
       if (!rows[0].owned) throw new ApiError(403, 'Файл недоступен');
     }
+    const stored = message === TOMBSTONE ? '\u200b' + message : message;
     await nb('POST', 'chat_messages:create', {
-      conversation_id: conversationId, author_id: user.id, message,
+      conversation_id: conversationId, author_id: user.id, message: stored,
       attachment_id: attachmentId ?? null, created_at: new Date().toISOString()
     });
     const recipients = new Set(members.filter(member => member.conversation_id === conversationId
       && member.user_id !== user.id && validId(member.user_id)).map(member => member.user_id));
     const title = own.conversation?.is_group ? (own.conversation.name || 'Группа') + ' · ' + user.name : user.name;
-    const text = message.replace(/^::(?:reply|forward):[^\n]*\n/, '').trim().slice(0, 90)
-      || (attachmentId ? 'Вложение' : 'Сообщение');
+    // Notification rows outlive individual message bodies. Keep them generic.
+    const text = attachmentId ? 'Вложение' : 'Сообщение';
     await Promise.allSettled([...recipients].map(userId => nb('POST', 'chat_notifications:create', {
       user_id: userId, conversation_id: conversationId, title, text, is_read: false, created_at: new Date().toISOString()
     })));
 
     return {};
+  }
+
+  async function deleteOwn(user, body) {
+    if (user.readOnly || user.crmReadOnly) throw new ApiError(403, 'Доступ только для просмотра');
+    const { conversationId, messageIds } = body || {};
+    if (!validId(conversationId) || !Array.isArray(messageIds)
+      || messageIds.length < 1 || messageIds.length > 100 || messageIds.some(id => !validId(id))) {
+      throw new ApiError(400, 'Некорректный выбор сообщений');
+    }
+    const ids = [...new Set(messageIds)];
+    const { rows } = await query('SELECT public.crm_messenger_delete_own($1,$2,$3) AS result',
+      [user.id, conversationId, ids]).catch(error => {
+      if (error.code === '42883' || error.code === '42501') throw new ApiError(503, 'Удаление недоступно');
+      if (error.code === '22023') throw new ApiError(400, 'Некорректный выбор сообщений');
+      throw error;
+    });
+    if (!rows[0]?.result) throw new ApiError(404, 'Не все сообщения доступны для удаления');
+    return rows[0].result;
   }
 
   async function markRead(user, body) {
@@ -156,7 +201,9 @@ function createMessenger({nb, list, q, ApiError, query}) {
     const ids = owned.map(folder => folder.id).filter(validId);
     const items = ids.length ? await list('chat_folder_items', '&filter=' + q({ folder_id: { $in: ids } })) : [];
     if (!Array.isArray(items)) throw new ApiError(502, 'Не удалось прочитать папки мессенджера');
+    const canDeleteOwn = await deleteOwnEnabled(user);
     return {
+      canDeleteOwn,
       users: people.map(person => pick(person, personFields)),
       folders: owned.map(folder => ({
         ...pick(folder, ['id', 'name', 'sort_order']),
@@ -203,7 +250,7 @@ function createMessenger({nb, list, q, ApiError, query}) {
     return rows[0].result;
   }
 
-  return { read, unread, send, markRead, setup, changeMembers, preferences };
+  return { read, unread, send, deleteOwn, markRead, setup, changeMembers, preferences };
 }
 
 module.exports = { createMessenger };

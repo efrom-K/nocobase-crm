@@ -91,7 +91,7 @@ const meetingRoot = {
 };
 let meetingShell;
 const meetingSource = source('crm-meetings.js').split("mt.addEventListener('click'")[0];
-const meetingApp = vm.runInNewContext(source('_crm-calendar-view.js') + meetingSource
+const meetingApp = vm.runInNewContext(source('_crm-calendar-view.js') + source('_crm-loading-shapes.js') + meetingSource
   + '\n({mtState, mtRender})', {
   ctx: {element: {querySelector: () => meetingRoot}, render: html => { meetingShell = html; }},
   window: {crmTaskStyles() {}},
@@ -128,7 +128,7 @@ assert.match(meetingContent.innerHTML, /за всё время/);
 assert.match(meetingContent.innerHTML, /Данных за период нет/);
 meetingApp.mtState.loading = true;
 meetingApp.mtRender();
-assert.match(meetingContent.innerHTML, /role="status">Загрузка статистики…/);
+assert.match(meetingContent.innerHTML, /role="status" data-kn-sk="chart"><span class="knsk-reader">Загрузка статистики…/);
 Object.assign(meetingApp.mtState, {loading: false, error: 'Ошибка <запроса>'});
 meetingApp.mtRender();
 assert.match(meetingContent.innerHTML, /role="alert">Ошибка &lt;запроса&gt;/);

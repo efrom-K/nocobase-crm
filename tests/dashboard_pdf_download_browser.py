@@ -17,7 +17,9 @@ import dashboard_pdf_adapters_browser as adapters
 ROOT=Path(__file__).resolve().parents[1]
 OUT=Path(os.environ.get("DASHBOARD_PDF_OUTPUT") or tempfile.mkdtemp(prefix="dashboard-downloads-"))
 OUT.mkdir(parents=True,exist_ok=True)
-def js(name): return (ROOT/"src"/name).read_text()
+def js(name):
+    code=(ROOT/"src"/name).read_text()
+    return code.replace("// @include src/_crm-loading-shapes.js", (ROOT/"src/_crm-loading-shapes.js").read_text()) if "// @include src/_crm-loading-shapes.js" in code else code
 RENDER=r"""
 const fs=require('node:fs'); process.env.CONTRACT_PDF_BRAND_DIR=process.cwd()+'/brand';
 const {dashboardPdf,validDashboardPdf}=require('./requests-service/dashboard-pdf');

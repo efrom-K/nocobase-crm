@@ -75,7 +75,7 @@ function crmRentedRoomCard(r, c0, d, options) {
         return '<a class="op-rq" href="' + OP_REQ + '?open=req:' + q.id + '">№' + q.id + ' ' + opEsc(q.title || '') + ' <span style="color:' + (late ? 'var(--red)' : 'var(--muted)') + ';">· ' + opEsc(OP_RQST[q.status] || q.status) + (late ? ', просрочена' : '') + '</span></a>';
       }).join('') + '</div>';
   }
-  if (!d || d.loading) h += '<div class="op-hint" style="margin-top:12px;">Загружаю договор…</div>';
+  if (!d || d.loading) h += (typeof crmLoadingShape==='function'?crmLoadingShape('detail','Загружаю договор…'):'<div class="op-hint">Загружаю договор…</div>');
   if (d && d.err) h += '<div class="op-hint" style="margin-top:12px;color:var(--red);">Не удалось загрузить договор целиком — показано кратко.</div>';
   if (c.notes) h += '<div class="op-cs"><label>Заметки по договору</label><div class="op-hint" style="margin:0;white-space:pre-wrap;">' + opEsc(c.notes) + '</div></div>';
   if (r.note) h += '<div class="op-cs"><label>Заметки по помещению</label><div class="op-hint" style="margin:0;white-space:pre-wrap;">' + opEsc(r.note) + '</div></div>';

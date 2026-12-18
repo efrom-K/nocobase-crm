@@ -398,7 +398,7 @@
       + '<button type="button" data-cc-close aria-label="Закрыть сведения">×</button></div>'
       + '<div data-cc-people></div><div data-cc-files hidden><input type="search" data-cc-search placeholder="Поиск по имени файла" aria-label="Поиск по имени файла"><div data-cc-results></div></div></div>'
       + '<div class="cc-log"><div data-cc-history hidden><label><input type="checkbox" data-cc-toggle> История изменений <span data-cc-count></span></label></div>'
-      + '<div class="tk-thread" data-cc-thread tabindex="0" role="region" aria-label="' + e(title) + '" aria-busy="true">Загрузка переписки и истории…</div></div>'
+      + '<div class="tk-thread" data-cc-thread tabindex="0" role="region" aria-label="' + e(title) + '" aria-busy="true">'+(typeof crmLoadingShape==='function'?crmLoadingShape('list','Загрузка переписки и истории…'):'Загрузка переписки и истории…')+'</div></div>'
       + '<div data-cc-status role="alert"></div>'
       + (send ? (internal ? '<small class="cc-note">Внутренний комментарий · арендатор не увидит</small>' : '')
         + '<form data-cc-compose class="tk-comment">'
@@ -1032,7 +1032,7 @@
       + '<div class="kb-layout"><aside class="kb-sidebar"><label>Поиск по статьям<input data-kb="search" type="search" maxlength="200"></label>'
       + '<button type="button" class="kb-primary" data-kb="new" hidden>Создать статью</button>'
       + '<nav data-kb="topics" aria-label="Темы и статьи"></nav></aside>'
-      + '<article class="kb-article" data-kb="article"><p>Загрузка…</p></article></div>',
+      + '<article class="kb-article" data-kb="article">'+(typeof crmLoadingShape==='function'?crmLoadingShape('detail','Загрузка статьи…'):'Загрузка…')+'</article></div>',
       document.querySelector('[data-testid=user-center-button]'));
     const close=m.close;
     const images = new Set();
@@ -1069,7 +1069,7 @@
       if (!res.ok) throw Error(result.error || 'Запрос не выполнен');
       return result;
     }
-    function report(error) { status.textContent = error.message; }
+    function report(error) { if (panel.querySelector('[data-kn-sk]')) panel.replaceChildren(); status.textContent = error.message; }
     async function browse() {
       const sequence = ++browseSequence;
       const next = await api('?q='+encodeURIComponent(search.value));
@@ -1500,7 +1500,7 @@
         panel.firstElementChild.textContent = error.message || 'Не удалось загрузить заявки на оплату.';
       }
     }
-    panel.innerHTML = '<div class="tk-empty" role="status">Загрузка заявок…</div>';
+    panel.innerHTML = typeof crmLoadingShape === 'function' ? crmLoadingShape(layout==='board'?'board':'table','Загрузка заявок…') : '<div class="tk-empty" role="status">Загрузка заявок…</div>';
     return refresh();
   }
   function fitPaymentBoards() {
@@ -1520,7 +1520,7 @@
     if (document.querySelector('[data-pay-card]')) return;
     window.crmTaskStyles();
     workDialogStyles();
-    const m = modal('<div data-tk-card data-pay-card>Загрузка…</div>','tk-box crm-pay-card');
+    const m = modal('<div data-tk-card data-pay-card>'+(typeof crmLoadingShape==='function'?crmLoadingShape('detail','Загрузка карточки…'):'Загрузка…')+'</div>','tk-box crm-pay-card');
     m.classList.add('tk-modal','tk-card-modal','crm-pay-mask');
     const dialog = m.querySelector('.tk-box');
     dialog.classList.remove('crmp-dlg');

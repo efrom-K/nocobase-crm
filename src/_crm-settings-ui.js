@@ -258,7 +258,7 @@ async function crmSettingsOpen(opts) {
   if (opts.mod) { crmS.tab = 'dict'; crmS.mod = opts.mod; }
   const old = document.querySelector('.cs-drawer'); if (old) old.remove();
   const dr = document.createElement('div'); dr.className = 'cs-drawer';
-  dr.innerHTML = '<div class="cs-panel"><div class="cs-empty" role="status">Загрузка…</div></div>';
+  dr.innerHTML = '<div class="cs-panel">'+(typeof crmLoadingShape==='function'?crmLoadingShape('form','Загрузка настроек…'):'<div class="cs-empty" role="status">Загрузка…</div>')+'</div>';
   document.body.appendChild(dr);
   crmS.el = dr.querySelector('.cs-panel');
   const close = function() { dr.remove(); document.removeEventListener('keydown', esc); };

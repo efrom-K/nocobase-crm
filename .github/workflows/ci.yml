@@ -105,6 +105,8 @@ jobs:
           PGUSER: postgres
           PGDATABASE: postgres
           PGPASSWORD: postgres
+      - name: Messenger call microphone fallback constraints
+        run: node --test tests/crm_call_echo.test.js
       - name: Meeting calendar permissions and lifecycle
         run: node --test tests/crm_meetings.test.js tests/calendar_sources.test.js
       - name: Contract document closing

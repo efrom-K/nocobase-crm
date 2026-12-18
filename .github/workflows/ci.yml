@@ -77,6 +77,14 @@ jobs:
         run: node requests-service/routes.test.js
       - name: CRM task participant permissions
         run: node --test requests-service/tasks.test.js requests-service/messenger.test.js
+      - name: Messenger deletion and reactions (isolated PostgreSQL database)
+        run: |
+          createdb crm_messenger_delete_fixture
+          psql -d crm_messenger_delete_fixture -X -v ON_ERROR_STOP=1 -f tests/messenger_delete_sql.sql
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: Local payment workflow
         run: node --test requests-service/payments.test.js tests/payment_stats.test.js tests/mobile_push.test.js
       - name: Object directory migration (isolated PostgreSQL schema)

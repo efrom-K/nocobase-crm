@@ -105,7 +105,7 @@ if (!window.crmRefreshMenuBadges) {
       ahodash01: 'АХО', hometabaho1: 'АХО'
     };
     const counts = {};
-    let account, busy;
+    let account, busy, menuRevision = 0;
     const style = document.createElement('style');
     style.textContent = '.crm-menu-badge{position:absolute;top:5px;right:2px;min-width:16px;height:16px;line-height:16px;padding:0 4px;border-radius:8px;background:#c23b3b;color:#fff;font-size:10.5px;font-weight:600;text-align:center;box-sizing:border-box;pointer-events:none;z-index:1}';
     document.head.appendChild(style);
@@ -131,6 +131,26 @@ if (!window.crmRefreshMenuBadges) {
       });
     }
 
+    function renderMenuUnread(messages) {
+      Object.keys(counts).forEach(function (key) { if (key !== 'Мессенджер') delete counts[key]; });
+      messages.forEach(function (message) {
+        const path = String(message.options?.url || '').match(/^\/admin\/[\w/-]+/)?.[0];
+        if (!path || path.startsWith('/admin/msgspage01') || path.startsWith('/admin/mailpage01')) return;
+        const section = path.split('/').find(function (part) { return aliases[part]; });
+        const key = aliases[section] || path;
+        counts[key] = (counts[key] || 0) + 1;
+      });
+    }
+
+    window.crmShowNoticeReadSnapshot = function (messages, token) {
+      if (!token || localStorage.getItem('NOCOBASE_TOKEN') !== token || !location.pathname.startsWith('/admin/')) return;
+      menuRevision++;
+      if (account?.token !== token) Object.keys(counts).forEach(function (key) { delete counts[key]; });
+      if (!Array.isArray(messages)) return;
+      renderMenuUnread(messages);
+      paint();
+    };
+
     async function refresh() {
       if (busy || /\/signin|\/signup/.test(location.pathname)) return;
       const token = localStorage.getItem('NOCOBASE_TOKEN');
@@ -150,21 +170,19 @@ if (!window.crmRefreshMenuBadges) {
           Object.keys(counts).forEach(function (key) { delete counts[key]; });
           account = { token: token, id: (await get('auth:check')).data.id };
         }
+        const revision = menuRevision;
+        function current() { return localStorage.getItem('NOCOBASE_TOKEN') === token && revision === menuRevision; }
         await Promise.all([
-          messengerUnread(token).then(function (result) { counts['Мессенджер'] = result.count; }).catch(function () {}),
+          messengerUnread(token).then(function (result) { if (current()) counts['Мессенджер'] = result.count; }).catch(function () {}),
           get('myInAppMessages:list?filter[status]=unread&pageSize=200').then(function (result) {
+            if (!current()) return;
             const messages = result.data.messages;
-            if (Array.isArray(messages)) window.crmTabNoticeTitle?.setBackgroundHint(messages.length > 0, token);
-            Object.keys(counts).forEach(function (key) { if (key !== 'Мессенджер') delete counts[key]; });
-            result.data.messages.forEach(function (message) {
-              const path = String(message.options?.url || '').match(/^\/admin\/[\w/-]+/)?.[0];
-              if (!path || path.startsWith('/admin/msgspage01') || path.startsWith('/admin/mailpage01')) return;
-              const section = path.split('/').find(function (part) { return aliases[part]; });
-              const key = aliases[section] || path;
-              counts[key] = (counts[key] || 0) + 1;
-            });
+            if (!Array.isArray(messages)) return;
+            window.crmTabNoticeTitle?.setBackgroundHint(messages.length > 0, token);
+            renderMenuUnread(messages);
           }).catch(function () {})
         ]);
+        if (!current()) return;
         paint();
       } catch (e) { /* следующий опрос повторит запрос */ }
       finally { busy = false; }
@@ -187,7 +205,15 @@ if (!window.crmRefreshNotificationPopups) {
       .ant-notification-notice:has(.ant-notification-notice-message > div[style*="white-space: nowrap"][style*="text-overflow: ellipsis"]) { display:none !important; }
       #crm-notice-popup,#crm-notice-inbox { position:fixed; right:12px; width:min(384px,calc(100vw - 24px)); box-sizing:border-box; z-index:3200; color:#1f2433; background:#fff; border:1px solid #dfe3eb; border-radius:12px; box-shadow:0 6px 24px #151d3230; }
       #crm-notice-popup { top:calc(12px + env(safe-area-inset-top)); display:flex; align-items:flex-start; }
-      #crm-notice-inbox { bottom:calc(64px + env(safe-area-inset-bottom)); max-height:60vh; overflow:auto; padding:8px; }
+      #crm-notice-inbox { bottom:calc(64px + env(safe-area-inset-bottom)); max-height:60vh; overflow:auto; overscroll-behavior:contain; padding:0 10px 8px; }
+      #crm-notice-inbox.crm-native-trigger { top:calc(52px + env(safe-area-inset-top)); bottom:auto; }
+      #crm-notice-inbox header { position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding:6px 0; border-bottom:1px solid #e8ebf0; background:#fff; }
+      #crm-notice-inbox h2 { flex:1 1 98px; margin:0; padding-inline-start:4px; font-size:15px; line-height:1.3; }
+      .crm-notice-all { border:1px solid #dce5f1; border-radius:9px; color:#254a7b; background:#edf3fb; font:inherit; font-weight:600; font-size:13px; padding:0 8px; min-height:44px; cursor:pointer; }
+      .crm-notice-all:disabled { opacity:.62; cursor:default; }
+      #crm-notice-inbox .crm-notice-close { flex:none; background:#f2f5fa; border-radius:9px; }
+      #crm-notice-inbox .crm-notice-status:not(:empty) { display:block; padding:8px 4px; font-size:14px; color:#465670; }
+      #crm-notice-inbox :is(.crm-notice-all,.crm-notice-close):focus-visible { outline:2px solid #346bb0; outline-offset:1px; }
       #crm-notice-popup[hidden],#crm-notice-inbox[hidden],#crm-notice-bell[hidden],body:has(#msgr-chat-window.open) #crm-notice-bell { display:none; }
       .crm-notice-item,.crm-notice-close,#crm-notice-bell { font:inherit; color:inherit; border:0; cursor:pointer; }
       .crm-notice-item { background:transparent; min-width:0; flex:1; text-align:left; padding:12px; overflow-wrap:anywhere; }
@@ -207,7 +233,14 @@ if (!window.crmRefreshNotificationPopups) {
     popup.hidden = true;
     const inbox = document.createElement('section');
     inbox.id = 'crm-notice-inbox';
-    inbox.setAttribute('aria-label', 'Непрочитанные уведомления');
+    inbox.setAttribute('aria-labelledby', 'crm-notice-inbox-title');
+    inbox.innerHTML = '<header><h2 id="crm-notice-inbox-title">Уведомления</h2>' +
+      '<button class="crm-notice-all" type="button" disabled>Прочитать все</button>' +
+      '<button class="crm-notice-close" type="button" aria-label="Закрыть уведомления">×</button></header>' +
+      '<div class="crm-notice-status" role="status" aria-live="polite"></div><div class="crm-notice-list"></div>';
+    const inboxStatus = inbox.querySelector('.crm-notice-status');
+    const inboxList = inbox.querySelector('.crm-notice-list');
+    const readAll = inbox.querySelector('.crm-notice-all');
     inbox.hidden = true;
     const bell = document.createElement('button');
     bell.type = 'button';
@@ -217,11 +250,18 @@ if (!window.crmRefreshNotificationPopups) {
     document.body.append(popup, inbox, bell);
 
     const pending = new Map();
-    let token, userId, cursor, active, timer, busy;
+    let token, userId, cursor, active, timer, busy, inboxTrigger;
+    let inboxEpoch = 0, readRevision = 0, bulkLease = null;
+    const nativeSelector = 'button:has(.ant-badge .anticon-bell)';
+    const narrow = window.matchMedia('(max-width: 700px), (pointer: coarse)');
     const seen = new Map();
     let unreadCount = 0;
-    async function api(path, body) {
-      const headers = { Authorization: 'Bearer ' + token };
+    function belongs(requestToken) {
+      return !!requestToken && requestToken === token && requestToken === localStorage.getItem('NOCOBASE_TOKEN') &&
+        location.pathname.startsWith('/admin/');
+    }
+    async function api(path, body, requestToken = token) {
+      const headers = { Authorization: 'Bearer ' + requestToken };
       if (body) headers['Content-Type'] = 'application/json';
       const response = await fetch('/api/' + path, body
         ? { headers: headers, method: 'POST', body: JSON.stringify(body) }
@@ -238,22 +278,24 @@ if (!window.crmRefreshNotificationPopups) {
       return 'filter=' + encodeURIComponent(JSON.stringify(filter));
     }
 
-    async function list(filter, limit, offset = 0) {
-      const result = await api('myInAppMessages:list?' + notificationFilter(filter) + '&limit=' + limit + '&offset=' + offset);
+    async function list(filter, limit, offset = 0, requestToken = token) {
+      const result = await api('myInAppMessages:list?' + notificationFilter(filter) + '&limit=' + limit + '&offset=' + offset,
+        undefined, requestToken);
       return result.data.messages;
     }
 
-    async function listAll(filter) {
+    async function listAll(filter, requestToken = token) {
       const messages = [];
       for (let offset = 0;; offset += 100) {
-        const page = await list(filter, 100, offset);
+        if (!belongs(requestToken)) return [];
+        const page = await list(filter, 100, offset, requestToken);
         messages.push(...page);
         if (page.length < 100) return messages;
       }
     }
 
-    function read(id) {
-      return api('notificationInAppMessages:updateMyOwn?filterByTk=' + encodeURIComponent(id), { status: 'read' });
+    function read(id, requestToken = token) {
+      return api('notificationInAppMessages:updateMyOwn?filterByTk=' + encodeURIComponent(id), { status: 'read' }, requestToken);
     }
 
     function closePopup() {
@@ -279,28 +321,55 @@ if (!window.crmRefreshNotificationPopups) {
       timer = setTimeout(function () { closePopup(); showNext(); }, 5000);
     }
 
-    function toggleInbox(open) {
-      inbox.hidden = !open;
-      bell.setAttribute('aria-expanded', String(open));
-      if (!open) inbox.replaceChildren();
+    function openInbox(trigger) {
+      if (!belongs(token) || !userId) return;
+      if (!inbox.hidden && inboxTrigger === trigger) { hideInbox(true); return; }
+      if (inboxTrigger && inboxTrigger !== trigger) {
+        inboxTrigger.setAttribute('aria-expanded', 'false');
+        if (inboxTrigger !== bell) inboxTrigger.removeAttribute('aria-controls');
+      }
+      inboxTrigger = trigger;
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.setAttribute('aria-controls', inbox.id);
+      inbox.classList.toggle('crm-native-trigger', trigger !== bell);
+      inbox.hidden = false;
+      inboxStatus.textContent = 'Загрузка…';
+      inboxList.replaceChildren(); readAll.disabled = true;
+      const requestToken = token, epoch = ++inboxEpoch, revision = readRevision;
+      listAll({ status:'unread' }, requestToken).then(function (messages) {
+        if (belongs(requestToken) && epoch === inboxEpoch && revision === readRevision && !inbox.hidden) renderInbox(messages, requestToken);
+      }).catch(function () {
+        if (belongs(requestToken) && epoch === inboxEpoch && revision === readRevision && !inbox.hidden) inboxStatus.textContent = 'Не удалось загрузить уведомления';
+      });
+    }
+    function hideInbox(restoreFocus) {
+      const trigger = inboxTrigger;
+      inbox.hidden = true; inboxTrigger = null; inboxEpoch++;
+      inboxList.replaceChildren(); inboxStatus.textContent = '';
+      trigger?.setAttribute('aria-expanded', 'false');
+      if (trigger !== bell) trigger?.removeAttribute('aria-controls');
+      if (restoreFocus && trigger?.isConnected) trigger.focus();
     }
 
-    function item(message) {
+    function item(message, requestToken = token) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'crm-notice-item';
+      button.dataset.noticeReceived = String(message.receiveTimestamp ?? '');
       const title = document.createElement('strong');
       title.textContent = message.title;
       const content = document.createElement('span');
       content.textContent = String(message.content || '').slice(0, 100);
       button.append(title, content);
       button.onclick = async function () {
+        if (!belongs(requestToken) || bulkLease?.token === requestToken) return;
         button.disabled = true;
         try {
-          await read(message.id);
+          await read(message.id, requestToken);
+          if (!belongs(requestToken)) return;
           pending.delete(message.id);
           if (active?.id === message.id) closePopup();
-          toggleInbox(false);
+          hideInbox(false);
           const url = message.options?.url;
           if (/^\/admin\/[\w/-]+(?:[?#]|$)/.test(url || '')) location.assign(url);
           else { showNext(); refresh(); }
@@ -309,25 +378,77 @@ if (!window.crmRefreshNotificationPopups) {
       return button;
     }
 
-    async function paintInbox() {
-      const messages = await listAll({ status: 'unread' });
-      if (inbox.hidden) return;
-      inbox.replaceChildren(...messages.map(item));
-      if (!messages.length) inbox.textContent = 'Нет непрочитанных уведомлений';
+    function renderInbox(messages, requestToken, detail = '') {
+      inboxList.replaceChildren(...messages.map(function (message) { return item(message, requestToken); }));
+      readAll.disabled = !messages.length || bulkLease?.token === requestToken;
+      inboxStatus.textContent = detail || (messages.length ? '' : 'Нет непрочитанных уведомлений');
     }
 
-    bell.onclick = function () {
-      toggleInbox(inbox.hidden);
-      if (!inbox.hidden) {
-        inbox.textContent = 'Загрузка…';
-        paintInbox().catch(function () { inbox.textContent = 'Не удалось загрузить уведомления'; });
+    async function markAllRead() {
+      const requestToken = token;
+      if (!belongs(requestToken) || inbox.hidden || readAll.disabled || bulkLease) return;
+      const lease = bulkLease = { token:requestToken, epoch:inboxEpoch, cutoff:Date.now() };
+      readRevision++;
+      const currentPane = () => belongs(requestToken) && !inbox.hidden && lease.epoch === inboxEpoch;
+      readAll.disabled = true;
+      inboxStatus.textContent = 'Отмечаю прочитанными…';
+      try {
+        // The standard NocoBase action adds userId from authentication and
+        // only permits changing status. Not a DELETE and not Messenger receipts.
+        await api('notificationInAppMessages:updateMyOwn?' + notificationFilter({
+          status:'unread', receiveTimestamp:{ $lte:lease.cutoff }
+        }), { status:'read' }, requestToken);
+        if (!belongs(requestToken) || bulkLease !== lease) return;
+        const renderEpoch = ++inboxEpoch; // reject a panel response captured before the write
+        const refreshPane = () => belongs(requestToken) && !inbox.hidden && renderEpoch === inboxEpoch;
+        readRevision++;
+        window.crmShowNoticeReadSnapshot?.(null, requestToken); // invalidate in-flight old menu reads
+        const wasRead = timestamp => timestamp !== '' && Number.isFinite(Number(timestamp)) && Number(timestamp) <= lease.cutoff;
+        pending.forEach(function (message, id) { if (wasRead(message.receiveTimestamp ?? '')) pending.delete(id); });
+        if (active && wasRead(active.receiveTimestamp ?? '')) closePopup();
+        if (refreshPane()) {
+          Array.from(inboxList.children).forEach(function (button) { if (wasRead(button.dataset.noticeReceived)) button.remove(); });
+        }
+        const [count, remaining] = await Promise.allSettled([
+          api('myInAppMessages:count', undefined, requestToken),
+          listAll({ status:'unread' }, requestToken)
+        ]);
+        if (!belongs(requestToken) || bulkLease !== lease) return;
+        if (count.status === 'fulfilled' && Number.isSafeInteger(count.value?.data?.count) && count.value.data.count >= 0) {
+          unreadCount = count.value.data.count;
+          window.crmTabNoticeTitle?.setCount(unreadCount, requestToken);
+          paintBell();
+        }
+        const fresh = remaining.status === 'fulfilled' && Array.isArray(remaining.value) ? remaining.value : null;
+        if (fresh) window.crmShowNoticeReadSnapshot?.(fresh, requestToken);
+        bulkLease = null;
+        if (refreshPane()) {
+          if (fresh) renderInbox(fresh, requestToken, fresh.length ? 'Отмечено. Появились новые уведомления.' : '');
+          else inboxStatus.textContent = 'Отмечено прочитанным. Список обновится при следующем открытии.';
+        }
+        showNext();
+      } catch (e) {
+        if (currentPane() && bulkLease === lease) inboxStatus.textContent = 'Не удалось отметить уведомления. Попробуйте ещё раз.';
+      } finally {
+        if (bulkLease === lease) bulkLease = null;
+        if (belongs(requestToken) && !inbox.hidden) readAll.disabled = !inboxList.childElementCount || !!bulkLease;
       }
-    };
+    }
+
+    bell.onclick = function () { openInbox(bell); };
+    readAll.onclick = markAllRead;
+    inbox.querySelector('.crm-notice-close').onclick = function () { hideInbox(true); };
+    // Android is a WebView. Both the header bell and the floating fallback
+    // open the same inbox on touch/narrow screens. Desktop still uses NocoBase.
+    document.addEventListener('click', function (event) {
+      if (!narrow.matches || !userId || !belongs(token)) return;
+      const trigger = event.target.closest?.(nativeSelector);
+      if (!trigger) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      openInbox(trigger);
+    }, true);
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && !inbox.hidden) {
-        toggleInbox(false);
-        bell.focus();
-      }
+      if (event.key === 'Escape' && !inbox.hidden) { event.preventDefault(); hideInbox(true); }
     });
 
     // Уведомление может попасть в очередь после чтения. Сверяемся
@@ -346,41 +467,51 @@ if (!window.crmRefreshNotificationPopups) {
     }
 
     function paintBell() {
-      const nativeBell = document.querySelector('button:has(.ant-badge .anticon-bell)');
+      const nativeBell = document.querySelector(nativeSelector);
       nativeBell?.setAttribute('data-crm-notice-count', unreadCount > 99 ? '99+' : String(unreadCount));
       nativeBell?.setAttribute('aria-label', 'Уведомления, непрочитанных: ' + unreadCount);
       bell.hidden = !userId || !location.pathname.startsWith('/admin/') || !!nativeBell?.getClientRects().length;
       bell.textContent = unreadCount ? 'Уведомления · ' + unreadCount : 'Уведомления';
-      if (bell.hidden && !inbox.hidden) toggleInbox(false);
+      if (!inbox.hidden && (!belongs(token) || (inboxTrigger !== bell && (!narrow.matches || !inboxTrigger?.isConnected)))) hideInbox(false);
     }
 
     async function refresh() {
       window.crmTabNoticeTitle?.sync();
-      if (busy || document.hidden) return;
       const nextToken = localStorage.getItem('NOCOBASE_TOKEN');
       if (token !== nextToken) {
         closePopup();
         pending.clear();
-        toggleInbox(false);
+        hideInbox(false);
+        readRevision++; bulkLease = null;
         token = nextToken;
         userId = null;
         cursor = Date.now() - 4000;
         unreadCount = 0;
         seen.clear();
+        paintBell();
       }
-      if (!token || !location.pathname.startsWith('/admin/')) { paintBell(); return; }
+      if (!belongs(token)) { paintBell(); return; }
+      if (busy || document.hidden || bulkLease) return;
       busy = true;
-      const requestToken = token;
+      const requestToken = token, revision = readRevision;
+      const current = () => belongs(requestToken) && revision === readRevision;
       try {
-        if (!userId) userId = (await api('auth:check')).data.id;
+        if (!userId) {
+          const id = (await api('auth:check', undefined, requestToken)).data.id;
+          if (!current()) return;
+          userId = id;
+        }
         const since = cursor;
-        const fresh = await listAll({ status: 'unread', receiveTimestamp: { $gte: since } });
+        const fresh = await listAll({ status:'unread', receiveTimestamp:{ $gte:since } }, requestToken);
+        if (!current()) return;
         const chatChecks = new Map();
         for (const message of fresh.reverse()) {
           if (seen.has(message.id)) continue;
-          if (localStorage.getItem('NOCOBASE_TOKEN') !== token) return;
-          if (await alreadyRead(message, chatChecks)) {
-            await read(message.id).catch(function () {});
+          const isRead = await alreadyRead(message, chatChecks);
+          if (!current()) return;
+          if (isRead) {
+            await read(message.id, requestToken).catch(function () {});
+            if (!current()) return;
             continue;
           }
           pending.set(message.id, message);
@@ -396,7 +527,8 @@ if (!window.crmRefreshNotificationPopups) {
           const ids = [...pending.keys()];
           for (let i = 0; i < ids.length; i += 100) {
             const batch = ids.slice(i, i + 100);
-            const unread = new Set((await list({ status: 'unread', id: { $in: batch } }, 100)).map(m => m.id));
+            const unread = new Set((await list({ status:'unread', id:{ $in:batch } }, 100, 0, requestToken)).map(m => m.id));
+            if (!current()) return;
             batch.forEach(function (id) {
               if (unread.has(id)) return;
               pending.delete(id);
@@ -404,17 +536,17 @@ if (!window.crmRefreshNotificationPopups) {
             });
           }
         }
-        if (localStorage.getItem('NOCOBASE_TOKEN') !== token) return;
+        if (!current()) return;
         showNext();
-        const count = (await api('myInAppMessages:count')).data.count;
-        if (localStorage.getItem('NOCOBASE_TOKEN') !== requestToken || !location.pathname.startsWith('/admin/')) return;
+        const count = (await api('myInAppMessages:count', undefined, requestToken)).data.count;
+        if (!current()) return;
         if (Number.isSafeInteger(count) && count >= 0) {
           unreadCount = count;
           window.crmTabNoticeTitle?.setCount(count, requestToken);
         }
         paintBell();
       } catch (e) {
-        if (e.status === 401 || e.status === 403) window.crmTabNoticeTitle?.setCount(null, requestToken);
+        if (current() && (e.status === 401 || e.status === 403)) window.crmTabNoticeTitle?.setCount(null, requestToken);
         /* следующий опрос повторит запрос */
       }
       finally { busy = false; }
@@ -435,5 +567,6 @@ if (!window.crmRefreshNotificationPopups) {
     setInterval(refresh, 4000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
+    window.addEventListener('storage', function (event) { if (!event.key || event.key === 'NOCOBASE_TOKEN') refresh(); });
   })();
 }

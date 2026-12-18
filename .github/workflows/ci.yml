@@ -65,6 +65,8 @@ jobs:
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
       - name: CRM tab unread title (synthetic browser)
         run: CHROME_BIN="$(command -v google-chrome)" python3 tests/crm_tab_notice_browser.py
+      - name: Mobile notification read-all (synthetic browser)
+        run: CHROME_BIN="$(command -v google-chrome)" python3 tests/mobile_notification_read_all_browser.py
       - name: Contract tenant type changes
         run: node tests/tenant_type.test.js
       - name: HR exports and vacation PDF storage

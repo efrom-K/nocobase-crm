@@ -237,7 +237,7 @@ if (!window.__crmRtc) {
       if (!valid() || R.call || R.incoming) return false;
       approved = await api('/rtc/group/rejoin', {conversationId:o.conv, call:o.call});
       const members = approved?.members;
-      if (!valid() || approved?.call !== o.call || !Array.isArray(members) || !members.includes(me) ||
+      if (!valid() || approved?.call !== o.call || Number(approved?.groupConvId) !== Number(o.conv) || !Array.isArray(members) || !members.includes(me) ||
           members.length < 2 || members.length > 21 || members.some(n => !allowed.has(n)) || pending.overflow) return false;
       Object.assign(R.names, o.names || {});
       R.call = { id:o.call, title:o.title || '', video:!!o.video, conv:o.conv, members:members.slice(),
@@ -249,7 +249,7 @@ if (!window.__crmRtc) {
       // All events are for this call and an approved interlocutor.
       while (pending.events.length && R.call?.id === o.call) {
         const event = pending.events.shift();
-        if (allowed.has(Number(event.from))) await onMsg(event, true);
+        if (members.includes(Number(event.from)) || event.type === 'rejoin' && allowed.has(Number(event.from))) await onMsg(event, true);
       }
       groupChanged();
       return true;

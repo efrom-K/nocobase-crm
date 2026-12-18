@@ -431,6 +431,6 @@ function crmMountFloor(mount) {
   body.addEventListener('keydown',function(e) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('g[data-floor-room]')) { e.preventDefault(); activate(e.target); }
   });
-  body.textContent = 'Загрузка объектов, планов и заявок…';
+  body.innerHTML = crmLoadingShape('dashboard', 'Загрузка объектов, планов и заявок…');
   load().catch(function() { body.textContent = 'Не удалось загрузить дашборд. Обновите страницу.'; });
 }

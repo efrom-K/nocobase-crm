@@ -7,7 +7,7 @@ from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
-JS=(ROOT/'src/_crm-bell.js').read_text()
+JS=(ROOT/'src/_crm-loading-shapes.js').read_text()+'\n'+(ROOT/'src/_crm-bell.js').read_text()
 ORIGIN='https://notification-fixture.test'
 
 

@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-calendar-view.js
 // @include src/_crm-permissions.js
@@ -208,7 +209,7 @@ function mtRender() {
   if (mtState.loading || mtState.error) {
     content.innerHTML = mtState.error
       ? mtNotice(mtState.error, 'alert')
-      : mtNotice(mtState.tab === 'stats' ? 'Загрузка статистики…' : 'Загрузка совещаний…', 'status');
+      : crmLoadingShape(mtState.tab === 'stats' ? 'chart' : mtState.view === 'agenda' ? 'list' : 'calendar', mtState.tab === 'stats' ? 'Загрузка статистики…' : 'Загрузка совещаний…');
     return;
   }
   if (mtState.tab === 'stats') {
@@ -288,7 +289,7 @@ function mtChecklist(people, key, selected) {
     + (selected && person.present ? ' checked' : '') + '> ' + mtEsc(person.name) + '</label>').join('') + '</div>';
 }
 async function mtCreate() {
-  mtShow('Назначить совещание', mtNotice('Загрузка участников…', 'status'));
+  mtShow('Назначить совещание', crmLoadingShape('form', 'Загрузка участников…'));
   try {
     const result = await mtApi('people=1');
     if (!mtDialog.open) return;
@@ -425,7 +426,7 @@ function mtScrollThread() {
   if (thread) thread.scrollTop = thread.scrollHeight;
 }
 async function mtOpen(id) {
-  mtShow('Совещание', mtNotice('Загрузка сведений о совещании…', 'status'));
+  mtShow('Совещание', crmLoadingShape('detail', 'Загрузка сведений о совещании…'));
   try {
     const result = await mtApi('id=' + Number(id));
     if (mtDialog.open) mtCard(result);

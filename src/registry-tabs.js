@@ -1,4 +1,5 @@
 // @include src/_crm-permissions.js
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
@@ -23,7 +24,7 @@ function cmVisibleUid() {
   return TABLES.indexOf(uid) !== -1 ? uid : null;
 }
 
-ctx.render('<div class="cm-reg-navigation"><div id="registry-local-tabs" role="group" aria-label="Разделы реестра"><div class="registry-local-tab ant-tabs-tab ant-tabs-tab-active" data-table="ozazmpm4o4v" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Активные</div></div><div class="registry-local-tab ant-tabs-tab" data-table="formtbl000001" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Формирующиеся</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-closing-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Завершение документов · …</div></div><div class="registry-local-tab ant-tabs-tab" data-table="ipb7gfluldk" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Архив</div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-drafts-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Черновики</div></div></div><div class="cm-reg-tools" role="group" aria-label="Настройки таблицы"><button id="cm-extra-btn" type="button" title="Поднять наверх договоры с нестандартной ценой (есть дополнительные расчёты аренды)">Доп. расчёты сверху</button><button id="cm-cols-btn" type="button">Столбцы</button></div></div>');
+ctx.render('<div class="cm-reg-navigation"><div id="registry-local-tabs" role="group" aria-label="Разделы реестра"><div class="registry-local-tab ant-tabs-tab ant-tabs-tab-active" data-table="ozazmpm4o4v" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Активные<span class="cm-tab-badge" aria-hidden="true"></span></div></div><div class="registry-local-tab ant-tabs-tab" data-table="formtbl000001" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Формирующиеся<span class="cm-tab-badge" aria-hidden="true"></span></div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-closing-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Завершение документов<span class="cm-closing-count" title="Количество загружается">…</span></div></div><div class="registry-local-tab ant-tabs-tab" data-table="ipb7gfluldk" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Архив<span class="cm-tab-badge" aria-hidden="true"></span></div></div><div class="registry-local-tab ant-tabs-tab" data-table="cm-drafts-tab" role="button" tabindex="0"><div class="ant-tabs-tab-btn">Черновики</div></div></div><div class="cm-reg-tools" role="group" aria-label="Настройки таблицы"><button id="cm-extra-btn" type="button" title="Поднять наверх договоры с нестандартной ценой (есть дополнительные расчёты аренды)">Доп. расчёты сверху</button><button id="cm-cols-btn" type="button">Столбцы</button></div></div>');
 
 const TABLES = ["ozazmpm4o4v", "formtbl000001", "ipb7gfluldk"];
 const CLOSING_TAB = 'cm-closing-tab';
@@ -494,7 +495,11 @@ if (!document.getElementById('cm-notif-style')) {
     [data-uid="ozazmpm4o4v"] .ant-table-tbody .ant-tag-green { background: #e5f1ea; border-color: #b9d9c5; color: #2f7d4f; }
     [data-uid="ozazmpm4o4v"] .ant-table-tbody .ant-tag-gold { background: #f6eedb; border-color: #e8d3a6; color: #8a5a00; }
     [data-uid="ozazmpm4o4v"] .ant-table-tbody .ant-tag-red { background: #f9e6e6; border-color: #e7b9b9; color: #c23b3b; }
-    .cm-tab-badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; padding: 0 5px; margin-left: 6px; background: #c23b3b; color: #fff; font-size: 11px; font-weight: 600; text-align: center; vertical-align: 1px; }
+    .cm-tab-badge, .cm-closing-count { display:inline-block; box-sizing:border-box; width:4ch; flex:none; margin-left:6px; font-size:11px; line-height:18px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; white-space:nowrap; vertical-align:1px; }
+    .cm-tab-badge { border-radius:9px; background:#c23b3b; color:#fff; }
+    .cm-tab-badge:empty { visibility:hidden; }
+    .cm-closing-count { color:inherit; }
+
   `;
   document.head.appendChild(nst);
 }
@@ -503,6 +508,8 @@ if (!document.getElementById('cm-reg-look-style')) {
   const lst = document.createElement('style');
   lst.id = 'cm-reg-look-style';
   lst.textContent = `
+    .cm-table-loading-host { position:relative; }
+    .cm-table-loading-shape { position:absolute; z-index:1; top:42px; inset-inline:12px; pointer-events:none; max-height:160px; overflow:hidden; }
     .cm-reg-navigation { display:flex; flex-direction:column; gap:8px; }
     #registry-local-tabs { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; width:100%; padding:5px 6px; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
     #registry-local-tabs .registry-local-tab { display:inline-flex; align-items:center; cursor:pointer; margin:0; padding:6px 10px; border-radius:6px; color:#3a4256; white-space:nowrap; }
@@ -663,13 +670,20 @@ function paintNotifRows() {
     const ids = map[uid] || {};
     const tab = document.querySelector('.registry-local-tab[data-table="' + uid + '"] .ant-tabs-tab-btn');
     if (tab) {
-      let badge = tab.querySelector('.cm-tab-badge');
+      const badge = tab.querySelector('.cm-tab-badge');
+      if (!badge) return;
       const n = Object.keys(ids).filter(function(id) { return uid !== 'ipb7gfluldk' || (window.__cmCompletedNotifStates || {})[id] !== 'pending'; }).length;
+      const count = n > 999 ? '999+' : n ? String(n) : '';
+      if (badge.textContent !== count) badge.textContent = count;
       if (n) {
-        if (!badge) { badge = document.createElement('span'); badge.className = 'cm-tab-badge'; tab.appendChild(badge); }
-        if (badge.textContent !== String(n)) badge.textContent = String(n);
         badge.title = 'Договоров с непрочитанными уведомлениями: ' + n;
-      } else if (badge) badge.remove();
+        badge.setAttribute('aria-hidden', 'false');
+        badge.setAttribute('aria-label', badge.title);
+      } else {
+        badge.removeAttribute('title');
+        badge.setAttribute('aria-hidden', 'true');
+        badge.removeAttribute('aria-label');
+      }
     }
   });
 }
@@ -681,8 +695,8 @@ async function refreshClosingCount(signal, current) {
     const j = await r.json();
     const count = j.meta && j.meta.count;
     if (!current() || !Number.isInteger(count) || count < 0) return;
-    const tab = document.querySelector('.registry-local-tab[data-table="cm-closing-tab"] .ant-tabs-tab-btn');
-    if (tab) tab.textContent = 'Завершение документов · ' + count;
+    const tab = document.querySelector('.registry-local-tab[data-table="cm-closing-tab"] .cm-closing-count');
+    if (tab) { tab.textContent = count > 999 ? '999+' : String(count); tab.title = 'Документов на завершении: ' + count; tab.setAttribute('aria-label', tab.title); }
   } catch (e) { /* сохраняем последнее полученное количество */ }
 }
 function refreshNotifRows() {
@@ -898,7 +912,7 @@ let pinInterceptor;
 if (window.__cmRegistryCleanup) window.__cmRegistryCleanup();
 const registryEntryPath = location.pathname;
 const registryRoot = (ctx.element && ctx.element.querySelector('.cm-reg-navigation')) || document.querySelector('.cm-reg-navigation');
-const closingLabel = '.registry-local-tab[data-table="cm-closing-tab"] .ant-tabs-tab-btn';
+const closingLabel = '.registry-local-tab[data-table="cm-closing-tab"] .cm-closing-count';
 function clearRegistryDecorations() {
   window.__cmNotifRows = {};
   window.__cmCompletedNotifStates = {};
@@ -908,7 +922,7 @@ function clearRegistryDecorations() {
   if (registryRoot?.isConnected) {
     paintRegistryRows();
     const label = registryRoot.querySelector(closingLabel);
-    if (label) label.textContent = 'Завершение документов · …';
+    if (label) { label.textContent = '…'; label.title = 'Количество загружается'; label.removeAttribute('aria-label'); }
   }
 }
 function paintRegistryRows() {
@@ -938,6 +952,31 @@ installPinInterceptor();
 window.__cmRefreshNotifRows = refreshNotifRows;
 const boundResources = new Map();
 let modelSetupTimer, postRenderTimer;
+let registryLoading;
+function clearRegistryTableLoading() {
+  if (!registryLoading) return;
+  clearTimeout(registryLoading.timeout);
+  registryLoading.host.classList.remove('cm-table-loading-host');
+  registryLoading.el.remove();
+  registryLoading = null;
+}
+function syncRegistryTableLoading() {
+  const uid = cmVisibleUid();
+  const host = uid ? document.querySelector('[data-uid="' + uid + '"]') : null;
+  const resource = uid ? colTable(uid)?.resource : null;
+  const realRow = host?.querySelector('.ant-table-tbody tr[data-row-key]');
+  if (!registryRuntime.current() || !host || !resource?.loading || realRow || typeof crmLoadingShape !== 'function') {
+    clearRegistryTableLoading(); return;
+  }
+  if (registryLoading?.host === host) return;
+  clearRegistryTableLoading();
+  const el = document.createElement('div');
+  el.className = 'cm-table-loading-shape';
+  el.innerHTML = crmLoadingShape('table', 'Загрузка договоров', false);
+  host.classList.add('cm-table-loading-host');
+  host.appendChild(el);
+  registryLoading = {host, el, timeout:setTimeout(clearRegistryTableLoading, 2500)};
+}
 function postModelPaint() {
   if (!registryRuntime.current()) return;
   registryRuntime.schedule('paint', paintRegistryRows);
@@ -956,6 +995,7 @@ function connectRegistryModels(delay, alreadyApplied) {
     if (previous?.resource.off) previous.resource.off('refresh', previous.refresh);
     const refresh = function() {
       if (cmVisibleUid() !== uid) return;
+      clearRegistryTableLoading();
       postModelPaint();
       registryRuntime.schedule('after-native', function() {
         if (cmVisibleUid() !== uid) return;
@@ -969,6 +1009,7 @@ function connectRegistryModels(delay, alreadyApplied) {
   psWrap();
   const ready = typeof alreadyApplied === 'boolean' ? alreadyApplied : applyVisibility(window.__activeRegistryTable, true);
   const hooked = installPinInterceptor();
+  syncRegistryTableLoading();
   postModelPaint();
   clearTimeout(modelSetupTimer);
   if ((missing || !ready || !hooked) && delay < 3200)
@@ -996,6 +1037,7 @@ registryRuntime.cleanup(function() {
   clearInterval(periodsTimer);
   clearTimeout(modelSetupTimer);
   clearTimeout(postRenderTimer);
+  clearRegistryTableLoading();
   boundResources.forEach(function(item) { if (item.resource.off) item.resource.off('refresh', item.refresh); });
   boundResources.clear();
   psBindings.forEach(function(binding, resource) {

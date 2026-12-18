@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Главная» (/admin/dashpage01), вкладка «Компания» (блок dashblock001): сводка по объектам аренды. Вкладки «Кадры» и «АХО» — crm-hr.js / crm-aho.js, scripts/setup_home_page.py.
@@ -333,7 +334,7 @@ function dashDetail(kind, records, read) {
   if (dashDetails.size < DASH_DETAIL_CACHE_LIMIT) dashDetails.set(key, entry);
   return entry;
 }
-ctx.render('<div data-department-links></div><div id="cm-dash-panel"><div class="dash-empty" role="status">Загрузка…</div></div>');
+ctx.render('<div data-department-links></div><div id="cm-dash-panel">' + crmLoadingShape('dashboard', 'Загрузка…') + '</div>');
 dashMount = ctx.element.querySelector('#cm-dash-panel');
 dashScope = dashIdentity();
 async function showCompanyLinks(read) {
@@ -529,7 +530,7 @@ function renderDashboard() {
   } else renderMain();
 }
 function dashDetailNote(entry, loading, error) {
-  if (entry.state === 'loading') return '<div class="dash-empty" role="status">' + loading + '</div>';
+  if (entry.state === 'loading') return crmLoadingShape('list', loading);
   if (entry.state === 'error') return '<div class="dash-bad" role="status">' + error + '</div>';
   return '';
 }

@@ -75,8 +75,8 @@ def assertion(condition, detail):
     if not condition:
         raise AssertionError(detail)
 
-def fixture_page(browser, code, location="", **settings):
-    page=browser.new_page()
+def fixture_page(browser, code, location="", width=1120, **settings):
+    page=browser.new_page(viewport={"width":width,"height":800})
     errors=[]
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/*",lambda route: route.fulfill(status=200,content_type="text/html",body='<!doctype html><main id="fixture-root"></main>')
@@ -84,13 +84,25 @@ def fixture_page(browser, code, location="", **settings):
     page.goto("http://mail-fixture.test/admin/mailpage01"+location)
     page.evaluate(FIXTURE,settings)
     page.evaluate("performance.mark('fixture:start')")
-    page.add_script_tag(content=code)
+    page.add_script_tag(content=code.replace("// @include src/_crm-loading-shapes.js", ROOT.joinpath("src/_crm-loading-shapes.js").read_text()))
     return page,errors
 
 def wait_subject(page,label):
     page.locator(".ml-subj").get_by_text(label,exact=True).wait_for(timeout=5000)
 
 def run_regressions(browser, current):
+    for width in (320,390,1120):
+        page,errors=fixture_page(browser,current,width=width,metadataMs=10,listMs=600,foldersMs=10)
+        pending=page.locator('#ml-list [data-kn-sk="list"]')
+        pending.wait_for(timeout=3000)
+        page.wait_for_function("""() => { const band=document.querySelector('#ml-list .knsk-band');return band && getComputedStyle(band).visibility==='visible'}""")
+        assert pending.evaluate("(el)=>el.scrollWidth <= el.clientWidth+1"), "mail placeholder overflow"
+        wait_subject(page,"primary INBOX")
+        page.evaluate("document.querySelector('[data-act=refresh]').click()")
+        assert page.locator('.ml-row').count()==1 and not pending.count(),"same-scope refresh flashed blank"
+        page.wait_for_function("fixture.requests.filter(x=>x.endpoint==='threads' && x.end).length>=2")
+        assert not errors,errors
+        page.close()
     page,errors=fixture_page(browser,current)
     wait_subject(page,"primary INBOX")
     assertion(page.evaluate("fixture.firstUsableCalls") == ["bootstrap","threads"],"sidebar blocked first paint")

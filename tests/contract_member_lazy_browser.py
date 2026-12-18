@@ -74,7 +74,7 @@ def fresh(browser, src):
     page = browser.new_page()
     page.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=HTML))
     page.goto("http://fixture.invalid/")
-    page.add_script_tag(content=section(src, "function closeAddPopover(", "// ---------- правила ввода")
+    page.add_script_tag(content=(ROOT/"src/_crm-loading-shapes.js").read_text()+section(src, "function closeAddPopover(", "// ---------- правила ввода")
                           + section(src, "function userNameById(", "function contactSummary(")
                           + section(src, "async function loadAddendums(", "async function uploadContractFile(")
                           + FIXTURE)
@@ -112,6 +112,7 @@ def test(browser, src):
     p.evaluate("fx.delayUsers=true;window.start()")
     p.get_by_role("button", name="Add").click()
     p.wait_for_function("!!fx.release")
+    p.locator('#cm-add-popover-list [data-kn-sk="list"]').wait_for()
     p.get_by_role("button", name="Add").click()
     p.evaluate("fx.release()")
     p.get_by_role("button", name="Add").click()
@@ -160,6 +161,7 @@ def counts(browser, src):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
+    parser.add_argument("--expect-equal-transport",action="store_true",help="Compare against a baseline with existing lazy member reads")
     args = parser.parse_args()
     current = (ROOT / "src/contract-modals.js").read_text()
     with sync_playwright() as pw:
@@ -169,7 +171,8 @@ if __name__ == "__main__":
         if args.baseline_ref:
             base = subprocess.check_output(["git","show",args.baseline_ref+":src/contract-modals.js"], cwd=ROOT, text=True)
             result["baseline"] = counts(browser, base)
-            assert sorted(result["baseline"]) == ["contract_addendums", "status", "users"]
+            if args.expect_equal_transport: assert result["baseline"] == result["candidate"]
+            else: assert sorted(result["baseline"]) == ["contract_addendums", "status", "users"]
         assert result["candidate"] == ["contract_addendums"]
         print(json.dumps(result, ensure_ascii=False))
         browser.close()

@@ -1,4 +1,5 @@
 // @include src/_crm-permissions.js
+// @include src/_crm-loading-shapes.js
 // плавающая кнопка «Открыть ИИ-чат» плагина AI не используется — прячем (выключать сам плагин нельзя: на нём держится клиент NocoBase)
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
@@ -339,9 +340,11 @@ function injectStyle() {
 
     .msgr-attach-btn { width:38px; height:38px; border-radius:50%; background:#f3f5f9; border:1px solid #dfe3ec; color:#5b6478; cursor:pointer; flex-shrink:0; display:flex; align-items:center; justify-content:center; transition:background .12s; }
     .msgr-attach-btn:hover { background:#eef2f9; color:#1c2d58; }
-    .msgr-att-image { max-width:220px; max-height:220px; border-radius:12px; display:block; cursor:pointer; background:#dfe3ec; }
+    .msgr-att-image { width:100%; height:100%; object-fit:contain; border-radius:12px; display:block; cursor:pointer; background:#dfe3ec; }
     .msgr-image-button { padding:0; border:0; background:none; cursor:zoom-in; max-width:100%; }
     .msgr-image-button img { max-width:min(220px, 100%); cursor:inherit; }
+    .msgr-inline-image { position:relative; width:clamp(128px, 48vw, 200px); aspect-ratio:4/3; }
+    .msgr-inline-image img { position:absolute; inset:0; }
     .msgr-image-view { position:fixed; inset:0; box-sizing:border-box; width:100%; height:100dvh; max-width:none; max-height:none; margin:0; border:0; padding:12px; background:#101522; color:#fff; }
     .msgr-image-view[open] { display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; }
     .msgr-image-view header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
@@ -557,6 +560,8 @@ function injectStyle() {
     .msgr-sticker .msgr-reactions { padding-top:5px; }
     .msgr-sticker:has(.msgr-reactions:not(:empty)) .msgr-time { bottom:auto; top:4px; }
     @media (pointer:coarse) { .msgr-reactions :is(button,span.msgr-reaction-chip) { min-width:44px; min-height:44px; } }
+    .msgr-thread .msgr-empty.msgr-loading { align-self:stretch; margin:4px 0 auto; padding:0; border:0; background:none; }
+    .msgr-root .msgr-empty.msgr-loading, .msgr-modal-mask .msgr-empty.msgr-loading { padding:0; border:0; background:none; }
     .msgr-thread .msgr-empty { margin:auto; align-self:center; font-size:14px; color:#556883; text-align:center; }
     .msgr-reply-draft .msgr-quote { border-left:3px solid #3872b7; border-radius:4px 9px 9px 4px; font-size:14px; line-height:22px; }
     .msgr-reply-draft .msgr-more { width:44px; height:44px; font-size:21px; }
@@ -1079,7 +1084,7 @@ async function openChatWindow(rootPage, convId) {
         '<button type="button" data-search-prev aria-label="Предыдущий результат" disabled>‹</button>' +
         '<button type="button" data-search-next aria-label="Следующий результат" disabled>›</button>' +
         '<button type="button" data-search-close aria-label="Закрыть поиск">×</button><output role="status"></output></div>' +
-      '<div class="msgr-thread" id="msgr-thread"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
+      '<div class="msgr-thread" id="msgr-thread">' + msgrLoading('Загрузка переписки') + '</div>' +
       '<div class="msgr-reply-draft" hidden><span class="msgr-quote"></span><button type="button" class="msgr-more" aria-label="Отменить ответ">×</button></div>' +
       '<div class="msgr-attachment-draft" hidden><span role="status"></span><button type="button" data-clear-file aria-label="Убрать вложение">×</button></div>' +
       '<div class="msgr-composer">' +
@@ -1771,7 +1776,7 @@ function paintThreadSnapshot(lease, convId, snapshot, limit, mode) {
     let attHtml = '';
     if (att) {
       if (isImageMime(att.mimetype)) {
-        attHtml = '<button type="button" class="msgr-image-button" data-image-url="' + esc(att.url) + '" data-image-name="' + esc(attachmentName(att)) + '" aria-label="Открыть изображение"><img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(attachmentName(att)) + '" style="min-height:80px"></button>';
+        attHtml = '<button type="button" class="msgr-image-button msgr-inline-image" data-image-url="' + esc(att.url) + '" data-image-name="' + esc(attachmentName(att)) + '" aria-label="Открыть изображение"><img class="msgr-att-image" data-att-url="' + esc(att.url) + '" alt="' + esc(attachmentName(att)) + '"></button>';
       } else {
         attHtml = '<div class="msgr-att-file" data-att-url="' + esc(att.url) + '" data-att-name="' + esc((att.title || 'file') + (att.extname || '')) + '" style="cursor:pointer">' +
           '<div class="msgr-att-file-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg></div>' +
@@ -2258,6 +2263,11 @@ function wireImageOpen(scope, win) {
       }
     };
   });
+}
+
+function msgrLoading(label, kind) {
+  const shape = typeof crmLoadingShape === 'function' ? crmLoadingShape(kind || 'list', label) : label;
+  return '<div class="msgr-empty msgr-loading">' + shape + '</div>';
 }
 
 function hydrateAttachments(scope) {
@@ -3175,7 +3185,7 @@ async function renderInfoPanel(win, convId, tab) {
 
   const body = panel.querySelector('#msgr-info-body');
   if (tab === 'members') {
-    body.innerHTML = '<div class="msgr-empty" role="status">Загрузка…</div>';
+    body.innerHTML = msgrLoading('Загрузка участников');
     const presence = await loadPresenceMap(convId);
     body.innerHTML = '<button class="msgr-add-member-btn" id="msgr-add-member-btn"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Добавить участника</button>' +
       conv.members.map(function (m) {
@@ -3202,7 +3212,7 @@ async function renderInfoPanel(win, convId, tab) {
     body.innerHTML =
       '<div class="msgr-media-search"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>' +
       '<input id="msgr-media-search-input" placeholder="Поиск по файлам"></div>' +
-      '<div id="msgr-media-list"><div class="msgr-empty" role="status">Загрузка…</div></div>';
+      '<div id="msgr-media-list">' + msgrLoading('Загрузка файлов', 'cards') + '</div>';
     const { messages } = await messengerRequest('read', { conversationId: convId, media: true, limit: 300 });
     if (!body.isConnected || state.thread?.win !== win || state.activeConvId !== convId) return;
     const withMedia = messages.filter(function (m) { return m.attachment && m.message !== MSGR_DELETED; });
@@ -3281,7 +3291,7 @@ const shellHtml =
     '<div id="msgr-stories"></div>' +
     '<div class="msgr-search-wrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg><input id="msgr-search-input" aria-label="Поиск бесед" placeholder="Поиск бесед"></div>' +
     '<div class="msgr-folders" id="msgr-folders" role="group" aria-label="Папки бесед"></div>' +
-    '<div class="msgr-conv-list" id="msgr-conv-list"><div class="msgr-empty" role="status">Загрузка…</div></div>' +
+    '<div class="msgr-conv-list" id="msgr-conv-list">' + msgrLoading('Загрузка списка бесед') + '</div>' +
   '</div>';
 
 ctx.render(shellHtml);

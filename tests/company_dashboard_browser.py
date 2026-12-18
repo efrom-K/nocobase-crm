@@ -101,7 +101,7 @@ def fixture_page(browser, code, deep_link=False, **settings):
       fixture.pdfs.push({template,title,sections:options.sections,meta:options.meta});
     };"""
     block = "\n".join((ROOT.joinpath("src/_crm-plan.js").read_text(),
-        ROOT.joinpath("src/_crm-dashboard-pdf.js").read_text(),capture,code))
+        ROOT.joinpath("src/_crm-dashboard-pdf.js").read_text(),capture,code.replace("// @include src/_crm-loading-shapes.js", ROOT.joinpath("src/_crm-loading-shapes.js").read_text())))
     page.evaluate("""() => {
       performance.mark('fixture:start');
       const watch = new MutationObserver(() => {
@@ -247,7 +247,10 @@ def overlap_case(browser, code):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
+    parser.add_argument("--expect-equal-transport",action="store_true",help="A UI-only candidate must preserve request/response transport against the supplied baseline")
     args = parser.parse_args()
+    if args.expect_equal_transport and not args.baseline_ref:
+        parser.error("--expect-equal-transport requires --baseline-ref")
     current = (ROOT / "src/dashboard.js").read_text()
     baseline = subprocess.check_output(["git","show",args.baseline_ref + ":src/dashboard.js"], cwd=ROOT, text=True) if args.baseline_ref else None
     with sync_playwright() as playwright:
@@ -260,8 +263,12 @@ def main():
         if baseline:
             old_overlap, old_capture = overlap_case(browser, baseline)
             assertion(new_capture == old_capture, "Planning Excel or Company PDF input changed")
-            assertion(new_overlap["startup_bytes"] < old_overlap["startup_bytes"], "projection did not shrink startup")
-            assertion(new_overlap["period_calls"] < old_overlap["period_calls"], "overlap did not suppress requests")
+            if args.expect_equal_transport:
+                for key in ('startup_bytes', 'period_calls', 'price_ids_requested'):
+                    assertion(new_overlap[key] == old_overlap[key], ('UI-only transport changed',key,new_overlap[key],old_overlap[key]))
+            else:
+                assertion(new_overlap["startup_bytes"] < old_overlap["startup_bytes"], "projection did not shrink startup")
+                assertion(new_overlap["period_calls"] < old_overlap["period_calls"], "overlap did not suppress requests")
             overlap["baseline"] = old_overlap
         result = {}
         for label, code in (("baseline", baseline),("candidate", current)):

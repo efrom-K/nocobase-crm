@@ -101,7 +101,7 @@ def fixture_page(browser, code, deep_link=False, **settings):
       fixture.pdfs.push({template,title,sections:options.sections,meta:options.meta});
     };"""
     block = "\n".join((ROOT.joinpath("src/_crm-plan.js").read_text(),
-        ROOT.joinpath("src/_crm-dashboard-pdf.js").read_text(),capture,code))
+        ROOT.joinpath("src/_crm-dashboard-pdf.js").read_text(),capture,code.replace("// @include src/_crm-loading-shapes.js", ROOT.joinpath("src/_crm-loading-shapes.js").read_text())))
     page.evaluate("""() => {
       performance.mark('fixture:start');
       const watch = new MutationObserver(() => {

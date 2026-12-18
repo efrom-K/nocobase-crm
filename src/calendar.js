@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-calendar-view.js
 // @include src/_crm-permissions.js
 // Календарь сроков доступных разделов CRM.
@@ -248,7 +249,7 @@ function cMonth(list) {
   }) + sel;
 }
 function cRender(slot) {
-  if (!cal.items) { slot.innerHTML = '<div class="cal"><div class="cal-empty" role="status">Загрузка календаря…</div></div>'; return; }
+  if (!cal.items) { slot.innerHTML = '<div class="cal">'+ crmLoadingShape(cal.view === 'agenda' ? 'list' : 'calendar', 'Загрузка календаря…') + '</div>'; return; }
   const list = cVisible(), avail = Object.keys(CAL_GROUPS).filter(function(g) { return cal.avail[g]; });
   slot.innerHTML = '<div class="cal"><div class="cal-head"><div class="cal-heading"><h2 class="cal-title">' + (cal.mine ? 'Мои события' : 'Все доступные события') + '</h2>' + crmSettingsGear('Календарь') + '</div>'
     + '<div class="cal-seg" aria-label="Вид календаря">' + [['agenda', 'Ближайшие'], ['month', 'Месяц']].map(function(v) {

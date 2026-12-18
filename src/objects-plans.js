@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-permissions.js
 // @include src/_crm-room-card.js
 // @include src/_crm-bell.js
@@ -327,7 +328,7 @@ try { op.objId = Number(localStorage.getItem('crm-objplan-obj')) || null; } catc
 try { Object.assign(op.def, JSON.parse(localStorage.getItem('crm-objplan-def') || '{}')); op.ghost = localStorage.getItem('crm-objplan-ghost') === '1'; } catch (e) { /* нет хранилища */ }
 if (!OP_WT[op.def.wt]) op.def.wt = opWtByT(op.def.wall);
 
-ctx.render('<div id="crm-objplan"><div class="ws-empty" role="status">Загрузка объектов…</div></div>');
+ctx.render('<div id="crm-objplan">' + crmLoadingShape('map', 'Загрузка объектов…') + '</div>');
 function opRoot() { return (ctx.element && ctx.element.querySelector('#crm-objplan')) || document.getElementById('crm-objplan'); }
 function opRows(res) { const d = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : []; return Array.isArray(d) ? d : (d ? [d] : []); }
 function opEsc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }

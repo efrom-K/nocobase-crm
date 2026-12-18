@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // Один код — две страницы (режим по адресу):
@@ -1034,7 +1035,7 @@ function hAlerts() {
 }
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-hr" class="hr"><div class="hr-empty" role="status">Загрузка…</div></div>');
+ctx.render('<div id="crm-hr" class="hr">'+ crmLoadingShape(HR_MODE === 'hr' ? 'dashboard' : 'list', 'Загрузка кадрового модуля…') + '</div>');
 function hRoot() { return (ctx.element && ctx.element.querySelector('#crm-hr')) || document.getElementById('crm-hr'); }
 function hBody() { return hRoot().querySelector('[data-hr-body]'); }
 async function hStart() {

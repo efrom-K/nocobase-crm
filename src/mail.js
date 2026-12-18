@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-permissions.js
 // Вкладка «Почта»: почтовый клиент в духе привычной веб-почты (папки слева, список писем, чтение, новое письмо).
 // Письма получает почтовый сервис (mail-service/, порт 8096 на том же сервере), вход — по сессии NocoBase:
@@ -533,6 +534,7 @@ const SCHED = '__scheduled__';   // псевдопапка «Запланиро�
 const S = { box: (function() { try { return localStorage.getItem('ml-box') || ''; } catch (e) { return ''; } })(), boxes: [], me: null, settings: { name: '', signature: '', sigOnReply: true, threads: true }, sched: [], folders: [], folder: 'INBOX', filter: '', items: [], total: 0, page: 0, q: '', sel: new Set(), open: null, loading: false, contacts: null };
 
 const defaultSettings = () => ({ name: '', signature: '', sigOnReply: true, threads: true });
+let mlListPaintKey = null; // No records cached: identifies only the rows already displayed.
 let mlGeneration = 0, mlListRequest = 0, mlContactRequest = null;
 let mlSession = authToken(), mlRole = ctx.api.auth?.role;
 function mlScope() { return { generation: mlGeneration, token: mlSession, role: mlRole, box: S.box }; }
@@ -822,7 +824,7 @@ function renderList() {
   const main = root.querySelector('#ml-main');
   if (!main) return;
   let body;
-  if (S.loading && !S.items.length) body = '<div class="ml-loading" role="status">Загружаем письма…</div>';
+  if (S.loading && !S.items.length) body = crmLoadingShape('list', 'Загружаем письма…');
   else if (!S.items.length) body = '<div class="ml-empty"><b>' + (S.q ? 'Ничего не нашлось' : S.filter ? 'Таких писем нет' : 'Писем нет') + '</b>' + (S.q ? 'Попробуйте другой запрос' : S.filter ? 'Попробуйте показать все письма' : 'В этой папке пока пусто') + '</div>';
   else body = S.items.map(rowHtml).join('') + (S.items.length < S.total ? '<button class="ml-btn ml-more" id="ml-more">Показать ещё</button>' : '');
   const scroll = main.querySelector('#ml-list') ? main.querySelector('#ml-list').scrollTop : 0;
@@ -907,18 +909,27 @@ async function loadList(reset, first) {
     if (mlCurrent(read) && request === mlListRequest && S.folder === SCHED) { renderFolders(); renderScheduled(); }
     return;
   }
-  if (reset) { S.page = 0; S.items = []; S.sel.clear(); S.loading = true; S.open = null; renderList(); }
+  const paintKey = JSON.stringify([read.generation, read.role, read.box, S.folder, S.q, S.filter, useThreads()]);
+  const warm = reset && !S.open && S.page === 0 && !S.sel.size && S.items.length
+    && mlListPaintKey === paintKey && !!root.querySelector('#ml-list .ml-row');
+  if (reset) {
+    S.page = 0; S.sel.clear(); S.loading = true; S.open = null;
+    if (!warm) { S.items = []; mlListPaintKey = null; renderList(); }
+  }
   const folder = S.folder, q = S.q, page = S.page, filter = S.filter;
   const current = () => mlCurrent(read) && request === mlListRequest && folder === S.folder
     && q === S.q && filter === S.filter && page === S.page;
   try {
     const d = await api((useThreads() ? '/threads?' : '/messages?') + qs({ folder: folder, page: page, q: q, filter: filter }));
     if (!current()) return;
+    mlListPaintKey = paintKey;
     S.total = d.total;
     S.items = page === 0 ? d.items : S.items.concat(d.items.filter(function(m) { return !S.items.some(function(x) { return x.uid === m.uid; }); }));
   } catch (e) {
     if (!current()) return;
     if (handleFatal(e)) return;
+    // Never retain rows after a failed authorization check.
+    if (e.status === 401 || e.status === 403) { S.items = []; S.total = 0; mlListPaintKey = null; }
     if (first) throw e;
     toast(e.message);
   } finally {
@@ -1058,7 +1069,7 @@ async function openMessage(uid) {
   const main = root.querySelector('#ml-main');
   if (!mlCurrent(read) || !main) return;
   S.open = pending;
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем письмо…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read">' + crmLoadingShape('detail', 'Открываем письмо…') + '</div>';
   wireReadToolbar();
   const m = await fetchMessage(uid);
   if (!mlCurrent(read) || S.open !== pending) return;
@@ -1073,7 +1084,7 @@ async function openThread(item) {
   const main = root.querySelector('#ml-main');
   if (!mlCurrent(read) || !main) return;
   S.open = pending;
-  main.innerHTML = readToolbar() + '<div class="ml-read"><div class="ml-loading" role="status">Открываем переписку…</div></div>';
+  main.innerHTML = readToolbar() + '<div class="ml-read">' + crmLoadingShape('detail', 'Открываем переписку…') + '</div>';
   wireReadToolbar();
   let members;
   try { members = (await api('/thread?' + qs({ folder: S.folder, uid: item.uid }))).members || []; }
@@ -1134,7 +1145,7 @@ function paintMember(box, x, k) {
   }
   box.className = 'ml-member open';
   const m = T.full[k];
-  if (!m) { box.innerHTML = '<div class="ml-loading" style="padding:16px;">Загружаем письмо…</div>'; return; }
+  if (!m) { box.innerHTML = crmLoadingShape('detail', 'Загружаем письмо…'); return; }
   box.innerHTML = msgBlockHtml(m, k, !!T.images[k], true)
     + '<div class="ml-member-actions"><button class="ml-btn" data-mact="reply">' + IC.reply + 'Ответить</button><button class="ml-btn" data-mact="replyAll">Ответить всем</button><button class="ml-btn" data-mact="forward">' + IC.fwd + 'Переслать</button></div>';
   wireMsgBlock(box, m, k, !!T.images[k], function() { T.images[k] = true; paintMember(box, x, k); });
@@ -1294,7 +1305,7 @@ async function downloadZip(m) {
   catch (e) { toast(e.message); }
 }
 async function previewAtt(m, a) {
-  const w = modal(a.filename, '<div class="ml-viewer"><div class="ml-loading" role="status">Загружаем…</div></div>', { wide: true, flushBody: true,
+  const w = modal(a.filename, '<div class="ml-viewer">' + crmLoadingShape('detail', 'Загружаем…') + '</div>', { wide: true, flushBody: true,
     headExtra: '<button class="ml-btn" data-dl style="height:32px;">' + IC.dl + ' Скачать</button>' });
   w.querySelector('[data-dl]').addEventListener('click', function() { downloadAtt(m, a.idx); });
   const blob = await attBlob(m, a.idx);
@@ -1305,7 +1316,7 @@ async function previewAtt(m, a) {
   box.innerHTML = isPdf ? '<iframe src="' + url + '"></iframe>' : '<img src="' + url + '">';
 }
 async function showSource(m) {
-  const w = modal('Оригинал письма', '<pre class="ml-source">Загружаем…</pre>', { wide: true });
+  const w = modal('Оригинал письма', '<div class="ml-source">'+crmLoadingShape('detail', 'Загружаем оригинал письма…')+'</div>', { wide: true });
   try { const res = await api('/source?' + qs({ folder: m.folder, uid: m.uid }), { raw: true }); w.querySelector('.ml-source').textContent = await res.text(); }
   catch (e) { w.querySelector('.ml-source').textContent = e.message; }
 }
@@ -1745,7 +1756,7 @@ async function start() {
   mlGeneration++; mlSession = authToken(); mlRole = ctx.api.auth?.role;
   let read = mlScope();
   S.me = null; S.contacts = null; mlContactRequest = null; S.settings = defaultSettings();
-  root.innerHTML = '<div class="ml-loading" role="status">Открываем почту…</div>';
+  root.innerHTML = crmLoadingShape('list', 'Открываем почту…');
   try {
     const data = await mlBootstrap(read);
     if (!mlOwn(read) || !data) return;

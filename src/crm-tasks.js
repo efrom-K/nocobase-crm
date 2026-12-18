@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // Страница «Задачи (тест)» (/admin/tskpage01, блок crmblock002) — тестовый контур CRM.
@@ -252,7 +253,7 @@ const TK_EMPTY = {
 };
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-tasks" class="tk"><div class="tk-empty" role="status">Загрузка…</div></div>');
+ctx.render('<div id="crm-tasks" class="tk">'+ crmLoadingShape(tk.layout === 'board' ? 'board' : 'list', 'Загрузка задач…') + '</div>');
 function tkRoot() { return (ctx.element && ctx.element.querySelector('#crm-tasks')) || document.getElementById('crm-tasks'); }
 function tkBody() { return tkRoot().querySelector('[data-tk-body]'); }
 async function tkStart() {

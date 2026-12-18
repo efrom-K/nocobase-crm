@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Дашборд АХО» — вкладка «АХО» на «Главной» (/admin/dashpage01/tab/hometabaho1, блок crmblock008; старая /admin/ahodash01, crmblock005, оставлена для ссылок) — рабочее место офис-менеджера (административно-хозяйственный отдел).
@@ -614,7 +615,7 @@ function aAlerts() {
 }
 
 // ---------- каркас ----------
-ctx.render('<div id="crm-aho" class="hr"><div class="hr-empty" role="status">Загрузка…</div></div>');
+ctx.render('<div id="crm-aho" class="hr">'+ crmLoadingShape('dashboard', 'Загрузка АХО…') + '</div>');
 function aRoot() { return (ctx.element && ctx.element.querySelector('#crm-aho')) || document.getElementById('crm-aho'); }
 function aBody() { return aRoot().querySelector('[data-hr-body]'); }
 const A_SECTIONS = { routines: 'Регулярные дела', money: 'Счета и расходы', poa: 'Доверенности', fire: 'Пожарная безопасность у арендаторов', mail: 'Корреспонденция и служебные записки', cars: 'Машины и штрафы', mailing: 'Рассылки арендаторам', att: 'Приходы сотрудников (СКУД)' };
@@ -1065,7 +1066,7 @@ function aOpenFine(f) {
 
 // ---------- рассылки арендаторам: адреса из контактов действующих договоров ----------
 async function aRenderMailing() {
-  aBody().innerHTML = '<div class="hr-empty" role="status">Загрузка адресов…</div>';
+  aBody().innerHTML = crmLoadingShape('table', 'Загрузка адресов…');
   let cons = [], ctr = [];
   try {
     const r = await Promise.all([
@@ -1232,7 +1233,7 @@ const A_ATT_VAC_LEGEND = Array.from(A_ATT_VAC_CODES, function(entry) { return en
 async function aRenderAtt() {
   const a = ah.att;
   a.day = a.day || hToday();
-  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = '<div class="hr-empty" role="status">Загрузка проходов…</div>'; try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Не удалось загрузить проходы и отметки СКУД</div>'; return; } }
+  if (a.month !== a.day.slice(0, 7)) { aBody().innerHTML = crmLoadingShape('table', 'Загрузка проходов…'); try { await aAttLoad(a.day.slice(0, 7)); } catch (e) { aBody().innerHTML = '<div class="hr-empty">Не удалось загрузить проходы и отметки СКУД</div>'; return; } }
   const seg = '<div class="hr-seg">' + [['day', 'День'], ['month', 'Месяц'], ['cards', 'Карты']].map(function(x) { return '<button data-act="attv" data-v="' + x[0] + '"' + (a.view === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
   const nav = a.view === 'cards' ? '' : '<button class="hr-btn" data-act="attd" data-d="-1">‹</button>'
     + (a.view === 'day' ? '<input type="date" data-f="attDay" value="' + a.day + '">' : '<b>' + ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'][Number(a.day.slice(5, 7)) - 1] + ' ' + a.day.slice(0, 4) + '</b>')

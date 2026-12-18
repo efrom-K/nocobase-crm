@@ -59,7 +59,7 @@ jobs:
           node --test requests-service/contract-pdf.test.js
       - name: Counterparty review (offline synthetic records)
         run: |
-          node --test requests-service/counterparty.test.js
+          node --test requests-service/counterparty.test.js requests-service/affiliations.test.js
           python3 tests/counterparty_import_test.py
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py

@@ -333,7 +333,8 @@ if (!window.crmRefreshNotificationPopups) {
       trigger.setAttribute('aria-controls', inbox.id);
       inbox.classList.toggle('crm-native-trigger', trigger !== bell);
       inbox.hidden = false;
-      inboxStatus.textContent = 'Загрузка…';
+      if (typeof crmLoadingShape === 'function') inboxStatus.innerHTML = crmLoadingShape('list','Загрузка уведомлений…');
+      else inboxStatus.textContent = 'Загрузка…';
       inboxList.replaceChildren(); readAll.disabled = true;
       const requestToken = token, epoch = ++inboxEpoch, revision = readRevision;
       listAll({ status:'unread' }, requestToken).then(function (messages) {

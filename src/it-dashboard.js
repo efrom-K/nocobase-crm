@@ -53,7 +53,7 @@ if (!document.getElementById('crm-it-dashboard-style')) {
 
 ctx.render(`<section data-it-work aria-label="Работа ИТ">
   <div class="it-head"><button type="button" data-it-back hidden>← ИТ</button><h2 data-it-title>Работа ИТ</h2><button type="button" data-it-export disabled>Выгрузить в Excel</button><button type="button" data-it-pdf disabled>Скачать PDF</button><button class="it-primary" type="button" data-it-add hidden>+ Записать работу</button></div>
-  <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>${crmLoadingShape('table', 'Загрузка журнала…')}</div>
+  <div data-it-form></div><div role="alert"></div><div aria-live="polite" data-it-content>${crmLoadingShape('dashboard', 'Загрузка журнала…')}</div>
 </section>`);
 
 const root = ctx.element.querySelector('[data-it-work]');

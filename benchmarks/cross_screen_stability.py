@@ -63,7 +63,7 @@ def messenger(browser,rev,w,scrolled=False):
  return [round(before['width']),round(before['height']),round(after['width']),round(after['height']),round(next_after-next_before)]
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN','/tmp/chromium'),args=['--no-sandbox'])
- for rev in ('HEAD','working'):
+ for rev in ('7e0a73f','working'):
   reg=registry(b,rev)
  photos={f'{w}/{mode}':messenger(b,rev,w,mode=='history') for w in (390,1200) for mode in ('tail','history')}
  print(json.dumps({'rev':rev,'registry':reg,'messenger':photos},ensure_ascii=False),flush=True)

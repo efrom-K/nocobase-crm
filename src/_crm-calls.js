@@ -92,6 +92,7 @@ if (!window.__crmRtc) {
     if (!r.ok) throw new Error('rtc ' + r.status);
     return r.json();
   };
+  const groupChanged = function() { W.dispatchEvent(new Event('crm-group-call-change')); };
   const sendCall = function(callId, to, type, data) { return api('/rtc/send', { to: to, type: type, call: callId, data: data }).catch(function() { return { delivered: {} }; }); };
 
   // ---------- звуки: гудки у звонящего и мелодия у вызываемого (WebAudio, без файлов) ----------
@@ -198,7 +199,16 @@ if (!window.__crmRtc) {
     setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
     tone('back');
-    const res = await sendCall(id, ids, 'ring', { members: R.call.members, title: R.call.title, video: R.call.video, names: Object.assign({}, R.names, R.me ? { [R.me]: R.myName || '' } : {}) });
+    const enhanced = o.isGroup === true && o.freshChat && Number.isSafeInteger(o.conv) && o.conv > 0;
+    const ringData = { members:R.call.members, title:R.call.title, video:R.call.video, names:Object.assign({}, R.names, R.me ? { [R.me]:R.myName || '' } : {}),
+      ...(enhanced ? {groupConvId:o.conv, groupRejoinV:1} : {}) };
+    let res;
+    try {
+      res = enhanced ? await api('/rtc/send', {to:ids,type:'ring',call:id,data:ringData}) : await sendCall(id, ids, 'ring', ringData);
+    } catch (e) {
+      if (R.call?.id === id) end('Не удалось начать звонок. Проверьте участников и попробуйте снова.');
+      groupChanged(); return;
+    }
     if (!R.call || R.call.id !== id) return;
     const online = ids.filter(function(u) { return (res.delivered || {})[u]; });
     // CRM у человека сейчас не открыта — вызов всё равно ждёт минуту (придёт, как только откроет), потом — «пропущенный»
@@ -206,6 +216,51 @@ if (!window.__crmRtc) {
     R.call.ringTimer = setTimeout(function() {
       if (R.call && R.call.id === id && !Object.keys(R.call.peers).length) { sendCall(id, ids, 'cancel'); missed(R.call); end('Не ответили — увидят пропущенный звонок'); }
     }, 60000);
+  };
+  // A resume is *not* another ring. Wait for fresh server authorization before
+  // sending media/SDP. Offers/ICE can arrive on SSE before the HTTP response.
+  let pendingResume = null;
+  W.crmRejoinGroupCall = async function(ids, o) {
+    if (!o?.freshChat || !o.isGroup || !o.call || !R.me || R.call || R.incoming || R.acquiringMedia) return false;
+    const token = tok(), me = Number(R.me);
+    const allowed = new Set(ids.map(Number).concat(me));
+    const valid = () => token && tok() === token && Number(R.me) === me && o.isCurrent();
+    if (!valid()) return false;
+    const pending = { id:o.call, events:[] };
+    R.acquiringMedia = true; pendingResume = pending;
+    let local, approved, entered = false;
+    try {
+      local = await getMedia(!!o.video);
+      const ice = await iceServers();
+      if (!valid() || R.call || R.incoming) return false;
+      approved = await api('/rtc/group/rejoin', {conversationId:o.conv, call:o.call});
+      const members = approved?.members;
+      if (!valid() || approved?.call !== o.call || !Array.isArray(members) || !members.includes(me) ||
+          members.length < 2 || members.length > 21 || members.some(n => !allowed.has(n)) || pending.overflow) return false;
+      Object.assign(R.names, o.names || {});
+      R.call = { id:o.call, title:o.title || '', video:!!o.video, conv:o.conv, members:members.slice(),
+        peers:{}, local:local, ice:ice, state:'active', startedAt:0, out:false, left:{}, resuming:true };
+      entered = true;
+      setSpeaker(R.call, !!local.getVideoTracks().length);
+      render();
+      // Keep buffering until the replay (including any subsequent ICE) drains.
+      // All events are for this call and an approved interlocutor.
+      while (pending.events.length && R.call?.id === o.call) {
+        const event = pending.events.shift();
+        if (allowed.has(Number(event.from))) await onMsg(event, true);
+      }
+      groupChanged();
+      return true;
+    } catch (e) {
+      if (valid()) rtcToast('Не удалось вернуться. Проверьте, продолжается ли звонок.');
+      return false;
+    } finally {
+      if (!entered && local) local.getTracks().forEach(t => t.stop());
+      if (!entered && approved?.call === o.call && tok() === token && Array.isArray(approved.members)) {
+        await sendCall(o.call, approved.members.filter(n => n !== me), 'hangup');
+      }
+      pendingResume = null; R.acquiringMedia = false;
+    }
   };
   const accept = async function(video) {
     const m = R.incoming; if (!m || R.acquiringMedia) return;
@@ -235,10 +290,10 @@ if (!window.__crmRtc) {
     closeIncoming();
     Object.assign(R.names, (m.data && m.data.names) || {}); R.names[m.from] = m.fromName;
     const members = ((m.data && m.data.members) || [m.from, R.me]).map(Number);
-    R.call = { id: m.call, title: (m.data && m.data.title) || m.fromName, video: video, members: members, peers: {}, local: local, ice: ice, state: 'active', startedAt: 0, out: false, left: {} };
+    R.call = { id: m.call, title: (m.data && m.data.title) || m.fromName, video: video, members: members, peers: {}, local: local, ice: ice, state: 'active', startedAt: 0, out: false, left: {}, conv: Number(m.data?.groupConvId) || null };
     setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
-    sendCall(m.call, members.filter(function(u) { return u !== R.me; }), 'join', { members: members, video: video });
+    sendCall(m.call, members.filter(function(u) { return u !== R.me; }), 'join', { members: members, video: video, ...(m.data?.groupRejoinV === 1 ? {groupRejoinV:1} : {}) });
   };
   const end = function(note) {
     const c = R.call; if (!c) return;
@@ -267,7 +322,7 @@ if (!window.__crmRtc) {
     const c = R.call; if (!c) return;
     const others = c.members.filter(function(u) { return u !== R.me; });
     if (!Object.keys(c.peers).length && c.out) missed(c);
-    sendCall(c.id, others, Object.keys(c.peers).length || !c.out ? 'hangup' : 'cancel');
+    sendCall(c.id, others, Object.keys(c.peers).length || !c.out ? 'hangup' : 'cancel').finally(groupChanged);
     end(c.startedAt ? 'Звонок завершён · ' + dur(c.startedAt) : null);
   };
   const dur = function(t0) { const s = Math.floor((Date.now() - t0) / 1000); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); };
@@ -355,7 +410,13 @@ if (!window.__crmRtc) {
   const closeIncoming = function() { const m = R.incoming; if (m) clearTimeout(m.timer); R.incoming = null; const el = document.querySelector('.rtc-in'); if (el) el.remove(); stopTone(); stopFlash(); };
 
   // ---------- события от сервера ----------
-  const onMsg = async function(m) {
+  const onMsg = async function(m, replay) {
+    if (!replay && pendingResume && pendingResume.id === m.call && ['offer','ice','answer','hangup','cancel','rejoin'].includes(m.type)) {
+      if (pendingResume.events.length < 128) pendingResume.events.push(m);
+      else pendingResume.overflow = true;
+      return;
+    }
+    if (m.type === 'group-state') { groupChanged(); return; }
     if (m.type === 'hello') { R.me = Number(m.me); return; }
     const c = R.call, mine = c && c.id === m.call;
     if (m.fromName) R.names[m.from] = m.fromName;
@@ -377,6 +438,14 @@ if (!window.__crmRtc) {
         if (!waiting.length && !Object.keys(c.peers).length) end(m.fromName + (m.type === 'busy' ? ' сейчас на другом звонке' : ' отклонил звонок'));
         else render();
         return;
+      }
+      if (m.type === 'rejoin') {
+        // Reserved server event, never accepted as a client /rtc/send type.
+        const members = m.data?.members;
+        if (!c.conv || !Array.isArray(members) || !members.includes(Number(R.me)) || !members.includes(m.from)) return;
+        dropPeer(m.from); delete c.left[m.from];
+        if (!c.members.includes(m.from)) c.members.push(m.from);
+        await offerTo(m.from); return;
       }
       if (m.type === 'join') {
         (m.data && m.data.members || []).map(Number).forEach(function(u) { if (c.members.indexOf(u) === -1) c.members.push(u); });

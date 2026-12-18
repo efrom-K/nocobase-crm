@@ -132,9 +132,11 @@ if (!window.__crmRtc) {
   const getMedia = async function(video) {
     try { if (W.navigator.audioSession && !video) W.navigator.audioSession.type = 'play-and-record'; } catch (e) { /* */ }
     if (!MD || !PC) throw new Error('Браузер не поддерживает звонки' + (location.protocol !== 'https:' ? ' по http — откройте CRM по адресу https://crm.ykinvest.ru' : ''));
-    try { return await MD.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
+    // If camera acquisition fails, retry the same voice capture without video.
+    const audio = Object.freeze({ echoCancellation: true, noiseSuppression: true });
+    try { return await MD.getUserMedia({ audio: audio, video: video ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
     catch (e) {
-      if (video) { try { const s = await MD.getUserMedia({ audio: true, video: false }); rtcToast('Камера недоступна — звонок без видео'); return s; } catch (e2) { /* ниже */ } }
+      if (video) { try { const s = await MD.getUserMedia({ audio: audio, video: false }); rtcToast('Камера недоступна — звонок без видео'); return s; } catch (e2) { /* ниже */ } }
       throw new Error(e && e.name === 'NotAllowedError' ? (W.crmAndroidCall ? 'Разрешите микрофон в настройках приложения КН CRM' : 'Разрешите микрофон в настройках сайта') : 'Не найден микрофон');
     }
   };

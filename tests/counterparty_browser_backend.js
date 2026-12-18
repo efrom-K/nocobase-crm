@@ -4,18 +4,21 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
 const {createReview}=require('../requests-service/counterparty');
 const src=fs.readFileSync(path.join(__dirname,'../src/contract-modals.js'),'utf8');
 const panel=fs.readFileSync(path.join(__dirname,'../src/_counterparty-review.js'),'utf8');
+const npd=fs.readFileSync(path.join(__dirname,'../src/_npd-status.js'),'utf8');
 const part=(start,end)=>src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)+1));
 const script=`
 const ctx={api:{auth:{role:'manager'}}}; const authToken=()=>'fixture';
-const el=document.querySelector('main'),fixture={calls:0};
+const el=document.querySelector('main'),fixture={calls:0,npd:[]};
 const rec={id:37,inn:'0000000018',tenant_type:'Юрлицо'};
 async function registryRequisite(kind,inn){
   fixture.calls++;
+  if(inn==='000000000184' && el.querySelector('select').value==='ИП')
+    return {value:'ИП Тест',data:{inn:inn,state:{status:'ACTIVE'},type:'INDIVIDUAL',ogrn:'000000000000011'}};
   const status={'0000000018':'ACTIVE','0000000025':'LIQUIDATING','0000000032':'BANKRUPT','0000000040':'BANKRUPT','0000000057':'BANKRUPT'}[inn];
   if(!status) return null;
   return {value:'ООО Тест',data:{inn:inn==='0000000057'?'0000000018':inn,state:{status:status},type:'LEGAL',ogrn:'0000000000011',name:{short_with_opf:'ООО Тест'}}};
 }
-`+part('function innValid(', 'function accountChecksumOk(')+part('const PARTY_STATUS =','// самозанятый ли')+panel+`
+`+part('function innValid(', 'function accountChecksumOk(')+part('const PARTY_STATUS =','// самозанятый ли')+npd+panel+`
 function mount(id=37){wireCounterpartyReview(el,'rental_contracts',id,rec);}
 function viewMode(mode) {
   el.querySelector('form').style.display=mode==='edit'?'':'none';
@@ -27,15 +30,38 @@ const f=el.querySelector('[data-field=inn]');
 f.addEventListener('input',()=>{
   if(innValid(f.value) && f.value.length===10) lookupParty(f.value); // standard form starts lookup independently
 });
-window.fx={ctx,fixture,mount,viewMode};mount();
+function useNpdFixture() {
+  const net=window.fetch;
+  window.fetch=function(url, options) {
+    if(url!==NPD_CHECK_URL) return net.apply(this,arguments);
+    const payload=JSON.parse(options.body);fixture.npd.push({body:payload, options:options});
+    const date=payload.requestDate;
+    if(date==='2025-01-12') return Promise.resolve(new Response(JSON.stringify({code:'taxpayer.status.service.limited.error'}),{status:422}));
+    if(date==='2025-01-13') return Promise.resolve(new Response(JSON.stringify({status:'unknown'})));
+    if(date==='2025-01-14') return new Promise(resolve=>setTimeout(()=>resolve(new Response(JSON.stringify({status:true}))),1000));
+    return Promise.resolve(new Response(JSON.stringify({status:['2025-01-10','2025-01-16'].includes(date)})));
+  };
+  const n=el.querySelector('[data-inn-ro]');
+  n.setAttribute('data-inn-ro','000000000184');n.setAttribute('data-inn-review-type','Самозанятый');
+  n.textContent='000000000184';
+  el.querySelector('form [data-field=inn]').value='000000000184';
+  el.querySelector('form select').value='Самозанятый';
+  el.querySelector('form [data-field=date_signed]').value='2025-01-10';
+  el.querySelector('[data-npd-signed-date]').setAttribute('data-npd-signed-date','2025-01-10');
+  viewMode('read');mount(40);
+}
+el.querySelector('select').addEventListener('change',()=>{
+  if(innValid(f.value) && el.querySelector('select').value==='ИП') lookupParty(f.value);
+});
+window.fx={ctx,fixture,mount,viewMode,useNpdFixture};mount();
 `;
 const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{font-family:Arial,sans-serif}.cm-stage-form,.cm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.cm-stage-edit-actions{grid-column:1/-1}input,select{box-sizing:border-box;width:100%;min-width:0}.cm-bik-hint{font-size:12px}@media(max-width:700px){.cm-stage-form,.cm-grid{grid-template-columns:minmax(0,1fr)}}</style>
-<main><div id="cm-body"><div class="cm-section" data-active-block="counterparty">
+<main><div id="cm-body"><span data-npd-signed-date="" hidden></span><div class="cm-section" data-active-block="counterparty">
 <div class="cm-grid" data-active-readonly style="display:none"><div class="cm-row">ИНН <span data-inn-ro="0000000018" data-inn-review-type="Юрлицо">0000000018</span></div><div class="cm-row">ОГРН <span data-review-ogrn="0000000000011">0000000000011</span></div></div>
 <form class="cm-stage-form"><label>ИНН<input data-field="inn"></label>
-<label>Тип контрагента <select data-field="tenant_type"><option>Юрлицо</option><option>ИП</option><option>Физлицо</option></select></label>
-<label>ОГРН<input data-field="ogrn"></label><div class="cm-stage-edit-actions"><button type="button">Сохранить</button></div></form>
+<label>Тип контрагента <select data-field="tenant_type"><option>Юрлицо</option><option>ИП</option><option>Физлицо</option><option>Самозанятый</option></select></label>
+<label>ОГРН<input data-field="ogrn"></label><label>Дата договора<input type="date" data-field="date_signed"></label><div class="cm-stage-edit-actions"><button type="button">Сохранить</button></div></form>
 </div></div></main><script src="/fixture.js"></script>`;
 let review,counts={};
 const server=http.createServer(async(req,res)=>{
@@ -46,8 +72,8 @@ const server=http.createServer(async(req,res)=>{
  if(req.url.startsWith('/api/rental_contracts:get?')){
    if(req.headers.authorization!=='Bearer fixture'||req.headers['x-role']!=='manager')return send(403,{});
    const id=Number(req.url.match(/filterByTk=(\d+)/)?.[1]);
-   if(![37,38,39].includes(id))return send(404,{});
-   return send(200,{data:{id,inn:'0000000018',tenant_type:'Юрлицо'}});
+   if(![37,38,39,40].includes(id))return send(404,{});
+   return send(200,{data:{id,inn:id===40?'000000000184':'0000000018',tenant_type:id===40?'Самозанятый':'Юрлицо'}});
  }
  if(req.url==='/rqsvc/registry/counterparty-review'&&req.method==='POST'){
    let buf='';for await(const chunk of req)buf+=chunk;

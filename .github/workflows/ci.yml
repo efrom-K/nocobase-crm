@@ -77,7 +77,7 @@ jobs:
         run: node requests-service/routes.test.js
       - name: CRM task participant permissions
         run: node --test requests-service/tasks.test.js requests-service/messenger.test.js
-      - name: Messenger deletion permissions (isolated PostgreSQL database)
+      - name: Messenger deletion and reactions (isolated PostgreSQL database)
         run: |
           createdb crm_messenger_delete_fixture
           psql -d crm_messenger_delete_fixture -X -v ON_ERROR_STOP=1 -f tests/messenger_delete_sql.sql

@@ -1379,7 +1379,8 @@ function installMsgrThread(rootPage, win, convId) {
   notice.className = 'msgr-empty'; notice.setAttribute('role', 'status');
   const lease = { win: win, scope: scope, limit: MSGR_THREAD_PAGE, cleanup: [], nodes: new Map(),
     byId: new Map(), time: 0, reactionCursor: '', reactions: new Map(), reactionBusy: new Set(),
-    ownTombstones: new Set(), actionRevision: 0, emoji: [], current: function () {
+    ownTombstones: new Set(), removedFromMedia: new Set(), actionRevision: 0, emoji: [],
+    canDeleteOwn: state.canDeleteOwn === true, current: function () {
       return state.thread === lease && state.activeConvId === convId && win.isConnected && rootPage.isConnected &&
         location.pathname === path && nbSessionAlive() && resetMsgrThreadScope() === scope;
     } };
@@ -1467,8 +1468,11 @@ function loadAndRenderMessages(win, convId, mode) {
       // returning to a thread always reauthorizes before rendering any content.
       const saved = limit === MSGR_THREAD_PAGE ? msgrThreadCache.get(convId) : null;
       const previous = lease.snapshotLimit === limit ? lease.snapshot : saved;
+      const tracked = win.classList.contains('with-info') && win.querySelector('#msgr-media-list')
+        ? (lease.trackedMediaIds || []).filter(function (id) { return !lease.byId.has(String(id)) && !lease.removedFromMedia.has(String(id)); }) : [];
       const reply = await messengerRequest('read', { conversationId: convId, limit: limit,
-        threadCursor: previous?.threadCursor || '', reactionCursor: lease.reactionCursor, messageActions: true }, controller?.signal);
+        threadCursor: previous?.threadCursor || '', reactionCursor: lease.reactionCursor,
+        ...(tracked.length ? { trackedMessageIds:tracked } : {}) }, controller?.signal);
       if (!lease.current() || document.hidden) return;
       let snapshot = reply;
       if (snapshot.unchanged === true) {
@@ -1493,7 +1497,6 @@ function loadAndRenderMessages(win, convId, mode) {
           return lease.ownTombstones.has(String(m.id)) ? { ...m, message: MSGR_DELETED, attachment: null, attachment_id: null } : m;
         }) };
       }
-      lease.canDeleteOwn = reply.messageActions?.deleteOwn === true;
       const reactionChanges = actionRevision === lease.actionRevision ? acceptMessageReactions(lease, reply) : null;
       lease.snapshot = snapshot; lease.snapshotLimit = limit;
       if (limit === MSGR_THREAD_PAGE && snapshot.threadCursor) {
@@ -1509,6 +1512,10 @@ function loadAndRenderMessages(win, convId, mode) {
         lease.painted = snapshot; lease.paintedLimit = limit;
       }
       repaintReactions(lease, reactionChanges);
+      if (tracked.length && Array.isArray(reply.deletedMessageIds)) {
+        reply.deletedMessageIds.forEach(function (id) { if (tracked.includes(id)) lease.removedFromMedia.add(String(id)); });
+        closeDeletedMedia(lease, lease.byId);
+      }
       const conv = state.conversations.find(function (c) { return c.id === convId; });
       const hasNewUnread = snapshot.messages.some(function (m) {
         return m.message !== MSGR_DELETED && m.author_id !== state.currentUser.id && Date.parse(m.created_at) > (Date.parse(conv?.lastReadAt) || 0);
@@ -1532,7 +1539,8 @@ function loadAndRenderMessages(win, convId, mode) {
         }
         lease.win.querySelectorAll('.msgr-composer button, .msgr-composer textarea').forEach(function (el) { el.disabled = true; });
         lease.snapshot = lease.painted = null;
-        lease.nodes.clear(); lease.byId.clear();
+        lease.nodes.clear(); lease.byId.clear(); lease.reactions.clear(); lease.ownTombstones.clear();
+        lease.win.querySelector('#msgr-info-panel').replaceChildren();
         lease.thread.replaceChildren();
         lease.notice.textContent = 'Переписка недоступна.';
       } else {
@@ -1636,7 +1644,9 @@ async function setMessageReaction(lease, id, emoji) {
 }
 function closeDeletedMedia(lease, messages) {
   lease.win.querySelectorAll('[data-media-message]').forEach(function (el) {
-    if (messages.get(el.dataset.mediaMessage)?.message !== MSGR_DELETED) return;
+    const id = el.dataset.mediaMessage;
+    if (!lease.removedFromMedia.has(id) && messages.get(id)?.message !== MSGR_DELETED) return;
+    if (lease.trackedMediaIds?.includes(Number(id))) lease.removedFromMedia.add(id);
     if (el.tagName === 'DIALOG') { el.close(); return; }
     if (el.__msgrThumbnailUrl) URL.revokeObjectURL(el.__msgrThumbnailUrl);
     el.remove();
@@ -1982,7 +1992,7 @@ function openMessageActions(win, message, held) {
     del.innerHTML = svg('M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7') + 'Удалить сообщение';
     actions.appendChild(del);
     del.onclick = function () {
-      if (!current() || busy) return;
+      if (!current() || busy || !lease.canDeleteOwn) return;
       const confirmation = document.createElement('section');
       confirmation.className = 'msgr-delete-confirmation';
       confirmation.innerHTML = '<p>Сообщение исчезнет у всех участников. Отменить нельзя.</p>' +
@@ -2017,7 +2027,11 @@ function openMessageActions(win, message, held) {
           void loadAndRenderMessages(win, message.conversation_id, 'message-action');
         } catch (e) {
           if (!current()) { dialog.close(); return; }
-          status.textContent = 'Не удалось подтвердить удаление. Обновите чат или повторите.';
+          if (e.status === 503) {
+            state.canDeleteOwn = lease.canDeleteOwn = false;
+            dialog.close();
+            toastRec(win, 'Удаление сейчас недоступно');
+          } else status.textContent = 'Не удалось подтвердить удаление. Обновите чат или повторите.';
         } finally { busy = close.disabled = cancel.disabled = confirm.disabled = false; }
       };
     };
@@ -3137,11 +3151,16 @@ async function renderInfoPanel(win, convId, tab) {
     const { messages } = await messengerRequest('read', { conversationId: convId, media: true, limit: 300 });
     if (!body.isConnected || state.thread?.win !== win || state.activeConvId !== convId) return;
     const withMedia = messages.filter(function (m) { return m.attachment && m.message !== MSGR_DELETED; });
+    const lease = state.thread;
+    lease.trackedMediaIds = withMedia.map(m => Number(m.id)).filter(id => Number.isSafeInteger(id) && id > 0).slice(0, 300);
+    lease.removedFromMedia.clear();
     function draw(filterText) {
       const listEl = body.querySelector('#msgr-media-list');
       if (!listEl || !body.isConnected) return;
-      const lease = state.thread;
-      let items = withMedia.filter(function (m) { return lease?.win === win && lease.byId.get(String(m.id))?.message !== MSGR_DELETED; });
+      let items = withMedia.filter(function (m) {
+        const id = String(m.id);
+        return lease.current() && !lease.removedFromMedia.has(id) && lease.byId.get(id)?.message !== MSGR_DELETED;
+      });
       if (filterText) {
         items = items.filter(function (m) {
           return ((m.attachment.title || '') + (m.attachment.extname || '')).toLowerCase().indexOf(filterText.toLowerCase()) !== -1;
@@ -3255,6 +3274,7 @@ if (setup.enabled === false) {
   return;
 }
 if (window.crmStoriesMount) window.crmStoriesMount(root.querySelector('#msgr-stories'), state.currentUser);
+state.canDeleteOwn = setup.canDeleteOwn === true;
 state.users = setup.users;
 state.folders = setup.folders;
 renderFolders(root);

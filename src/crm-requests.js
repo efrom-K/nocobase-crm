@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // @include src/_crm-object-request-visibility.js
@@ -364,7 +365,7 @@ function rqToast(t) {
 }
 
 // ---------- страница ----------
-ctx.render('<div id="crm-req"><div class="rq-empty" role="status">Загрузка…</div></div>');
+ctx.render('<div id="crm-req">'+ crmLoadingShape(rq.view === 'board' ? 'board' : 'list', 'Загрузка заявок…') + '</div>');
 function rqRoot() { return (ctx.element && ctx.element.querySelector('#crm-req')) || document.getElementById('crm-req'); }
 async function rqStart() {
   try {
@@ -1043,7 +1044,7 @@ function rqProblems(x) {
 async function rqRenderStats() {
   const body = document.getElementById('rq-body');
   if (!rq.data.marks) {
-    body.innerHTML = '<div class="rq-empty" role="status">Загрузка отчёта…</div>';
+    body.innerHTML = crmLoadingShape('chart', 'Загрузка отчёта…');
     await rqLoadMarks();
     if (rq.tab !== 'stats') return;
   }
@@ -1194,7 +1195,7 @@ function rqKpiCell(x, k) {
 async function rqRenderKpi() {
   const body = document.getElementById('rq-body');
   if (!rq.data.approvals || !rq.data.marks) {
-    body.innerHTML = '<div class="rq-empty" role="status">Загрузка отчёта…</div>';
+    body.innerHTML = crmLoadingShape('chart', 'Загрузка отчёта…');
     await rqLoadMarks();
     try { rq.data.approvals = rqRows(await ctx.api.resource('request_approvals').list({ fields: ['author_id', 'kind', 'status', 'createdAt'], paginate: false })); }
     catch (e) { rq.data.approvals = []; }

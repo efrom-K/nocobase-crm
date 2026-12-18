@@ -14,9 +14,10 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 FIXTURE=r"""
-const fx=window.fixture={calls:[],loaded:[],fail:null,gone:false};
+const fx=window.fixture={calls:[],loaded:[],fail:null,gone:false,holdCore:false,denyCore:false};
 const ctx={api:{auth:{role:'admin'},resource(name){return {async get(){
-    fx.calls.push(name); await new Promise(r=>setTimeout(r,35));
+    fx.calls.push(name); if(fx.holdCore) await new Promise(r=>fx.releaseCore=r); else await new Promise(r=>setTimeout(r,35));
+    if(fx.denyCore) throw Error('Доступ запрещён');
     return {data:{data:{id:42,contract_number:'TEST-42',contract_members:[],contract_files:[],closing_files:[]}}};
 }};}}};
 const authToken=()=> 'synthetic';
@@ -43,6 +44,7 @@ const renderHistorySection=prefix=>'<div id="'+prefix+'-history">History</div>';
 const renderFilesList=()=> 'Files';
 const activeScans=()=>[];
 const wireContractPdf=()=>{};
+const wireCounterpartyReview=()=>{};
 const wireClosingDocuments=async()=>{};
 const paintInnStatus=()=>{};
 const wireDerivedHints=()=>{};
@@ -74,7 +76,7 @@ def section(s,start,end):
 
 def compose(src):
     helpers=section(src,"let cmLatestCard;","function closeContractModal()") if "let cmLatestCard;" in src else ""
-    return (FIXTURE+helpers+section(src,"function closeContractModal()","function row(")
+    return ((ROOT/"src/_crm-loading-shapes.js").read_text()+FIXTURE+helpers+section(src,"function closeContractModal()","function row(")
             +section(src,"async function openCompletedContractModal(","// ---------- тип арендатора:")
             +section(src,"function wireActiveBlockEdits(","function renderFormingBody(")
             +"""
@@ -92,8 +94,8 @@ window.begin = (archive=false) => {
 };
 """)
 
-def fresh(browser,src):
-    page=browser.new_page()
+def fresh(browser,src,width=1120):
+    page=browser.new_page(viewport={"width":width,"height":820})
     page.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body="<!doctype html><main></main>"))
     page.goto("http://modal-fixture.test/")
     page.add_script_tag(content=compose(src))
@@ -136,6 +138,33 @@ def test(browser,source):
     assert page.evaluate("fixture.loaded.length") == 0,"side response painted a closing card"
     page.close()
 
+def test_skeleton(browser, source):
+    for width in (320,390,1120):
+        for archive in (False,True):
+            for outcome in ('ready','denied','closed'):
+                page=fresh(browser,source,width)
+                page.evaluate("([archive,denied])=>{fixture.holdCore=true;fixture.denyCore=denied;begin(archive)}",[archive,outcome=='denied'])
+                pending=page.locator('#cm-body [data-kn-sk="detail"]')
+                pending.wait_for()
+                first=pending.locator('.knsk-band').first
+                assert first.evaluate("e=>getComputedStyle(e).visibility") == 'hidden'
+                page.wait_for_function("getComputedStyle(document.querySelector('#cm-body .knsk-band')).visibility==='visible'")
+                assert pending.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+                assert page.locator('#cm-close-btn').is_enabled()
+                assert not page.locator('[data-active-edit-toggle]').count()
+                if outcome=='closed': page.locator('#cm-close-btn').click()
+                page.evaluate('fixture.releaseCore()')
+                pending.wait_for(state='detached',timeout=2000)
+                if outcome=='ready':
+                    assert page.locator('[data-active-edit-toggle="counterparty"]').is_enabled()
+                elif outcome=='denied':
+                    assert 'Доступ запрещён' in page.locator('#cm-body').inner_text()
+                    assert not page.locator('[data-active-edit-toggle]').count()
+                else:
+                    assert not page.locator('#contract-modal-root').count()
+                    assert not page.evaluate('fixture.loaded.length')
+                page.close()
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
@@ -145,6 +174,7 @@ def main():
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN","/usr/bin/chromium"),args=["--no-sandbox"])
         test(browser,current)
+        test_skeleton(browser,current)
         results={}
         for label,source in (("baseline",baseline),("candidate",current)):
             if not source: continue

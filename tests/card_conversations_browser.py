@@ -92,7 +92,7 @@ const cfg=key=>key.endsWith('.status')?{new:{l:'Новая',c:'#1c2d58'}}:key.en
 
 def source(key, *, pay_register=False, baseline=None):
     includes = {'_crm-request-row', '_crm-object-request-visibility', '_crm-calendar-view',
-                '_crm-profile', '_crm-workspace-ui'}
+                '_crm-profile', '_crm-workspace-ui', '_crm-loading-shapes'}
     def read(rel):
         if baseline:
             return subprocess.check_output(['git', 'show', baseline+':'+rel], cwd=ROOT, text=True)

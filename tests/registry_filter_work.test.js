@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = name => fs.readFileSync(require('node:path').join(__dirname, '../src',name),'utf8');
+const sidebar = () => source('_crm-loading-shapes.js') + '\n' + source('objects-sidebar.js');
 
 test('sidebar deep link installs kind, object and status before one active refresh', async () => {
   const active = 'ozazmpm4o4v', formed = 'formtbl000001', archive = 'ipb7gfluldk';
@@ -18,7 +19,7 @@ test('sidebar deep link installs kind, object and status before one active refre
       refresh(){calls.push([uid,JSON.parse(JSON.stringify(groups))]); return Promise.resolve();}}}];
   }));
   let sidebarReads=0;
-  vm.runInNewContext(source('objects-sidebar.js'),{
+  vm.runInNewContext(sidebar(),{
     document,window,location:{pathname:'/admin/b5znz7yxpy3',search:'?kind=none&obj=Fixture&status=3_ok'},
     localStorage:{getItem:()=> 'synthetic'},crmCanRequest:async()=>true,clearInterval(){},clearTimeout(){},
     setInterval(){},setTimeout(fn,ms){timers.push([fn,ms]);return timers.length;},
@@ -69,7 +70,7 @@ test('sidebar shares only same-scope in-flight focus; completed and object-chang
   const resolveRead=(i,name)=>{
     fetchResults.push(name); dir[i]([{name}]); counts[i]({data:[{object_name:name}]});
   };
-  vm.runInNewContext(source('objects-sidebar.js'),scope);
+  vm.runInNewContext(sidebar(),scope);
   await new Promise(resolve=>setTimeout(resolve,8));
   events.focus();events.focus();await tick();
   assert.equal(counts.length,1);assert.equal(dir.length,1);
@@ -99,7 +100,7 @@ test('sidebar opens on demand under the same ACL; closed and denied states never
     crmCanRequest:async()=> api.auth.role === 'first',
     ctx:{api,element:{querySelector:s=>s==='#obj-list-root'?root:s==='#obj-filters'?details:null},render(){},model:{flowEngine:{getModel(){}}}}};
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
-  vm.runInNewContext(source('objects-sidebar.js'),scope);
+  vm.runInNewContext(sidebar(),scope);
   await tick();events.focus();events['crm-objects-changed']();await tick();
   assert.equal(calls.length,0);assert.equal(jobs.length,0,'closed panel has no polling');
   details.open=true;events.toggle();await tick();
@@ -123,7 +124,7 @@ test('sidebar mounted before tab controls waits and applies stage/object only to
     return [uid,{resource:{loading:false,addFilterGroup(k,v){groups[k]=v;},removeFilterGroup(k){delete groups[k];},setPage(){},
       refresh(){events.push([uid,JSON.parse(JSON.stringify(groups))]);return Promise.resolve();}}}];
   }));
-  vm.runInNewContext(source('objects-sidebar.js'),{
+  vm.runInNewContext(sidebar(),{
     document,window,location:{pathname:'/admin/b5znz7yxpy3',search:'?stage=quick&obj=Fixture'},
     localStorage:{getItem:()=> 'synthetic'},crmCanRequest:async()=>true,clearInterval(){},clearTimeout(){},
     setInterval(){},setTimeout(fn,ms){timers.push([fn,ms]);return timers.length;},

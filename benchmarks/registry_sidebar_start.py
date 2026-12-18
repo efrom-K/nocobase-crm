@@ -1,10 +1,10 @@
 """Actual unbundled sidebar JS in Chromium against identical mocked ACL/native list responses."""
+import argparse
 import json
 import os
 from pathlib import Path
 import statistics
 import subprocess
-import sys
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +57,7 @@ def exercise(browser, code, width, optimized):
         content_type="text/html") if route.request.url.startswith("http://registry-fixture.test/") else route.abort())
     page.goto("http://registry-fixture.test/admin/b5znz7yxpy3?obj=Fixture+A&status=3_ok")
     page.add_script_tag(content=FIXTURE)
-    page.add_script_tag(content=code)
+    page.add_script_tag(content=(ROOT/"src/_crm-loading-shapes.js").read_text()+"\n"+code)
     page.wait_for_function("fixture.useful !== null")
     assert page.locator("#table").text_content()=="filtered 4000"
     assert page.locator("#obj-filter-selection").text_content()=="· Fixture A"
@@ -83,16 +83,20 @@ def exercise(browser, code, width, optimized):
     return round(first,1),calls
 
 def main():
-    before, after = source(sys.argv[1] if len(sys.argv)>1 else "HEAD^"), source(None)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline",nargs="?",default="HEAD^")
+    parser.add_argument("--expect-equal-transport",action="store_true")
+    args=parser.parse_args()
+    before, after = source(args.baseline), source(None)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN","/usr/bin/chromium"),args=["--no-sandbox"])
         for width in (1366,390):
             samples={}
-            for name,code,new in (("before",before,False),("after",after,True)):
+            for name,code,new in (("before",before,args.expect_equal_transport),("after",after,True)):
                 data=[exercise(browser,code,width,new) for _ in range(3)]
                 samples[name]={"first_filtered_ms_p50":statistics.median(s[0] for s in data),
                                "sidebar_calls_before_filtered_table":statistics.median(s[1] for s in data)}
-            assert samples["before"]["sidebar_calls_before_filtered_table"]==3
+            assert samples["before"]["sidebar_calls_before_filtered_table"]==(0 if args.expect_equal_transport else 3)
             assert samples["after"]["sidebar_calls_before_filtered_table"]==0
             print(json.dumps({"viewport":width,"synthetic_scoped_rows":8000,"regressions":"pass",**samples}))
         browser.close()

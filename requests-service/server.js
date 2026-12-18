@@ -632,9 +632,9 @@ http.createServer(async (req, res) => {
       if (!upstream.ok) throw new ApiError(502, 'Поиск по ИНН недоступен');
       const suggestion = (await upstream.json()).suggestions?.[0];
       if (!suggestion?.data) return send(res, 200, null, origin);
-      const { type, kpp, ogrn, address, name, state, management } = suggestion.data;
+      const { inn, type, kpp, ogrn, address, name, state, management } = suggestion.data;
       return send(res, 200, { value: suggestion.value, data: {
-        type, kpp, ogrn, address: { value: address?.value, unrestricted_value: address?.unrestricted_value },
+        inn, type, kpp, ogrn, address: { value: address?.value, unrestricted_value: address?.unrestricted_value },
         name: { short_with_opf: name?.short_with_opf }, state: { status: state?.status, liquidation_date: state?.liquidation_date },
         management: { name: management?.name, post: management?.post }
       } }, origin);

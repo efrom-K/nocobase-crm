@@ -1,3 +1,4 @@
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // «Главная» (/admin/dashpage01), вкладка «Сводка» (блок ceoblock01): один экран руководителя — всё по всем модулям.

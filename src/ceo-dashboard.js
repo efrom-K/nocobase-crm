@@ -18,6 +18,7 @@ if (!document.getElementById('ceo-style')) {
     #ceo { padding:4px 0 16px; color:#1f2433; }
     [aria-label="Открыть ИИ-чат"] { display:none !important; }
     #ceo .c-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+    #ceo [data-ceo-time] { min-width:0; overflow-wrap:anywhere; }
     #ceo .c-title { font-size:19px; font-weight:700; color:#1f2433; }
     #ceo .c-sub { font-size:12.5px; color:#3a4256; }
     #ceo .c-btn { border:1px solid #c3cad8; background:#fff; color:#1f2433; border-radius:6px; padding:3px 10px; font-size:12.5px; cursor:pointer; font-family:inherit; }
@@ -30,23 +31,38 @@ if (!document.getElementById('ceo-style')) {
     #ceo .c-chip b { font-variant-numeric:tabular-nums; }
     #ceo [data-go] { cursor:pointer; }
     #ceo .c-chip[data-go]:hover { filter:brightness(.9); text-decoration:underline; }
-    #ceo .c-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:12px; }
+    #ceo .c-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%,380px), 1fr)); gap:12px; }
     #ceo .c-card { border:1px solid #dfe3ec; border-radius:8px; padding:12px 14px; background:#fff; min-width:0; }
     #ceo .c-card-t { font-size:15px; font-weight:700; color:#1f2433; margin-bottom:10px; display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
     #ceo .c-card-t a { font-size:12.5px; font-weight:500; color:#1c2d58; cursor:pointer; }
-    #ceo .c-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px; }
+    #ceo .c-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%,120px), 1fr)); gap:8px; }
     #ceo .c-tile { border:1px solid #dfe3ec; border-radius:6px; padding:8px 10px; background:#f3f5f9; min-width:0; }
     #ceo .c-tile[data-go]:hover { border-color:#1c2d58; }
     #ceo .c-tile b { display:block; font-size:21px; line-height:1.2; font-variant-numeric:tabular-nums; color:#1f2433; }
-    #ceo .c-tile b.m { font-size:15px; white-space:nowrap; }
-    #ceo .c-tile span { font-size:12px; color:#3a4256; font-weight:600; }
-    #ceo .c-tile i { display:block; font-style:normal; font-size:11.5px; color:#3a4256; margin-top:2px; }
+    #ceo .c-tile b { min-block-size:1.58rem; overflow-wrap:anywhere; }
+    #ceo .c-tile b.m { font-size:15px; line-height:1.68; }
+    /* Keep geometry from the first paint. Only draw a calm, static decor on slower reads. */
+    #ceo .c-tile .c-wait { position:relative; }
+    #ceo .c-wait-text { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+    #ceo.c-show-skeleton .c-wait::before { content:""; position:absolute; pointer-events:none;
+      inset-inline-start:0; inset-block-start:50%; transform:translateY(-50%);
+      inline-size:min(75%,5rem); block-size:.7rem; border-radius:4px; background:#dce4ef; }
+    @media (forced-colors:active) {
+      #ceo.c-show-skeleton .c-wait::before { border:1px solid GrayText; }
+    }
+    /* Reserve the same two-line label, value and note geometry while that KPI loads. */
+    #ceo .c-tile > span { display:block; min-block-size:2.64em; min-block-size:2lh; font-size:12px; line-height:1.32; color:#3a4256; font-weight:600; overflow-wrap:anywhere; }
+    #ceo .c-tile i { display:block; min-block-size:1.35em; min-block-size:1lh; font-style:normal; font-size:11.5px; line-height:1.35; color:#3a4256; margin-top:2px; overflow-wrap:anywhere; }
+    #ceo .c-tile.c-money i { min-block-size:2lh; }
+    /* The all-set/empty state keeps an ordinary message row; detailed content is never clipped. */
+    #ceo .c-list-region { display:flow-root; }
+    #ceo .c-list-region[data-ceo-list=events] { min-block-size:4lh; }
     #ceo .c-bad b, #ceo b.c-bad { color:#c23b3b; } #ceo .c-warn b { color:#8a5a00; } #ceo .c-ok b { color:#2f7d4f; }
     #ceo .c-tile.zero { opacity:.5; }
     #ceo .c-chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:10px; }
     #ceo .c-list { margin-top:10px; }
     #ceo .c-row { display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid #dfe3ec; font-size:13px; }
-    #ceo .c-row > :first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #ceo .c-row > :first-child { min-width:0; overflow-wrap:anywhere; }
     #ceo .c-row > :last-child { flex-shrink:0; font-variant-numeric:tabular-nums; color:#3a4256; }
     #ceo .c-row[data-go]:hover { color:#1c2d58; background:#e9edf5; }
     #ceo .c-empty { font-size:12.5px; color:#5b6478; padding:4px 0; }
@@ -60,6 +76,8 @@ if (!document.getElementById('ceo-style')) {
     #ceo .c-tag { display:inline-block; padding:0 7px; border-radius:9px; font-size:11.5px; border:1px solid; margin-right:6px; }
     @media (max-width: 700px) {
       #ceo .c-grid { grid-template-columns:minmax(0, 1fr); }
+      #ceo .c-alerts { min-block-size:8.25rem; }
+      #ceo .c-al { min-block-size:3.5em; min-block-size:3lh; }
       #ceo .c-tile.c-money { grid-column:1 / -1; }
       #ceo .c-tile b.m, #ceo .c-chip { white-space:normal; overflow-wrap:anywhere; }
       #ceo .c-chip { max-width:100%; }
@@ -198,10 +216,12 @@ function ceoStatus(run, keys) {
 function ceoPending(status, loading, missing) {
   return status === 'ready' ? '' : '<div class="c-empty" role="status">' + (status === 'pending' ? loading || 'Загрузка…' : missing || 'Данные недоступны') + '</div>';
 }
+const CEO_PENDING_VALUE = 'Загрузка…';
 function ceoValue(run, keys, fmt) {
   const status = ceoStatus(run, keys);
-  return status === 'ready' ? fmt() : status === 'pending' ? 'Загрузка…' : 'Недоступно';
+  return status === 'ready' ? fmt() : status === 'pending' ? CEO_PENDING_VALUE : 'Недоступно';
 }
+
 
 // ---------- расчёт ----------
 function ceoWork(rows, nameOf) {   // заявки или задачи: открытые, просроченные, проверка, итоги 30 дней, по людям
@@ -312,7 +332,10 @@ function ceoCalc(d, planned) {
 
 // ---------- вывод ----------
 function cTile(label, value, note, cls, go) {
-  return '<div class="c-tile' + (cls ? ' ' + cls : '') + '"' + (go ? ' data-go="' + cEsc(go) + '"' : '') + '><span>' + cEsc(label) + '</span><b' + (String(value).length > 8 ? ' class="m"' : '') + '>' + value + '</b>' + (note ? '<i>' + note + '</i>' : '') + '</div>';
+  const pending = value === CEO_PENDING_VALUE;
+  const valueClass = pending ? ' class="m c-wait"' : String(value).length > 8 ? ' class="m"' : '';
+  const content = pending ? '<span class="c-wait-text">' + CEO_PENDING_VALUE + '</span>' : value;
+  return '<div class="c-tile' + (cls ? ' ' + cls : '') + '"' + (go ? ' data-go="' + cEsc(go) + '"' : '') + '><span>' + cEsc(label) + '</span><b' + valueClass + '>' + content + '</b>' + '<i>' + (note || '') + '</i></div>';
 }
 function cChip(text, color, num, go) {
   return '<span class="c-chip"' + (go ? ' data-go="' + cEsc(go) + '"' : '') + ' style="color:' + color + ';border-color:' + color + '55;">' + (num !== undefined ? '<b>' + num + '</b>' : '') + cEsc(text) + '</span>';
@@ -348,17 +371,20 @@ function ceoAlerts(c, run) {
   return a.length || note ? '<div class="c-alerts"><div class="c-alerts-t">Требует внимания</div><div class="c-al">' + a.join('') + '</div>' + note + '</div>'
     : '<div class="c-alerts ok">Всё в порядке: просроченного и горящего нет</div>';
 }
-function ceoWorkCard(title, s, st, url, openKey) {
+function ceoWorkCard(title, s, st, url, openKey, run, key) {
+  const available = ceoStatus(run, [key]) === 'ready';
+  const link = available ? url : '';
+  const value = function(fn) { return ceoValue(run, [key], fn); };
   const ot = s.closed30 ? s.onTime30 + ' из ' + s.closed30 : '—';
   const chips = Object.keys(st).filter(function(k) { return CEO_OPEN.indexOf(k) !== -1 || k === 'done'; }).map(function(k) {
     const n = k === 'done' ? s.review : s.open.filter(function(r) { return r.status === k; }).length;
     return n ? cChip(' ' + st[k].l, st[k].c, n, url) : '';
   }).join('');
   return cCard(title, url,
-    '<div class="c-tiles">' + cTile('Открыто', s.open.length, 'аварийных / горящих: ' + s.hot.length, s.hot.length ? 'c-warn' : '', url)
-    + cTile('Просрочено', s.overdue.length, '', s.overdue.length ? 'c-bad' : 'c-ok zero', url)
-    + cTile('На проверке', s.review, 'выполнено, ждёт автора', s.review ? 'c-warn' : 'zero', url)
-    + cTile('В срок за 30 дней', ot, 'выполнено вовремя', '', url) + '</div>'
+    '<div class="c-tiles">' + cTile('Открыто', value(() => s.open.length), available ? 'аварийных / горящих: ' + s.hot.length : '', s.hot.length ? 'c-warn' : '', link)
+    + cTile('Просрочено', value(() => s.overdue.length), '', s.overdue.length ? 'c-bad' : available ? 'c-ok zero' : '', link)
+    + cTile('На проверке', value(() => s.review), 'выполнено, ждёт автора', s.review ? 'c-warn' : available ? 'zero' : '', link)
+    + cTile('В срок за 30 дней', value(() => ot), 'выполнено вовремя', '', link) + '</div>'
     + (chips ? '<div class="c-chips">' + chips + '</div>' : '')
     + cRows(s.overdue.map(function(r) { return { l: cEsc(r.title || r.object_name || '#' + r.id) + (r.object_name && r.title ? ' <span class="c-sub">· ' + cEsc(r.object_name) + '</span>' : ''), r: '<span class="c-bad">' + cWhen(cDays(r.due_date)) + '</span>', go: url + '?open=' + openKey + ':' + r.id }; }), 6));
 }
@@ -413,15 +439,13 @@ function ceoRender(run) {
       : '<div class="c-empty">Открытых задач и заявок нет</div>', true);
   const evStatus = ceoStatus(run, ['active','emps','vacations','events','candidates','subs','exp','poa','fire','routines','safety']);
   const evCard = cCard('Ближайшие 14 дней', CEO_URL.calendar,
-    (c.events.length ? cRows(c.events.map(function(x) { return { l: '<span class="c-tag" style="color:' + x.color + ';border-color:' + x.color + '55;">' + cDd(x.d) + '</span>' + cEsc(x.text), r: cWhen(x.n), go: x.go }; }), 25)
+    '<div class="c-list-region" data-ceo-list="events">' + (c.events.length ? cRows(c.events.map(function(x) { return { l: '<span class="c-tag" style="color:' + x.color + ';border-color:' + x.color + '55;">' + cDd(x.d) + '</span>' + cEsc(x.text), r: cWhen(x.n), go: x.go }; }), 25)
       : evStatus === 'ready' ? '<div class="c-empty">Ничего не запланировано</div>' : '')
-    + ceoPending(evStatus, 'Загружаем остальные события…', 'Часть источников недоступна'));
+    + ceoPending(evStatus, 'Загружаем остальные события…', 'Часть источников недоступна') + '</div>');
   // разделы по отделам — сетка сама раскладывает карточки, поэтому новый отдел = своя cCard(...) строкой в этом списке
   // (+ его «красные» счётчики в ceoAlerts, сроки — в «Ближайшие 14 дней» через add() в ceoCalc). Общие «Ближайшие» и «Загрузка» — всегда последними.
   function work(title, key, workState, map, link, openKey) {
-    const status = ceoStatus(run, [key]);
-    if (status !== 'ready') return cCard(title, link, ceoPending(status));
-    return ceoWorkCard(title, workState, map, link, openKey);
+    return ceoWorkCard(title, workState, map, link, openKey, run, key);
   }
   const slots = {
     alerts: ceoAlerts(c, run), contracts: contracts,
@@ -450,10 +474,17 @@ ctx.render('<div id="ceo"><div class="c-empty" role="status">Загрузка…
 ceoMount = ctx.element.querySelector('#ceo');
 ceoScope = ceoIdentity();
 function ceoRoot() { return ceoMount; }
+function ceoStopSkeleton(run) {
+  if (run?.skeletonTimer == null) return;
+  clearTimeout(run.skeletonTimer);
+  run.skeletonTimer = null;
+}
 function ceoClearStale() {
   const current = ceoIdentity();
   if (ceoSame(ceoScope, current) || !ceoMount.isConnected || !ctx.element.contains(ceoMount)) return false;
   ceoRun?.releaseSecondary?.();
+  ceoStopSkeleton(ceoRun);
+  ceoMount.classList.remove('c-show-skeleton');
   ceoScope = current; ceoRun = null; ceo.loading = ceo.data = null;
   if (ceoFrame !== null) { clearTimeout(ceoFrame); ceoFrame = null; }
   ceoMount.innerHTML = '<div class="c-empty">Права изменились. <button class="c-btn" data-act="refresh">↻ Обновить</button></div>';
@@ -465,9 +496,14 @@ async function ceoRefresh() {
   const keys = Object.keys(ceoReadDefinitions);
   const run = ceoRun = { ...ceoScope, today: cIso(cToday()), plan: null,
     rows: Object.fromEntries(keys.map(k => [k, []])), status: Object.fromEntries(keys.map(k => [k, 'pending'])) };
+  ceoMount.classList.remove('c-show-skeleton');
   ceoMount.innerHTML = ceoShell();
   ceo.data = ceoCalc(run.rows, null);
   ceoRender(run);
+  run.skeletonTimer = setTimeout(function() {
+    run.skeletonTimer = null;
+    if (ceoLive(run) && ceoMount.querySelector('.c-wait')) ceoMount.classList.add('c-show-skeleton');
+  }, 140);
   let releaseTimer;
   const firstCore = new Promise(function(resolve) {
     run.releaseSecondary = function() {
@@ -484,6 +520,7 @@ async function ceoRefresh() {
     if (ceoLive(run)) return ceoLane(run, ceoSecondary, 3);
   });
   const task = Promise.all([primary, names, secondary]).finally(function() {
+    ceoStopSkeleton(run);
     if (ceo.loading === task) ceo.loading = null;
   });
   ceo.loading = task;
@@ -495,6 +532,7 @@ function ceoProbe() {
   if (ceoMount.isConnected && ctx.element.contains(ceoMount)) { ceoClearStale(); return; }
   if (ceoWatch.current === ceoProbe) ceoWatch.current = null;
   ceoRun?.releaseSecondary?.();
+  ceoStopSkeleton(ceoRun);
   ceoRun = ceo.data = null;
 }
 ceoWatch.current = ceoProbe;

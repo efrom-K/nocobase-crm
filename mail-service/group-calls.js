@@ -38,6 +38,11 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
       for (const [uid, deadline] of r.offline) if (deadline <= t && calls.has(r.call)) remove(r, uid, true);
     }
   }
+  function reserved(call) {
+    if (!enabled) return false;
+    sweep();
+    return calls.has(call) || recentlyEnded.has(call);
+  }
   function connection(uid, online) {
     if (!enabled) return;
     sweep();
@@ -79,7 +84,10 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
       offline:new Map(), established:false, expiry:t+TTL_MS, ringUntil:t+RING_MS, video:data.video === true,
       title:typeof data.title === 'string' ? data.title.slice(0,200) : '' };
     calls.set(call,r); conversations.set(conv,r);
-    return {...data, members:sort(roster), groupConvId:conv, groupRejoinV:1};
+    const names = Object.fromEntries([...roster].map(id => [id, data.names?.[id]])
+      .filter(([,name]) => typeof name === 'string').map(([id,name]) => [id,name.slice(0,200)]));
+    names[uid] = user.name;
+    return {title:r.title, names, video:r.video, members:sort(roster), groupConvId:conv, groupRejoinV:1};
   }
   async function signal(user, call, to, type, data, token) {
     if (!enabled) return null;
@@ -134,7 +142,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     for (const other of peers) push(other, {type:'rejoin', call, from:uid, fromName:user.name, data:payload});
     return {call,...payload,title:r.title};
   }
-  return {ring, signal, status, rejoin, connection, sweep};
+  return {ring, signal, status, rejoin, connection, sweep, reserved};
 }
 
 module.exports = { createGroupCalls };

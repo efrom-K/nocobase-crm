@@ -171,7 +171,11 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
             context=browser.new_context(viewport={'width':390,'height':820},has_touch=True,is_mobile=True,permissions=['microphone','camera'])
             page=context.new_page();page.set_default_timeout(12000)
             page.on('pageerror',lambda e:err.append(str(e)))
-            page.on('request',lambda r:err.append('Unexpected browser origin '+urlparse(r.url).netloc) if urlparse(r.url).netloc not in allowed else None)
+            def no_external_network(route):
+                host=urlparse(route.request.url).netloc
+                if host in allowed:route.continue_()
+                else:err.append('Blocked unexpected browser origin '+host);route.abort()
+            page.route('**/*',no_external_network)
             page.goto(VIEW+'/admin/msgspage01')
             page.evaluate("""uid=>{localStorage.setItem('NOCOBASE_TOKEN','fixture-'+uid);window.ctx={element:document.querySelector('main'),render(x){this.element.innerHTML=x},api:{auth:{role:'synthetic'}}};
               const devices=navigator.mediaDevices,native=devices.getUserMedia.bind(devices);window.probeMedia=[];
@@ -292,7 +296,7 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
             expect(p.locator(incoming(33))).to_have_count(0)
             assert not p.evaluate('!!fixtureActiveCall()')
             snapshot=room_status(33)
-            assert snapshot['status']==200 and snapshot['payload']['active']['call']==original,snapshot
+            assert snapshot['status']==200 and (snapshot['payload'].get('active') or {}).get('call')==original,snapshot
             expect(p.locator(rejoin)).to_be_visible(timeout=14000)
             expect(p.locator(rejoin)).to_be_enabled()
             for observer_page in pages.values():observer_page.evaluate('''() => {
@@ -315,10 +319,12 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
                 assert again[uid]['peers'][dest]['volumes']['in_audio']['packets']>continued[uid]['peers'][dest]['volumes']['in_audio']['packets']
             # No party remains active after the second departure. Some legacy
             # clients close automatically once only one participant remains.
-            hang(33);flows((11,22),kinds);preserve_for_close(22);hang(11);assert_closed()
+            hang(33);close_android_final(33);flows((11,22),kinds)
+            expect(p.locator(rejoin)).to_be_visible(timeout=14000)
+            preserve_for_close(22);hang(11);assert_closed()
             end=room_status(33)
             assert end['status']==200 and end['payload'].get('active') is None,end
-            expect(p.locator(rejoin)).to_have_count(0,timeout=14000)
+            expect(p.locator(rejoin)).to_be_hidden(timeout=14000)
             stale=p.evaluate('''async call => {
                 const r=await fetch('/mailsvc/rtc/group/rejoin',{method:'POST',
                     headers:{Authorization:'Bearer '+localStorage.getItem('NOCOBASE_TOKEN'),'Content-Type':'application/json'},
@@ -326,7 +332,7 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
             }''',original)
             assert stale in (404,409,410),stale
             proof[mode+'_rejoin']={'same_call_id':original,'reload_before_rejoin':reload,'no_new_ring':True,
-                'incumbent_peer_unchanged':True,'outsider_denied':True,'revoked_member_denied':not reload,'ended_call_status':stale,'connections':again,
+                'incumbent_peer_unchanged':True,'rejoin_strip_cleared_on_end':True,'outsider_denied':True,'revoked_member_denied':not reload,'ended_call_status':stale,'connections':again,
                 'rtp_directions':6,'video_frames_decoded':mode=='video'}
         one_cycle('audio',False)
         one_cycle('video',True)

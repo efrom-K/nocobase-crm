@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import queue
+import shutil
 import subprocess as sp
 import tempfile
 import threading
@@ -108,6 +109,8 @@ def main():
             source=(ROOT/'mail-service/server.js').read_text()
             original="server.listen(PORT, () => console.log('mail service on', PORT));"
             assert source.count(original)==1
+            group_module=ROOT/'mail-service/group-calls.js'
+            if group_module.is_file():shutil.copy2(group_module,Path(tmp)/group_module.name)
             script=Path(tmp)/'server.js';script.write_text(source.replace(original,"server.listen(PORT, '127.0.0.1', () => console.log('mail service on', PORT));"))
             env={'PATH':os.environ['PATH'],'HOME':tmp,'PORT':'8096','NB_URL':VIEW,'ALLOWED_ORIGINS':VIEW,'IMAP_HOST':'127.0.0.1','MAIL_KEY':'01'*32,'DATA_DIR':tmp+'/mail','TURN_HOST':'127.0.0.1','NODE_PATH':node_path}
             proc=sp.Popen(['node',str(script)],env=env,cwd=tmp,stdout=sp.PIPE,stderr=sp.STDOUT,text=True,bufsize=1)

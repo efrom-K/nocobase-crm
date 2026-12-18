@@ -50,11 +50,19 @@ BEGIN
   -- Generic notifications and independent forwarded messages are not erased.
   UPDATE public.chat_notifications n SET text = 'Сообщение'
   FROM public.chat_messages m
+  CROSS JOIN LATERAL (SELECT btrim(regexp_replace(m.message, '^::(reply|forward):[^\n]*\n', ''),
+    chr(9)||chr(10)||chr(11)||chr(12)||chr(13)||chr(32)||chr(160)||chr(5760)
+    ||chr(8192)||chr(8193)||chr(8194)||chr(8195)||chr(8196)||chr(8197)||chr(8198)
+    ||chr(8199)||chr(8200)||chr(8201)||chr(8202)||chr(8232)||chr(8233)||chr(8239)
+    ||chr(8287)||chr(12288)||chr(65279)) AS body) preview
   WHERE m.id = ANY(ids) AND m.conversation_id = conversation AND m.author_id = actor
     AND m.message IS DISTINCT FROM '::deleted:' AND n.conversation_id = conversation
     AND n.created_at >= m.created_at AND n.text IS DISTINCT FROM 'Сообщение'
-    AND n.text = nullif(left(regexp_replace(
-        regexp_replace(m.message, '^::(reply|forward):[^\n]*\n', ''), '^\s+|\s+$', '', 'g'), 90), '');
+    AND char_length(n.text) BETWEEN 1 AND 90
+    AND (n.text = preview.body OR
+      (char_length(n.text) >= 45 AND n.text = left(preview.body,char_length(n.text)) AND
+        (SELECT sum(CASE WHEN ascii(ch) > 65535 THEN 2 ELSE 1 END)
+         FROM regexp_split_to_table(n.text,'') AS c(ch)) = 90));
 
   UPDATE public.chat_messages
   SET message = '::deleted:', attachment_id = NULL

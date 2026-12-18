@@ -14,6 +14,8 @@ INSERT INTO public.chat_messages (id, conversation_id, author_id, message, attac
 
 INSERT INTO public.chat_notifications VALUES (11,'Author one',now()),(22,'Author one',now()),
   (11,'Another message',now()-interval '1 day'),(11,'A second author',now());
+UPDATE public.chat_messages SET message = chr(160)||repeat('🎉',45)||' extra' WHERE id=102;
+INSERT INTO public.chat_notifications VALUES (11,repeat('🎉',45),now());
 
 \ir ../db/migrations/042_messenger_delete_own.sql
 
@@ -59,7 +61,7 @@ RESET ROLE;
 
 DO $$
 BEGIN
-  IF (SELECT count(*) FROM public.chat_notifications WHERE conversation_id=11 AND text='Сообщение') <> 1
+  IF (SELECT count(*) FROM public.chat_notifications WHERE conversation_id=11 AND text='Сообщение') <> 2
      OR (SELECT count(*) FROM public.chat_notifications WHERE conversation_id=22 AND text='Author one') <> 1
      OR (SELECT count(*) FROM public.chat_notifications WHERE conversation_id=11 AND text='Another message') <> 1
   THEN RAISE EXCEPTION 'Legacy notification preview scrub did not preserve scope'; END IF;

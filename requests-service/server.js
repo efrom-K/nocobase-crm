@@ -754,10 +754,12 @@ http.createServer(async (req, res) => {
       switch (p) {
         case '/messenger/setup': return send(res, 200, await messenger.setup(user), origin);
         case '/messenger/unread': return send(res, 200, await messenger.unread(user, await readJson(req, 2048)), origin);
-        case '/messenger/read': return send(res, 200, await messenger.read(user, await readJson(req, 2048), token), origin);
+        case '/messenger/read': return send(res, 200, await messenger.read(user, await readJson(req, 12288), token), origin);
+        case '/messenger/reaction': return send(res, 200, await messenger.reaction(user, await readJson(req, 2048)), origin);
         case '/messenger/mark-read': return send(res, 200, await messenger.markRead(user, await readJson(req, 2048)), origin);
         case '/messenger/preferences': return send(res, 200, await messenger.preferences(user, await readJson(req, 2048)), origin);
         case '/messenger/members': return send(res, 200, await messenger.changeMembers(user, await readJson(req, 4096)), origin);
+        case '/messenger/delete-own': return send(res, 200, await messenger.deleteOwn(user, await readJson(req, 4096)), origin);
         case '/messenger/send': return send(res, 200, await messenger.send(user, await readJson(req, 65536)), origin);
       }
     }

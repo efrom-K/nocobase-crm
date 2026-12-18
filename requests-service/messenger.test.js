@@ -107,7 +107,7 @@ test('setup returns only personal folders and the messenger directory fields', a
     }
   });
   assert.deepEqual(await setup({ id: 7 }), {
-    users: [{ id: 8, nickname: 'Employee' }],
+    canDeleteOwn: false, users: [{ id: 8, nickname: 'Employee' }],
     folders: [{ id: 2, name: 'Mine', convIds: [11] }]
   });
 });
@@ -136,7 +136,8 @@ test('unread counters only query conversations of the session member', async () 
     nb: async (method, path, body, includeMeta) => {
       assert.equal(includeMeta, true);
       const filter = JSON.parse(new URLSearchParams(path.split('?')[1]).get('filter'));
-      assert.deepEqual(filter, { author_id: { $ne: 7 }, $or: [{ conversation_id: 12, created_at: { $gt: '2026-01-01' } }] });
+      assert.deepEqual(filter, { $and: [{ author_id: { $ne: 7 } }, { $or: [{ conversation_id: 12, created_at: { $gt: '2026-01-01' } }] },
+          { $or: [{ message: null }, { message: { $ne: '::deleted:' } }] }] });
       return { meta: { count: 2 } };
     }
   });
@@ -233,4 +234,99 @@ test('preview projection removes author expansion only when opted in; selective 
   assert.equal((await read(account,{conversationId:12,threadCursor:short.threadCursor,limit:50},session)).messages[0].message,'Edited');
   memberships = [13];
   await assert.rejects(read(account,{conversationId:12,threadCursor:short.threadCursor,limit:50},session),{status:404});
+});
+
+test('delete-only route binds actor, validates batches and fails closed for readonly and unsupported SQL', async () => {
+  const calls = [];
+  const { deleteOwn } = createMessenger({ ApiError, query: async (sql, params) => {
+    assert.equal(sql,'SELECT public.crm_messenger_delete_own($1,$2,$3) AS result');
+    calls.push(params);
+    if (params[1] === 11) throw Object.assign(Error('undefined'),{code:'42883'});
+    return { rows:[{result:params[1] === 12 ? {deleted:params[2]} : null}] };
+  } });
+  await assert.rejects(deleteOwn({id:7,readOnly:true}, {conversationId:12,messageIds:[1]}), {status:403});
+  await assert.rejects(deleteOwn({id:7,crmReadOnly:true}, {conversationId:12,messageIds:[1]}), {status:403});
+  for (const bad of [[],[1,2.1],['1'],[null],Array(101).fill(1),[0]]) {
+    await assert.rejects(deleteOwn({id:7},{conversationId:12,messageIds:bad}),{status:400});
+  }
+  assert.equal(calls.length,0);
+  await assert.rejects(deleteOwn({id:7}, {conversationId:9,messageIds:[4]}), {status:404});
+  await assert.rejects(deleteOwn({id:7}, {conversationId:11,messageIds:[4]}), {status:503});
+  assert.deepEqual(await deleteOwn({id:7}, {conversationId:12,actor:8,messageIds:[5,5,4]}),{deleted:[5,4]});
+  assert.deepEqual(calls,[[7,9,[4]],[7,11,[4]],[7,12,[5,4]]]);
+});
+test('send does not let a user create a deletion marker', async () => {
+  let stored;
+  const {send} = createMessenger({ ApiError,q:encodeURIComponentJson,
+    list:async () => [{user_id:7,conversation_id:12}],
+    nb:async (_method,_path,row) => {stored=row.message;}
+  });
+  await send({id:7},{conversationId:12,message:'::deleted:'});
+  assert.equal(stored,'\u200b::deleted:');
+});
+
+test('both participants get a new thread validator and neutral attachment-free snapshot after deletion', async () => {
+  const members=[{id:1,user_id:7,conversation_id:12,conversation:{id:12,name:'Group'}},
+    {id:2,user_id:8,conversation_id:12,conversation:{id:12,name:'Group'}}];
+  let msg={id:101,conversation_id:12,author_id:7,message:'initial message',
+    attachment_id:4,attachment:{id:4,url:'/storage/uploads/synthetic.pdf'},author:{id:7}};
+  const {read,deleteOwn}=createMessenger({ApiError,q:encodeURIComponentJson,
+    list:async (_collection,params)=>{
+      const actor=JSON.parse(new URLSearchParams(params).get('filter')).user_id;
+      return actor==null ? members : members.filter(row=>row.user_id===actor);
+    },
+    nb:async (_method,path)=>{
+      const filter=JSON.parse(new URLSearchParams(path.split('?')[1]).get('filter'));
+      return filter.attachment_id && !msg.attachment ? [] : [msg];
+    },
+    query:async (_sql,[actor,conversation,ids])=>{
+      assert.deepEqual([actor,conversation,ids],[7,12,[101]]);
+      msg={...msg,message:'::deleted:',attachment_id:null,attachment:null};
+      return {rows:[{result:{deleted:ids}}]};
+    }
+  });
+  const a={id:7}, b={id:8};
+  const bThread=await read(b,{conversationId:12,threadCursor:''},'b-only');
+  const bSummary=await read(b,{summaryShape:'preview-v1',summaryCursor:''},'b-only');
+  assert.equal(bThread.messages[0].message,'initial message');
+  assert.equal((await read(b,{conversationId:12,media:true})).messages.length,1);
+  await assert.rejects(read({id:9},{conversationId:12}),{status:404});
+  await deleteOwn(a,{conversationId:12,messageIds:[101]});
+  const after=await read(b,{conversationId:12,threadCursor:bThread.threadCursor},'b-only');
+  assert.notEqual(after.threadCursor,bThread.threadCursor);
+  assert.deepEqual(after.messages.map(m=>[m.id,m.message,m.attachment]),[[101,'::deleted:',null]]);
+  assert.equal((await read(b,{conversationId:12,media:true})).messages.length,0);
+  const latest=await read(b,{summaryShape:'preview-v1',summaryCursor:bSummary.summaryCursor},'b-only');
+  assert.notEqual(latest.summaryCursor,bSummary.summaryCursor);
+  assert.equal(latest.messages[0].message,'::deleted:');
+});
+
+test('thread can advertise deletion and refresh tracked tombstones beyond the page without exposing stale media', async () => {
+  const calls = [];
+  const own = { user_id: 7, conversation_id: 12, conversation: { id: 12 } };
+  const page = [
+    { id: 10, conversation_id: 12, message: '::deleted:', attachment_id: 81, attachment: { id: 81, url: 'old fixture' } },
+    { id: 11, conversation_id: 12, message: 'Visible', attachment_id: 82, attachment: { id: 82 } }
+  ];
+  const { read } = createMessenger({
+    ApiError, q: encodeURIComponentJson, list: async () => [own], nb: async () => page,
+    query: async (sql, args) => {
+      calls.push(args);
+      return { rows: [/deleted_ids/.test(sql) ? { ids: [30] } : { enabled: true }] };
+    }
+  });
+  const body = { conversationId: 12, messageActions: true, trackedMessageIds: [30, 30], threadCursor: '' };
+  const thread = await read({ id: 7 }, body, 'test');
+  assert.deepEqual(thread.messageActions, { deleteOwn: true });
+  assert.deepEqual(thread.deletedMessageIds, [30]);
+  assert.deepEqual(calls, [[], [7, 12, [30]]]);
+  assert.equal(thread.messages[0].attachment, null);
+  assert.equal(thread.messages[0].attachment_id, null);
+  const oldClient = await read({ id: 7 }, { conversationId: 12 });
+  assert.equal(oldClient.messages[0].message, '::deleted:');
+  assert.equal(oldClient.messages[0].attachment_id, null);
+  assert.deepEqual((await read({ id: 7 }, { conversationId: 12, media: true })).messages.map(row => row.id), [11]);
+  assert.deepEqual((await read({ id: 7, crmReadOnly: true }, body)).messageActions, { deleteOwn: false });
+  await assert.rejects(read({ id: 8 }, body), { status: 404 });
+  await assert.rejects(read({ id: 7 }, { ...body, trackedMessageIds: [null] }), { status: 400 });
 });

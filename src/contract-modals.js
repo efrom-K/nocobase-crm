@@ -2743,20 +2743,8 @@ async function fetchParty(inn) {
   out.checkedAt = new Date().toISOString();
   return out;
 }
-// самозанятый ли (плательщик НПД) — открытый сервис ФНС; лимит у них ~2 запроса в минуту, поэтому кэш по ИНН
-window.__cmNpdCache = window.__cmNpdCache || {};
-async function lookupNpd(inn) {
-  if (inn in window.__cmNpdCache) return window.__cmNpdCache[inn];
-  try {
-    const r = await fetch('https://statusnpd.nalog.ru/api/v1/tracker/taxpayer_status', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inn: inn, requestDate: todayIsoLocal() })
-    });
-    if (!r.ok) return null;               // 422/429 — лимит или сбой: не кэшируем, спросим позже
-    const j = await r.json();
-    window.__cmNpdCache[inn] = !!(j && j.status);
-    return window.__cmNpdCache[inn];
-  } catch (e) { return null; }
-}
+// самозанятый ли (плательщик НПД) — официальный статус показывается ниже блока контрагента.
+// @include src/_npd-status.js
 function partyStatusBadge(p) {
   if (!p || !p.statusText) return '';
   const style = p.status === 'REORGANIZING' ? 'color:#785000;background:#f6eedb;border-color:#e8d3a6;' : 'color:#9c2534;background:#f9e6e6;border-color:#e7b9b9;';
@@ -2818,16 +2806,18 @@ function attachInnLookup(el) {
     const v = String(el.value || '').replace(/\D/g, '');
     if (found && v !== found.inn) clearFound();
     if (!/^(\d{10}|\d{12})$/.test(v) || !innValid(v)) { hint.innerHTML = ''; return; }
-    async function npdLine() {
-      const npd = await lookupNpd(v);
-      if (my !== seq || npd === null) return;
-      hint.insertAdjacentHTML('beforeend', '<div style="margin-top:2px;color:' + (npd ? '#2f7d4f' : '#5b6478') + ';">' + (npd ? '✓ Самозанятый — плательщик налога на профессиональный доход' + (currentType() !== 'Самозанятый' ? link('Отметить как самозанятого', 'cm-party-npd') : '') : 'Не самозанятый по данным ФНС' + (currentType() === 'Самозанятый' ? ' — проверьте тип арендатора' : '')) + '</div>');
-      const a = hint.querySelector('.cm-party-npd');
-      if (a) a.addEventListener('click', async function(e) { e.preventDefault(); await applyValues({ tenant_type: 'Самозанятый' }); run(); });
-    }
     if ((currentType() === 'Физлицо' || currentType() === 'Самозанятый') && v.length === 12) {
-      hint.style.color = '#5b6478'; hint.textContent = 'Частное лицо: реквизиты из реестров не подставляются — заполните паспорт и адрес регистрации';
-      npdLine();
+      hint.style.color = '#5b6478'; hint.textContent = currentType()==='Самозанятый'
+        ? 'Самозанятый: паспорт и адрес регистрации заполните вручную'
+        : 'Частное лицо: реквизиты из реестров не подставляются — заполните паспорт и адрес регистрации';
+      const card=el.closest('#contract-modal-root,#forming-modal-root,#draft-modal-root');
+      if(currentType()==='Физлицо' && !/^0+$/.test(v) && card?.__counterpartyPromptNpd) {
+        hint.insertAdjacentHTML('beforeend',link('Проверить НПД', 'cm-party-npd-manual'));
+        hint.querySelector('.cm-party-npd-manual').addEventListener('click',function(e) {
+          e.preventDefault();
+          if(my===seq) card.__counterpartyPromptNpd(v,async function(){ await applyValues({tenant_type:'Самозанятый'});run(); });
+        });
+      }
       return;
     }
     hint.style.color = '#5b6478'; hint.textContent = v.length === 10 ? 'Ищу организацию по ИНН…' : 'Ищу индивидуального предпринимателя по ИНН…';
@@ -2842,7 +2832,6 @@ function attachInnLookup(el) {
         hint.innerHTML = 'ИНН физического лица: в реестре индивидуальных предпринимателей не найден.' + (currentType() !== 'Физлицо' && currentType() !== 'Самозанятый' ? link('Арендатор — частное лицо', 'cm-party-person') : '');
         const a = hint.querySelector('.cm-party-person');
         if (a) a.addEventListener('click', async function(e) { e.preventDefault(); await applyValues({ tenant_type: 'Физлицо' }); run(); });
-        npdLine();
       } else { hint.style.color = '#8a5a00'; hint.textContent = 'Организация с таким ИНН не найдена в ЕГРЮЛ'; }
       return;
     }
@@ -3833,6 +3822,7 @@ function readonlyFieldValue(f, r) {
   if (v === undefined && COMPONENT_BY_FIELD[f.name] && /^base_/.test(f.name)) v = r[f.name.replace('base_', '')];
   if (f.type === 'checkbox') return v ? 'Да' : 'Нет';
   if (f.name === 'termination_date' && r.__kind === 'active') return esc(fromISODateDisplay(v)) + expiryBadge(v);
+  if (f.name === 'date_signed' && v) return '<span data-npd-signed-date="' + escAttr(v) + '">' + esc(fromISODateDisplay(v)) + '</span>';
   if (f.type === 'date') return esc(fromISODateDisplay(v));
   // активный договор: в поле — цена, действующая сегодня; в приписке — следующая цена и с какого числа
   if (/^base_/.test(f.name) && COMPONENT_BY_FIELD[f.name] && r.__kind === 'active') {
@@ -3854,7 +3844,7 @@ function readonlyFieldValue(f, r) {
   if (VALUE_LABELS[f.name] && v) return esc(valueLabel(f.name, v));
   if (f.name === 'inn' && v) return '<span data-inn-ro="' + escAttr(String(v).replace(/\D/g, ''))
     + '" data-inn-review-type="' + escAttr(r.tenant_type || '') + '">' + esc(v) + '</span>';
-  if (f.name === 'ogrn' && v && r.tenant_type === 'Юрлицо') return '<span data-review-ogrn="' + escAttr(v) + '">' + esc(v) + '</span>';
+  if (f.name === 'ogrn' && v && ['Юрлицо','ИП'].includes(r.tenant_type)) return '<span data-review-ogrn="' + escAttr(v) + '">' + esc(v) + '</span>';
   if (f.type === 'money') return money(v);
   if (f.type === 'status') return statusPill(f.name, v);
   if (f.type === 'url') return linkHtml(v);

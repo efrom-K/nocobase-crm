@@ -29,7 +29,7 @@ function wireCounterpartyReview(root, collection, id, rec) {
   result.setAttribute('aria-atomic','true');
   result.hidden=true;
   const boundToken=authToken(), boundRole=ctx.api.auth?.role || '';
-  let timer, pending, last, generation=0, anchor;
+  let timer, pending, last, generation=0, anchor, manualNpd;
   function line(text, tone) {
     const e=document.createElement('p');
     if(tone) e.className='cm-review-'+tone;
@@ -48,38 +48,44 @@ function wireCounterpartyReview(root, collection, id, rec) {
   function displayMoney(amount) {
     return String(amount).replace(/\B(?=(\d{3})+\.)/g,'\u202f').replace('.',',')+' ₽';
   }
-  function companyOgrn(raw) {
-    const n=String(raw || '').replace(/[\s-]/g,'');
-    if (!/^[0-9]{13}$/.test(n) || /^0+$/.test(n)) return '';
-    return Number(n.slice(0,12)) % 11 % 10 === Number(n[12]) ? n : '';
+  function registryOgrn(raw, individual) {
+    const n=String(raw || '').replace(/[\s-]/g,''), length=individual ? 15 : 13;
+    if(n.length!==length || !/^[0-9]+$/.test(n) || /^0+$/.test(n)) return '';
+    return Number(n.slice(0,-1)) % (individual ? 13 : 11) % 10 === Number(n[length-1]) ? n : '';
+  }
+  function affiliationLink() {
+    return link('ФНС: участие в ЮЛ (руководитель или учредитель)', 'https://pb.nalog.ru/');
   }
   function show(report, party, entry, number, enteredOgrn) {
     result.replaceChildren();
     line('Проверка контрагента'+(report.saved ? '' : ' · ИНН из формы'),'heading');
-    const key=entry.type;
+    const key=entry.type, individual=key==='ИП', registry=individual ? 'ЕГРИП' : 'ЕГРЮЛ';
     const p=party && party.found && party.inn===number && party.values?.tenant_type===key;
     if (p) {
-      const labels={ACTIVE:'действует',LIQUIDATING:'ликвидируется',LIQUIDATED:'ликвидирована',
-        BANKRUPT:'банкротство по статусу ЕГРЮЛ',REORGANIZING:'реорганизуется'};
+      const labels={ACTIVE:individual ? 'ИП действует' : 'действует',
+        LIQUIDATING:individual ? 'прекращает деятельность' : 'ликвидируется',
+        LIQUIDATED:individual ? 'ИП прекратил деятельность' : 'ликвидирована',
+        BANKRUPT:'банкротство по статусу '+registry,REORGANIZING:'реорганизуется'};
       const tone=party.status==='ACTIVE' ? 'positive' :
         ['LIQUIDATING','LIQUIDATED','BANKRUPT'].includes(party.status) ? 'alert' : 'caution';
       line('Регистрация: '+(party.name || 'без названия')+' · '+(labels[party.status] || 'статус не указан')
-        +'. DaData, получено '+displayDate(party.checkedAt)+'.',tone);
-      const entered=key==='Юрлицо' && companyOgrn(enteredOgrn), registered=key==='Юрлицо' && companyOgrn(party.values.ogrn);
+        +'. '+registry+' через DaData, получено '+displayDate(party.checkedAt)+'.',tone);
+      const entered=registryOgrn(enteredOgrn,individual), registered=registryOgrn(party.values.ogrn,individual);
+      const ogrn=individual ? 'ОГРНИП' : 'ОГРН';
       if(entered && registered && entered!==registered)
-        line('ОГРН в карточке не совпадает с ОГРН из ЕГРЮЛ по этому ИНН. Сверьте реквизиты.','caution');
+        line(ogrn+' в карточке не совпадает с '+ogrn+' из '+registry+' по этому ИНН. Сверьте реквизиты.','caution');
     } else if (party==='waiting') line('DaData: регистрационный статус проверяется…');
     else if (party && party.found===false) line('DaData: запись не найдена. Регистрационный статус не подтверждён.','caution');
     else line('DaData: регистрационный статус недоступен.','caution');
 
     const f=report.fns;
     if (f.status==='unavailable') line('ФНС: снимок недоступен. Задолженность не проверена.','caution');
-    if (f.status==='not_applicable') line('ФНС: этот набор задолженности только для юрлиц, не для ИП.');
+    if (f.status==='not_applicable') line('ФНС: выгрузка задолженности только для юрлиц. Долги ИП по ней не проверяются.');
     if (f.status==='record' || f.status==='not_listed') {
       const exists=f.status==='record', positiveAmount=exists && /[1-9]/.test(String(f.amount));
       line('ФНС · на '+displayDate(f.asOf)+': '+(exists ? 'опубликована сумма задолженности '+displayMoney(f.amount)+'.'
-        : 'строки по этому ИНН нет. Это не означает отсутствия долгов.'),positiveAmount && !f.stale ? 'alert' : 'caution');
-      line('Опубликовано '+displayDate(f.published)+'.');
+        : 'опубликованной налоговой задолженности не найдено.'),exists ? (positiveAmount && !f.stale ? 'alert' : 'caution') : '');
+      line('Снимок опубликован '+displayDate(f.published)+'. Последующие сведения могут отличаться.');
       if (f.stale) line('Снимок старше 120 дней. Используйте более свежие сведения перед подписанием.','caution');
     }
     const refs=document.createElement('div'); refs.className='cm-review-links';
@@ -89,6 +95,28 @@ function wireCounterpartyReview(root, collection, id, rec) {
       ['Банкротство','https://bankrot.fedresurs.ru/'],['Арбитражные дела','https://kad.arbitr.ru/'],
       ['DaData','https://dadata.ru/api/find-party/']
     ].forEach(function(ref){refs.appendChild(link(ref[0],ref[1]));});
+    refs.appendChild(affiliationLink()); result.appendChild(refs);
+  }
+  function showNpd(status, entry) {
+    result.replaceChildren();
+    const date=displayDate(entry.date);
+    const context=entry.today ? ' (сегодня; дата договора не указана)' :
+      entry.dateFromForm ? ' (дата из формы)' : ' (дата договора)';
+    if(status===true) line('ФНС: НПД подтверждён на '+date+context+'.','positive');
+    else if(status===false) line('ФНС: НПД не подтверждён на '+date+context+'.','caution');
+    else line('ФНС: статус НПД на '+date+context+' сейчас недоступен.','caution');
+    line('НПД — статус налогового режима, не проверка долгов.');
+    const refs=document.createElement('div');refs.className='cm-review-links';
+    refs.appendChild(link('Проверить НПД в ФНС','https://npd.nalog.ru/check-status/'));
+    refs.appendChild(affiliationLink());
+    if(status===true && entry.manual && manualNpd) {
+      const offer=manualNpd, mark=document.createElement('button');
+      mark.type='button'; mark.className='cm-btn-save'; mark.textContent='Отметить как самозанятого';
+      mark.addEventListener('click',function(){
+        const c=live() && current(); if(c?.edit && c.type==='Физлицо' && c.number===offer.inn && manualNpd===offer) offer.confirm();
+      });
+      refs.appendChild(mark);
+    }
     result.appendChild(refs);
   }
   function current() {
@@ -97,6 +125,10 @@ function wireCounterpartyReview(root, collection, id, rec) {
       for (let p=el;p && p!==root;p=p.parentElement) if(p.hidden || p.style.display==='none') return false;
       return true;
     }
+    const storedDate=root.querySelector('[data-npd-signed-date]')?.getAttribute('data-npd-signed-date') ?? rec.date_signed;
+    const dateInput=Array.from(root.querySelectorAll('[data-field="date_signed"]')).find(visible);
+    const dateDate=dateInput ? dateInput.value : storedDate;
+    const dateFromForm=!!dateInput && (npdIsoDate(dateDate)!==npdIsoDate(storedDate));
     const edit=Array.from(root.querySelectorAll('[data-field="inn"]')).find(visible);
     if (edit) {
       const form=edit.closest('.cm-stage-form,[data-active-form]') || edit.parentElement;
@@ -105,18 +137,29 @@ function wireCounterpartyReview(root, collection, id, rec) {
       const typeEl=group.querySelector('[data-field="tenant_type"]') || form.querySelector('[data-field="tenant_type"]');
       return {group:group, before:group.querySelector('.cm-stage-edit-actions'),
         number:String(edit.value || '').trim(), type:typeEl ? typeEl.value : rec.tenant_type,
-        ogrn:group.querySelector('[data-field="ogrn"]')?.value};
+        ogrn:group.querySelector('[data-field="ogrn"]')?.value,
+        edit:true, date:dateDate, dateFromForm:dateFromForm};
     }
     const view=Array.from(root.querySelectorAll('[data-inn-ro]')).find(visible);
     if (!view) return null;
     const group=view.closest('.cm-grid') || view.closest('.cm-row');
     return {group:group, before:null, number:view.getAttribute('data-inn-ro'),
       type:view.getAttribute('data-inn-review-type') ?? rec.tenant_type,
-      ogrn:group?.querySelector('[data-review-ogrn]')?.getAttribute('data-review-ogrn')};
+      ogrn:group?.querySelector('[data-review-ogrn]')?.getAttribute('data-review-ogrn'), edit:false, date:storedDate};
   }
   function eligible(c) {
     if (!c?.group || !/^(?:[0-9]{10}|[0-9]{12})$/.test(c.number) || /^0+$/.test(c.number) || !innValid(c.number)) return false;
-    const type=c.type || (c.number.length===10 ? 'Юрлицо' : '');
+    const manual=c.edit && c.type==='Физлицо' && manualNpd?.inn===c.number;
+    const type=manual ? 'Самозанятый' : c.type || (c.number.length===10 ? 'Юрлицо' : '');
+    if (type==='Самозанятый' && c.number.length===12) {
+      const now=todayNpdMoscow(), today=!c.date && c.edit && collection!=='draft_contracts';
+      const date=today ? now : npdIsoDate(c.date);
+      const invalid=c.date && (!date || date<'2019-01-01' || date>now);
+      return {type:type, date:date, today:today, dateFromForm:c.dateFromForm, manual:manual,
+        blocked:invalid ? 'Укажите дату договора не раньше 01.01.2019 и не позже сегодняшнего дня.' :
+          !date ? 'Дата договора не указана. Статус НПД не проверен.' : '',
+        key:c.number+':'+type+':'+date+':'+(manual?'manual':c.edit?'edit':'view')};
+    }
     if (c.number.length===10 ? type!=='Юрлицо' : type!=='ИП') return false;
     return {type:type, key:c.number+':'+type};
   }
@@ -137,14 +180,17 @@ function wireCounterpartyReview(root, collection, id, rec) {
       c.group.insertBefore(result,c.before); anchor=c.group;
     }
     result.hidden=false;
+    if(entry.blocked) { cancel(); result.replaceChildren(); line(entry.blocked,'caution'); return; }
     if (pending?.key===entry.key) return;
     if (last?.key===entry.key && Date.now()-last.at<60000) {
       if(pending) cancel();
-      show(last.report,last.party,entry,c.number,c.ogrn); return;
+      if(entry.type==='Самозанятый') showNpd(last.npd,entry);
+      else show(last.report,last.party,entry,c.number,c.ogrn);
+      return;
     }
     cancel();
     // Immediately replace facts for the old INN; wait for stable input before requesting anything.
-    result.replaceChildren(); line('Проверяем сведения по ИНН…');
+    result.replaceChildren(); line(entry.type==='Самозанятый' ? 'Проверяем НПД на '+displayDate(entry.date)+'…' : 'Проверяем сведения по ИНН…');
     const my=generation, request={key:entry.key};
     pending=request;
     function same() { return my===generation && live() && eligible(current())?.key===entry.key; }
@@ -166,6 +212,15 @@ function wireCounterpartyReview(root, collection, id, rec) {
         }
         const report=await rsp.json();
         if (!same()) return;
+        if(entry.type==='Самозанятый') {
+          if(!c.edit && report.saved!==true) {
+            result.replaceChildren(); line('Статус НПД не проверен: обновите карточку.','caution'); return;
+          }
+          const npd=await lookupNpd(c.number,entry.date);
+          if (!same()) return;
+          last={key:entry.key,npd:npd,at:Date.now()};
+          showNpd(npd,entry); return;
+        }
         const existing=existingPartyLookup(c.number);
         if(existing) show(report,'waiting',entry,c.number,current()?.ogrn);
         const party=existing ? await Promise.resolve(existing).catch(function(){return null;}) : null;
@@ -184,14 +239,24 @@ function wireCounterpartyReview(root, collection, id, rec) {
   }
   function changed(e) {
     const f=e.target && e.target.getAttribute('data-field');
-    if(f==='inn' || f==='tenant_type' || f==='ogrn') refresh();
+    if(f==='inn' || f==='tenant_type') {
+      const c=current(); if(c?.number!==manualNpd?.inn || c?.type!=='Физлицо') manualNpd=null;
+    }
+    if(f==='inn' || f==='tenant_type' || f==='ogrn' || f==='date_signed') refresh();
   }
   root.addEventListener('input',changed);
   root.addEventListener('change',changed);
   root.__counterpartyRefresh=refresh;
+  root.__counterpartyPromptNpd=function(inn,confirm) {
+    const c=live() && current();
+    if(c?.edit && c.type==='Физлицо' && c.number===inn && innValid(inn) && !/^0+$/.test(inn)) {
+      manualNpd={inn:inn,confirm:confirm};
+      refresh();
+    }
+  };
   root.__counterpartyCleanup=function(){
     cancel(); root.removeEventListener('input',changed); root.removeEventListener('change',changed);
-    result.remove(); delete root.__counterpartyCleanup; delete root.__counterpartyRefresh;
+    result.remove(); delete root.__counterpartyCleanup; delete root.__counterpartyRefresh; delete root.__counterpartyPromptNpd;
   };
   refresh();
 }

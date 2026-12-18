@@ -119,6 +119,35 @@ function wireCounterpartyReview(root, collection, id, rec) {
     }
     result.appendChild(refs);
   }
+  function showNpdNoDate(reason) {
+    result.replaceChildren();line(reason,'caution');
+    const refs=document.createElement('div');refs.className='cm-review-links';
+    refs.appendChild(affiliationLink());result.appendChild(refs);
+  }
+  function showAffiliations(a) {
+    if (!a || a.status==='disabled' || a.status==='not_applicable') return;
+    if (a.status!=='ok') {
+      line(a.status==='limited' ? 'DaData: достигнут лимит проверки участия в ЮЛ.' :
+        'DaData: данные об участии в ЮЛ недоступны.','caution');
+      return;
+    }
+    function roleFact(label,r) {
+      if(r?.status!=='ok') { line(label+': '+(r?.status==='limited'?'лимит DaData':'данные недоступны')+'.','caution'); return; }
+      const parts=[(r.incomplete?'не менее ':'')+r.organizations+' ЮЛ по результатам DaData'];
+      if(r.organizations>r.unknownStatus) parts.push('действующих среди полученных: '+r.active);
+      if(r.unknownStatus) parts.push('статус неизвестен: '+r.unknownStatus);
+      line(label+': '+parts.join(' · ')+'.',r.incomplete?'caution':'');
+    }
+    line('Участие в ЮЛ · DaData, получено '+displayDate(a.checkedAt)+'.');
+    roleFact('Учредитель (участник)',a.founder);roleFact('Руководитель',a.manager);
+  }
+  async function fetchAffiliations(headers, signal) {
+    try {
+      const r=await fetch('/rqsvc/registry/counterparty-affiliations',{method:'POST',headers:headers,signal:signal,
+        body:JSON.stringify({collection:collection,id:Number(id)})});
+      return r.ok ? await r.json() : {status:'unavailable'};
+    } catch { return {status:'unavailable'}; }
+  }
   function current() {
     // Visibility checks have no layout read: card edit/view and stage collapses use explicit display.
     function visible(el) {
@@ -180,17 +209,18 @@ function wireCounterpartyReview(root, collection, id, rec) {
       c.group.insertBefore(result,c.before); anchor=c.group;
     }
     result.hidden=false;
-    if(entry.blocked) { cancel(); result.replaceChildren(); line(entry.blocked,'caution'); return; }
     if (pending?.key===entry.key) return;
     if (last?.key===entry.key && Date.now()-last.at<60000) {
       if(pending) cancel();
-      if(entry.type==='Самозанятый') showNpd(last.npd,entry);
+      if(entry.blocked) showNpdNoDate(entry.blocked);
+      else if(entry.type==='Самозанятый') showNpd(last.npd,entry);
       else show(last.report,last.party,entry,c.number,c.ogrn);
-      return;
+      showAffiliations(last.affiliations); return;
     }
     cancel();
     // Immediately replace facts for the old INN; wait for stable input before requesting anything.
-    result.replaceChildren(); line(entry.type==='Самозанятый' ? 'Проверяем НПД на '+displayDate(entry.date)+'…' : 'Проверяем сведения по ИНН…');
+    if(entry.blocked) showNpdNoDate(entry.blocked);
+    else { result.replaceChildren(); line(entry.type==='Самозанятый' ? 'Проверяем НПД на '+displayDate(entry.date)+'…' : 'Проверяем сведения по ИНН…'); }
     const my=generation, request={key:entry.key};
     pending=request;
     function same() { return my===generation && live() && eligible(current())?.key===entry.key; }
@@ -212,14 +242,25 @@ function wireCounterpartyReview(root, collection, id, rec) {
         }
         const report=await rsp.json();
         if (!same()) return;
+        const extra=report.affiliationsAvailable===true && report.saved===true ? fetchAffiliations(headers,opts.signal) : null;
+        async function renderExtra(state) {
+          if(!extra) return;
+          const affiliations=await extra;
+          if (!same() || last!==state) return;
+          state.affiliations=affiliations; showAffiliations(affiliations);
+        }
         if(entry.type==='Самозанятый') {
           if(!c.edit && report.saved!==true) {
             result.replaceChildren(); line('Статус НПД не проверен: обновите карточку.','caution'); return;
           }
+          if(entry.blocked) {
+            last={key:entry.key,at:Date.now()};
+            showNpdNoDate(entry.blocked); await renderExtra(last);return;
+          }
           const npd=await lookupNpd(c.number,entry.date);
           if (!same()) return;
           last={key:entry.key,npd:npd,at:Date.now()};
-          showNpd(npd,entry); return;
+          showNpd(npd,entry); await renderExtra(last); return;
         }
         const existing=existingPartyLookup(c.number);
         if(existing) show(report,'waiting',entry,c.number,current()?.ogrn);
@@ -227,6 +268,7 @@ function wireCounterpartyReview(root, collection, id, rec) {
         if (!same()) return;
         last={key:entry.key, report:report, party:party, at:Date.now()};
         show(report,party,entry,c.number,current()?.ogrn);
+        await renderExtra(last);
       } catch (e) {
         if(same()) { result.replaceChildren(); line('Проверка временно недоступна.','caution'); }
       } finally {

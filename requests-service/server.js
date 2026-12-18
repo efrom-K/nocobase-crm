@@ -29,9 +29,15 @@ const PAGE = '/admin/j3a32zo1jzo';
 const CTL_ROLE = 'requests_control';   // роль «Контроль заявок»: главный управляющий, операционный директор
 if (!NB_URL || !env.NB_SERVICE_USER || !env.NB_SERVICE_PASSWORD) { console.error('Нужны NB_URL, NB_SERVICE_USER, NB_SERVICE_PASSWORD'); process.exit(1); }
 
-const reviewCounterparty = require('./counterparty').createReview({
-  nbUrl:NB_URL, indexFile:'/app/counterparty/fns.sqlite'
-});
+const {createReview,createAffiliationReview}=require('./counterparty');
+const affiliationsEnabled=env.COUNTERPARTY_AFFILIATED_ENABLED==='1';
+async function registryDadataToken() {
+  const rows=(await messengerDb?.query({text:'SELECT value FROM public.crm_registry_dadata_token LIMIT 1',query_timeout:2500}))?.rows;
+  return rows?.[0]?.value?.trim();
+}
+const reviewAffiliations=createAffiliationReview({nbUrl:NB_URL,enabled:affiliationsEnabled,
+  lookup:require('./affiliations').createAffiliated({enabled:affiliationsEnabled,getToken:registryDadataToken})});
+const reviewCounterparty=createReview({nbUrl:NB_URL,indexFile:'/app/counterparty/fns.sqlite',affiliationsEnabled});
 const mobilePush = createMobilePush(env);
 let payments;
 function paymentStore() { return payments ||= createPayments(env.PAYMENTS_DB || '/app/knowledge/payments.sqlite'); }
@@ -595,6 +601,17 @@ http.createServer(async (req, res) => {
       try {
         return send(res, 200, await reviewCounterparty({
           token, role:req.headers['x-role'], body:await readJson(req, 1024)
+        }), origin);
+      } catch (error) {
+        if (error.status) throw new ApiError(error.status,error.message);
+        throw error;
+      }
+    }
+    if (p === '/registry/counterparty-affiliations' && req.method === 'POST') {
+      limit('counterparty-affiliations:' + user.id, 12, 60000);
+      try {
+        return send(res, 200, await reviewAffiliations({
+          token, role:req.headers['x-role'], userId:Number(user.id), body:await readJson(req, 512)
         }), origin);
       } catch (error) {
         if (error.status) throw new ApiError(error.status,error.message);

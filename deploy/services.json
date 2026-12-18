@@ -70,7 +70,8 @@
       "package.json",
       "Dockerfile",
       "docker-compose.yml",
-      "counterparty.js"
+      "counterparty.js",
+      "affiliations.js"
     ]
   }
 }

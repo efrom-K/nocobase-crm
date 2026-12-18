@@ -40,6 +40,13 @@ FIXTURE=r"""
     contract_price_periods:[{id:3,contract_type:'active',contract_ref_id:42,date_from:days(1),date_to:null,rent_on:true,rent_value:140,rent_basis:'fixed'}]
   };
   if(mode==='no-names') rows.object_requests[0].responsible_id=null;
+  if(mode==='empty') for(const key of Object.keys(rows)) rows[key]=[];
+  if(mode==='long-labels') {
+    rows.object_requests[0].title='Очень длинная заявка без пробелов: '+'А'.repeat(110);
+    rows.object_requests[0].due_date=days(-1);
+    rows.object_requests[0].object_name='Длинное название объекта '+ 'Б'.repeat(95);
+    rows.crm_hr_events.push(...Array.from({length:12},(_,i)=>({id:i+10,event_date:days(i+1),title:'Событие '+i+' '+ 'В'.repeat(100)})));
+  }
   let slots=0;
   const waiting=[];
   function acquire() {
@@ -60,13 +67,13 @@ FIXTURE=r"""
   window.cfg=()=>conf;
   window.crmSettingsGear=()=> '';
   window.fixture={calls:[],loaded:[],max:0,inflight:0,bytes:0,role};
-  window.crmCanRequest=async key=> !(mode==='denied' && key==='crm_skud_events');
+  window.crmCanRequest=async key=> !(mode==='denied' && key==='crm_skud_events' || mode==='denied-work' && key==='object_requests');
   window.ctx={element:root,render(markup){root.innerHTML=markup; performance.mark('fixture:feedback');},api:{auth:role,request:async({url,params})=>{
     const coll=url.split(':')[0], scope=role.role;
     fixture.calls.push({coll,scope,filter:params?.filter,at:performance.now()}); fixture.inflight++; fixture.max=Math.max(fixture.max,fixture.inflight);
     await acquire();
     const isCore=['rental_contracts','object_requests','crm_tasks'].includes(coll);
-    await new Promise(resolve=>setTimeout(resolve,mode==='slow-core'&&isCore?650:coll==='crm_skud_events'?400:coll==='contract_price_periods'?300:40));
+    await new Promise(resolve=>setTimeout(resolve,mode==='fast'?3:mode==='slow-core'&&isCore?650:coll==='crm_skud_events'?400:coll==='contract_price_periods'?300:40));
     release();
     fixture.inflight--;
     fixture.loaded.push({coll,scope});
@@ -84,18 +91,23 @@ FIXTURE=r"""
       fixture.coreReads=fixture.loaded.length;
     }
     const work=Array.from(root.querySelectorAll('.c-card')).filter(x=>['Заявки по объектам','Задачи'].includes(x.querySelector('.c-card-t')?.firstChild?.textContent?.trim()));
-    if(hit&&work.length===2&&work.every(x=>x.querySelector('.c-tile b'))&&!fixture.fullCoreReads) {
+    if(hit&&work.length===2&&work.every(x=>/^\d+$/.test(x.querySelector('.c-tile b')?.textContent || ''))&&!fixture.fullCoreReads) {
       performance.mark('fixture:core-all');
       fixture.fullCoreReads=fixture.loaded.length;
       watcher.disconnect();
     }
   });
   watcher.observe(root,{childList:true,subtree:true});
+  fixture.skeletonShown=0;
+  const skeletonWatcher=new MutationObserver(records=> {
+    if(records.some(r=>r.target.id==='ceo' && r.target.classList.contains('c-show-skeleton'))) fixture.skeletonShown++;
+  });
+  skeletonWatcher.observe(root,{attributes:true,attributeFilter:['class'],subtree:true});
 }
 """
 
-def page_for(browser,source,mode="full"):
-    page=browser.new_page()
+def page_for(browser,source,mode="full",width=1120,reduce_motion="no-preference"):
+    page=browser.new_page(viewport={"width":width,"height":820},reduced_motion=reduce_motion)
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.route("**/*",lambda route:route.fulfill(status=200,content_type='text/html',body='<!doctype html><main id="fixture-root"></main>'))
@@ -175,15 +187,102 @@ def test(browser,current,baseline):
     assert not errors,errors
     page.close()
 
+def test_geometry(browser, current):
+    core = '[data-ceo-slot="requests"] .c-tile'
+    for width in (320,390,1120):
+        page, errors = page_for(browser,current,'long-labels',width)
+        assert page.locator(core).count()==4, 'work cards had different loading geometry'
+        # Its data links should not be active on fake/loading values.
+        assert page.locator(core+'[data-go]').count()==0
+        page.wait_for_function("fixture.coreReads >= 1 && fixture.fullCoreReads >= 3",timeout=3000)
+        assert page.locator(core+'[data-go]').count()==4
+        assert tile(page,'Доход в месяц').text_content().endswith('₽')
+        done(page)
+        assert page.locator('[data-ceo-slot="requests"] .c-row').first.is_visible()
+        assert page.locator('[data-ceo-slot="events"] .c-row').count()>=12
+        assert page.locator('#ceo details').count()==0, 'useful existing data hidden'
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"), 'narrow-layout page overflow'
+        assert page.evaluate("""()=>[...document.querySelectorAll('.c-row > span:first-child')].every(e=>e.scrollWidth<=e.clientWidth+1)"""), 'long text clipped or spilled'
+        page.evaluate("window.ctx.router={navigate(url){window.visitedSyntheticPath=url;}}")
+        page.locator('[data-ceo-slot="requests"] .c-row').first.click()
+        assert page.evaluate("visitedSyntheticPath.endsWith('?open=req:4')")
+        done(page)
+        page.locator('[data-act=refresh]').click()
+        assert page.locator(core).count()==4
+        page.wait_for_function("fixture.calls.filter(x=>x.coll==='rental_contracts').length===2")
+        assert not errors,errors
+        page.close()
+
+    page,errors=page_for(browser,current,'denied-work',390)
+    done(page,21)
+    request=page.locator(core)
+    assert request.count()==4 and request.locator('b').all_text_contents()==['Недоступно']*4
+    assert page.locator(core+'[data-go]').count()==0
+    assert not page.evaluate("fixture.calls.some(x=>x.coll==='object_requests')")
+    assert not errors, errors
+    page.close()
+
+    page,errors=page_for(browser,current,'empty',320)
+    done(page,22)
+    assert page.locator('.c-alerts.ok').inner_text()=='Всё в порядке: просроченного и горящего нет'
+    assert page.locator(core+' > b').all_text_contents()==['0','0','0','—']
+    assert page.get_by_text('Ничего не запланировано',exact=True).is_visible()
+    assert page.get_by_text('Открытых задач и заявок нет',exact=True).is_visible()
+    assert not errors, errors
+    page.close()
+
+def test_skeleton(browser, current, screenshots=None):
+    is_decorated = "getComputedStyle(document.querySelector('.c-money .c-wait'), '::before').content==='\"\"'"
+    for width in (320,390,1120):
+        page,errors=page_for(browser,current,'slow-core',width,reduce_motion='reduce')
+        income=tile(page,'Доход в месяц')
+        assert income.locator('.c-wait-text').text_content()=='Загрузка…'
+        assert not page.locator('#ceo.c-show-skeleton').count()
+        old_box=income.bounding_box()
+        page.wait_for_function("document.querySelector('#ceo').classList.contains('c-show-skeleton')",timeout=3200)
+        assert page.evaluate(is_decorated), 'only pending KPI draws placeholder'
+        assert page.evaluate("getComputedStyle(document.querySelector('.c-money .c-wait'),'::before').animationName==='none'")
+        assert income.bounding_box()['height']==old_box['height'], 'decor changes the reserved value height'
+        assert income.get_attribute('role') is None, 'duplicate live announcements'
+        if screenshots: page.screenshot(path=str(screenshots/f'pending-{width}.png'))
+        page.wait_for_function("fixture.coreReads >= 1",timeout=4500)
+        assert income.text_content().endswith('₽') and income.locator('.c-wait-text').count()==0
+        assert not page.locator('.c-money b:not(.c-wait)').first.evaluate("e=>getComputedStyle(e,'::before').content==='\"\"'")
+        if screenshots: page.screenshot(path=str(screenshots/f'core-ready-{width}.png'))
+        done(page)
+        assert not page.locator('.c-wait').count()
+        assert not errors,errors
+        page.close()
+
+    page,errors=page_for(browser,current,'fast',390)
+    done(page)
+    assert page.evaluate('fixture.skeletonShown')==0, 'fast data flashed a skeleton'
+    assert not page.locator('.c-wait').count()
+    assert not errors,errors
+    page.close()
+
+    page,errors=page_for(browser,current,'slow-core',320)
+    # The pending timer is not an entitlement to render after sign-out/role change.
+    page.evaluate("fixture.role.role='other'; localStorage.setItem('NOCOBASE_TOKEN','different'); window.dispatchEvent(new Event('focus'))")
+    page.get_by_text('Права изменились.',exact=False).wait_for(timeout=3000)
+    page.wait_for_timeout(170)
+    assert not page.locator('.c-wait,#ceo.c-show-skeleton').count()
+    assert not errors,errors
+    page.close()
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
+    parser.add_argument("--screenshots",type=Path)
     args=parser.parse_args()
     current=(ROOT/'src/ceo-dashboard.js').read_text()
     baseline=subprocess.check_output(['git','show',args.baseline_ref+':src/ceo-dashboard.js'],cwd=ROOT,text=True) if args.baseline_ref else None
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN','/usr/bin/chromium'),args=['--no-sandbox'])
         test(browser,current,baseline)
+        test_geometry(browser,current)
+        if args.screenshots: args.screenshots.mkdir(parents=True,exist_ok=True)
+        test_skeleton(browser,current,args.screenshots)
         results={}
         for label,source in [('baseline',baseline),('candidate',current)]:
             if source is None:continue

@@ -16,6 +16,74 @@ if (!window.__nbBellUnreadTimer) {
   }, 250);
 }
 
+// A single owner of our tab prefix. The regular bell gives the exact count;
+// the existing background list can only confirm whether something is unread.
+if (!window.crmTabNoticeTitle) {
+  (function () {
+    let scope, unread = 0, pageTitle, temporary, lastTitle, baseTitle;
+    function currentScope() {
+      if (!/^\/admin(?:\/|$)/.test(location.pathname) || /\/(?:signin|signup)(?:\/|$)/.test(location.pathname)) return null;
+      try { return localStorage.getItem('NOCOBASE_TOKEN'); } catch (e) { return null; }
+    }
+    function sync() {
+      const token = currentScope();
+      if (token !== scope) {
+        scope = token;
+        unread = 0;
+        pageTitle = temporary = null;
+      }
+      if (pageTitle && pageTitle.path !== location.pathname) pageTitle = null;
+      try {
+        const title = document.title;
+        if (typeof title !== 'string') return;
+        if (title !== lastTitle) baseTitle = title;
+        const base = (scope && pageTitle?.name) || baseTitle || '';
+        const prefix = unread === 'dot' ? '• ' : unread > 0 ? '(' + (unread > 99 ? '99+' : unread) + ') ' : '';
+        const next = scope && (temporary || (prefix && prefix + (base || 'КН CRM'))) || base;
+        if (title !== next) document.title = next;
+        lastTitle = next;
+      } catch (e) { /* hide only the tab badge if title writing is unavailable */ }
+    }
+    function sameRequest(token) {
+      sync();
+      return !!scope && token === scope;
+    }
+    window.crmTabNoticeTitle = {
+      sync: sync,
+      setCount: function (count, token) {
+        if (!sameRequest(token)) return;
+        if (Number.isSafeInteger(count) && count >= 0) unread = count;
+        else if (count === null) unread = 0;
+        else return;
+        sync();
+      },
+      setBackgroundHint: function (hasUnread, token) {
+        if (!document.hidden || !sameRequest(token) || typeof hasUnread !== 'boolean') return;
+        unread = hasUnread ? 'dot' : 0;
+        sync();
+      },
+      setMailTitle: function () {
+        sync();
+        if (!scope) return;
+        pageTitle = {path: location.pathname, name: 'Почта'};
+        sync();
+      },
+      setTemporary: function (text, token) {
+        if (!sameRequest(token)) return;
+        temporary = text || null;
+        sync();
+      }
+    };
+    window.addEventListener('storage', function (e) {
+      if (!e.key || e.key === 'NOCOBASE_TOKEN') sync();
+    });
+    window.addEventListener('popstate', sync);
+    window.addEventListener('pageshow', sync);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+  })();
+}
+
 async function messengerUnread(token, conversationId) {
   const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
   const response = await fetch(base + '/messenger/unread', {
@@ -43,6 +111,7 @@ if (!window.crmRefreshMenuBadges) {
     document.head.appendChild(style);
 
     function paint() {
+      window.crmTabNoticeTitle?.sync();
       document.querySelectorAll('.ant-menu-item, .ant-menu-submenu-title').forEach(function (item) {
         let badge = item.querySelector('.crm-menu-badge');
         const text = (item.innerText || '').trim();
@@ -84,6 +153,8 @@ if (!window.crmRefreshMenuBadges) {
         await Promise.all([
           messengerUnread(token).then(function (result) { counts['Мессенджер'] = result.count; }).catch(function () {}),
           get('myInAppMessages:list?filter[status]=unread&pageSize=200').then(function (result) {
+            const messages = result.data.messages;
+            if (Array.isArray(messages)) window.crmTabNoticeTitle?.setBackgroundHint(messages.length > 0, token);
             Object.keys(counts).forEach(function (key) { if (key !== 'Мессенджер') delete counts[key]; });
             result.data.messages.forEach(function (message) {
               const path = String(message.options?.url || '').match(/^\/admin\/[\w/-]+/)?.[0];
@@ -155,7 +226,11 @@ if (!window.crmRefreshNotificationPopups) {
       const response = await fetch('/api/' + path, body
         ? { headers: headers, method: 'POST', body: JSON.stringify(body) }
         : { headers: headers });
-      if (!response.ok) throw new Error('Notification request failed');
+      if (!response.ok) {
+        const error = new Error('Notification request failed');
+        error.status = response.status;
+        throw error;
+      }
       return response.status === 204 ? null : response.json();
     }
 
@@ -280,6 +355,7 @@ if (!window.crmRefreshNotificationPopups) {
     }
 
     async function refresh() {
+      window.crmTabNoticeTitle?.sync();
       if (busy || document.hidden) return;
       const nextToken = localStorage.getItem('NOCOBASE_TOKEN');
       if (token !== nextToken) {
@@ -294,6 +370,7 @@ if (!window.crmRefreshNotificationPopups) {
       }
       if (!token || !location.pathname.startsWith('/admin/')) { paintBell(); return; }
       busy = true;
+      const requestToken = token;
       try {
         if (!userId) userId = (await api('auth:check')).data.id;
         const since = cursor;
@@ -329,9 +406,17 @@ if (!window.crmRefreshNotificationPopups) {
         }
         if (localStorage.getItem('NOCOBASE_TOKEN') !== token) return;
         showNext();
-        unreadCount = (await api('myInAppMessages:count')).data.count;
+        const count = (await api('myInAppMessages:count')).data.count;
+        if (localStorage.getItem('NOCOBASE_TOKEN') !== requestToken || !location.pathname.startsWith('/admin/')) return;
+        if (Number.isSafeInteger(count) && count >= 0) {
+          unreadCount = count;
+          window.crmTabNoticeTitle?.setCount(count, requestToken);
+        }
         paintBell();
-      } catch (e) { /* следующий опрос повторит запрос */ }
+      } catch (e) {
+        if (e.status === 401 || e.status === 403) window.crmTabNoticeTitle?.setCount(null, requestToken);
+        /* следующий опрос повторит запрос */
+      }
       finally { busy = false; }
     }
 

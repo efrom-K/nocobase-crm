@@ -108,9 +108,17 @@ if (!window.__crmRtc) {
     play(); toneTimer = setInterval(play, kind === 'ring' ? 2200 : 4000);
   };
   const stopTone = function() { if (toneTimer) clearInterval(toneTimer); toneTimer = null; };
-  let titleTimer = null, titleWas = '';
-  const flashTitle = function(t) { stopFlash(); titleWas = document.title; let on = false; titleTimer = setInterval(function() { document.title = (on = !on) ? t : titleWas; }, 900); };
-  const stopFlash = function() { if (titleTimer) { clearInterval(titleTimer); titleTimer = null; document.title = titleWas || document.title; } };
+  let titleTimer = null, titleWas = '', titleBadge, titleToken;
+  const writeCallTitle = function(t) {
+    if (titleBadge) titleBadge.setTemporary(t, titleToken);
+    else document.title = t || titleWas || document.title;
+  };
+  const flashTitle = function(t) {
+    stopFlash(); titleWas = document.title; titleBadge = W.crmTabNoticeTitle; titleToken = tok();
+    let on = false;
+    titleTimer = setInterval(function() { writeCallTitle((on = !on) ? t : null); }, 900);
+  };
+  const stopFlash = function() { if (titleTimer) { clearInterval(titleTimer); titleTimer = null; writeCallTitle(null); } };
 
   // ---------- медиа ----------
   const androidAudio = function(route) {

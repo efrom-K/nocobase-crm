@@ -1,4 +1,5 @@
 // @include src/_crm-permissions.js
+// @include src/_crm-loading-shapes.js
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
@@ -507,6 +508,8 @@ if (!document.getElementById('cm-reg-look-style')) {
   const lst = document.createElement('style');
   lst.id = 'cm-reg-look-style';
   lst.textContent = `
+    .cm-table-loading-host { position:relative; }
+    .cm-table-loading-shape { position:absolute; z-index:1; top:42px; inset-inline:12px; pointer-events:none; max-height:160px; overflow:hidden; }
     .cm-reg-navigation { display:flex; flex-direction:column; gap:8px; }
     #registry-local-tabs { display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center; width:100%; padding:5px 6px; background:#f3f5f9; border:1px solid #dfe3ec; border-radius:8px; }
     #registry-local-tabs .registry-local-tab { display:inline-flex; align-items:center; cursor:pointer; margin:0; padding:6px 10px; border-radius:6px; color:#3a4256; white-space:nowrap; }
@@ -949,6 +952,31 @@ installPinInterceptor();
 window.__cmRefreshNotifRows = refreshNotifRows;
 const boundResources = new Map();
 let modelSetupTimer, postRenderTimer;
+let registryLoading;
+function clearRegistryTableLoading() {
+  if (!registryLoading) return;
+  clearTimeout(registryLoading.timeout);
+  registryLoading.host.classList.remove('cm-table-loading-host');
+  registryLoading.el.remove();
+  registryLoading = null;
+}
+function syncRegistryTableLoading() {
+  const uid = cmVisibleUid();
+  const host = uid ? document.querySelector('[data-uid="' + uid + '"]') : null;
+  const resource = uid ? colTable(uid)?.resource : null;
+  const realRow = host?.querySelector('.ant-table-tbody tr[data-row-key]');
+  if (!registryRuntime.current() || !host || !resource?.loading || realRow || typeof crmLoadingShape !== 'function') {
+    clearRegistryTableLoading(); return;
+  }
+  if (registryLoading?.host === host) return;
+  clearRegistryTableLoading();
+  const el = document.createElement('div');
+  el.className = 'cm-table-loading-shape';
+  el.innerHTML = crmLoadingShape('table', 'Загрузка договоров', false);
+  host.classList.add('cm-table-loading-host');
+  host.appendChild(el);
+  registryLoading = {host, el, timeout:setTimeout(clearRegistryTableLoading, 2500)};
+}
 function postModelPaint() {
   if (!registryRuntime.current()) return;
   registryRuntime.schedule('paint', paintRegistryRows);
@@ -967,6 +995,7 @@ function connectRegistryModels(delay, alreadyApplied) {
     if (previous?.resource.off) previous.resource.off('refresh', previous.refresh);
     const refresh = function() {
       if (cmVisibleUid() !== uid) return;
+      clearRegistryTableLoading();
       postModelPaint();
       registryRuntime.schedule('after-native', function() {
         if (cmVisibleUid() !== uid) return;
@@ -980,6 +1009,7 @@ function connectRegistryModels(delay, alreadyApplied) {
   psWrap();
   const ready = typeof alreadyApplied === 'boolean' ? alreadyApplied : applyVisibility(window.__activeRegistryTable, true);
   const hooked = installPinInterceptor();
+  syncRegistryTableLoading();
   postModelPaint();
   clearTimeout(modelSetupTimer);
   if ((missing || !ready || !hooked) && delay < 3200)
@@ -1007,6 +1037,7 @@ registryRuntime.cleanup(function() {
   clearInterval(periodsTimer);
   clearTimeout(modelSetupTimer);
   clearTimeout(postRenderTimer);
+  clearRegistryTableLoading();
   boundResources.forEach(function(item) { if (item.resource.off) item.resource.off('refresh', item.refresh); });
   boundResources.clear();
   psBindings.forEach(function(binding, resource) {

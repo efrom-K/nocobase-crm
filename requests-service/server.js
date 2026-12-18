@@ -29,6 +29,9 @@ const PAGE = '/admin/j3a32zo1jzo';
 const CTL_ROLE = 'requests_control';   // роль «Контроль заявок»: главный управляющий, операционный директор
 if (!NB_URL || !env.NB_SERVICE_USER || !env.NB_SERVICE_PASSWORD) { console.error('Нужны NB_URL, NB_SERVICE_USER, NB_SERVICE_PASSWORD'); process.exit(1); }
 
+const reviewCounterparty = require('./counterparty').createReview({
+  nbUrl:NB_URL, indexFile:'/app/counterparty/fns.sqlite'
+});
 const mobilePush = createMobilePush(env);
 let payments;
 function paymentStore() { return payments ||= createPayments(env.PAYMENTS_DB || '/app/knowledge/payments.sqlite'); }
@@ -587,6 +590,17 @@ http.createServer(async (req, res) => {
     }
     const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
+    if (p === '/registry/counterparty-review' && req.method === 'POST') {
+      limit('counterparty-review:' + user.id, 40, 60000);
+      try {
+        return send(res, 200, await reviewCounterparty({
+          token, role:req.headers['x-role'], body:await readJson(req, 1024)
+        }), origin);
+      } catch (error) {
+        if (error.status) throw new ApiError(error.status,error.message);
+        throw error;
+      }
+    }
     if (p === '/registry/requisites' && req.method === 'POST') {
       limit('registry-requisites:' + user.id, 60, 60000);
       const body = await readJson(req, 1024);
@@ -618,9 +632,9 @@ http.createServer(async (req, res) => {
       if (!upstream.ok) throw new ApiError(502, 'Поиск по ИНН недоступен');
       const suggestion = (await upstream.json()).suggestions?.[0];
       if (!suggestion?.data) return send(res, 200, null, origin);
-      const { type, kpp, ogrn, address, name, state, management } = suggestion.data;
+      const { inn, type, kpp, ogrn, address, name, state, management } = suggestion.data;
       return send(res, 200, { value: suggestion.value, data: {
-        type, kpp, ogrn, address: { value: address?.value, unrestricted_value: address?.unrestricted_value },
+        inn, type, kpp, ogrn, address: { value: address?.value, unrestricted_value: address?.unrestricted_value },
         name: { short_with_opf: name?.short_with_opf }, state: { status: state?.status, liquidation_date: state?.liquidation_date },
         management: { name: management?.name, post: management?.post }
       } }, origin);

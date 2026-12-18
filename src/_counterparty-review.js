@@ -1,105 +1,197 @@
-// Contract-bound UI. The host NocoBase block provides authToken, ctx, innValid and the shared registry lookup.
+// Contract-bound UI: reuse the existing INN lookup, without a second DaData request.
+const COUNTERPARTY_REVIEW_STYLE = `
+  .cm-counterparty-result { grid-column:1 / -1; width:100%; min-width:0; max-width:100%; box-sizing:border-box;
+    margin:3px 0 6px; color:#465269; overflow-wrap:anywhere; line-height:1.45; }
+  .cm-counterparty-result[hidden] { display:none !important; }
+  .cm-counterparty-result p { margin:0; }
+  .cm-counterparty-result p+p { margin-top:2px; }
+  .cm-counterparty-result .cm-review-heading { color:#1f2433; font-weight:600; }
+  .cm-counterparty-result .cm-review-positive { color:#1f693f; }
+  .cm-counterparty-result .cm-review-alert { color:#9c2534; }
+  .cm-counterparty-result .cm-review-caution { color:#785000; }
+  .cm-counterparty-result .cm-review-icon { margin-inline-end:5px; font-weight:600; }
+  .cm-counterparty-result a { color:#1c2d58; text-decoration:underline; text-underline-offset:2px; }
+  .cm-counterparty-result .cm-review-links { margin-top:5px; display:flex; flex-wrap:wrap; gap:4px 12px; }
+  .cm-counterparty-result .cm-review-links a { min-width:0; max-width:100%; }
+`;
 function wireCounterpartyReview(root, collection, id, rec) {
-  const parent = root.querySelector('#cm-body');
-  if (!parent || !Number.isSafeInteger(Number(id)) || Number(id) < 1) return;
   if (root.__counterpartyCleanup) root.__counterpartyCleanup();
-  const panel = document.createElement('details');
-  panel.className = 'cm-section cm-counterparty-review';
-  const summary = document.createElement('summary');
-  summary.textContent = 'Проверка контрагента';
-  summary.style.cssText = 'cursor:pointer;font-weight:600';
+  if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) return;
+  if (!document.getElementById('cm-counterparty-style')) {
+    const css = document.createElement('style'); css.id = 'cm-counterparty-style';
+    css.textContent = COUNTERPARTY_REVIEW_STYLE; document.head.appendChild(css);
+  }
   const result = document.createElement('div');
+  result.className='cm-bik-hint cm-counterparty-result';
+  result.setAttribute('role','status');
+  result.setAttribute('aria-label','Проверка контрагента по ИНН');
   result.setAttribute('aria-live','polite');
-  result.style.cssText='display:grid;gap:6px;margin-top:8px;overflow-wrap:anywhere;font-size:13px';
-  panel.append(summary,result);
-  parent.prepend(panel);
-  let number = String(rec.inn || ''), type = rec.tenant_type || '', serial = 0, timer;
-  let last = '', lastAuth = null, fetched = 0;
-  function line(text) { const e=document.createElement('div'); e.textContent=text; result.appendChild(e); }
+  result.setAttribute('aria-atomic','true');
+  result.hidden=true;
+  const boundToken=authToken(), boundRole=ctx.api.auth?.role || '';
+  let timer, pending, last, generation=0, anchor;
+  function line(text, tone) {
+    const e=document.createElement('p');
+    if(tone) e.className='cm-review-'+tone;
+    const glyph={positive:'✓',alert:'!',caution:'⚠'}[tone];
+    if(glyph) {
+      const icon=document.createElement('span'); icon.className='cm-review-icon';
+      icon.setAttribute('aria-hidden','true'); icon.textContent=glyph; e.appendChild(icon);
+    }
+    e.appendChild(document.createTextNode(text)); result.appendChild(e);
+  }
   function link(label,url) {
     const a=document.createElement('a'); a.href=url; a.textContent=label; a.target='_blank';
     a.rel='noopener noreferrer'; a.referrerPolicy='no-referrer'; return a;
   }
-  function show(report, party, key) {
+  function displayDate(iso) { return String(iso || '').slice(0,10).split('-').reverse().join('.'); }
+  function displayMoney(amount) {
+    return String(amount).replace(/\B(?=(\d{3})+\.)/g,'\u202f').replace('.',',')+' ₽';
+  }
+  function companyOgrn(raw) {
+    const n=String(raw || '').replace(/[\s-]/g,'');
+    if (!/^[0-9]{13}$/.test(n) || /^0+$/.test(n)) return '';
+    return Number(n.slice(0,12)) % 11 % 10 === Number(n[12]) ? n : '';
+  }
+  function show(report, party, entry, number, enteredOgrn) {
     result.replaceChildren();
-    line('ИНН ' + number + (report.saved ? '' : ' · значение в форме; договор не изменён'));
+    line('Проверка контрагента'+(report.saved ? '' : ' · ИНН из формы'),'heading');
+    const key=entry.type;
+    const p=party && party.found && party.inn===number && party.values?.tenant_type===key;
+    if (p) {
+      const labels={ACTIVE:'действует',LIQUIDATING:'ликвидируется',LIQUIDATED:'ликвидирована',
+        BANKRUPT:'банкротство по статусу ЕГРЮЛ',REORGANIZING:'реорганизуется'};
+      const tone=party.status==='ACTIVE' ? 'positive' :
+        ['LIQUIDATING','LIQUIDATED','BANKRUPT'].includes(party.status) ? 'alert' : 'caution';
+      line('Регистрация: '+(party.name || 'без названия')+' · '+(labels[party.status] || 'статус не указан')
+        +'. DaData, получено '+displayDate(party.checkedAt)+'.',tone);
+      const entered=key==='Юрлицо' && companyOgrn(enteredOgrn), registered=key==='Юрлицо' && companyOgrn(party.values.ogrn);
+      if(entered && registered && entered!==registered)
+        line('ОГРН в карточке не совпадает с ОГРН из ЕГРЮЛ по этому ИНН. Сверьте реквизиты.','caution');
+    } else if (party==='waiting') line('DaData: регистрационный статус проверяется…');
+    else if (party && party.found===false) line('DaData: запись не найдена. Регистрационный статус не подтверждён.','caution');
+    else line('DaData: регистрационный статус недоступен.','caution');
+
     const f=report.fns;
-    if (f.status==='unavailable') line('ФНС: снимок не загружен или недоступен. Долг не проверен.');
-    if (f.status==='not_applicable') line('ФНС: набор задолженности охватывает юрлица, не ИП.');
+    if (f.status==='unavailable') line('ФНС: снимок недоступен. Задолженность не проверена.','caution');
+    if (f.status==='not_applicable') line('ФНС: этот набор задолженности только для юрлиц, не для ИП.');
     if (f.status==='record' || f.status==='not_listed') {
-      line(f.status==='record' ? 'ФНС: на '+f.asOf+' опубликовано '+String(f.amount).replace('.',',')+' ₽ задолженности.' :
-        'ФНС: на '+f.asOf+' строки по этому ИНН в наборе нет. Это не означает отсутствия долгов.');
-      line('Опубликовано: '+f.published+'. Последующие платежи могли не попасть в снимок.');
-      if (f.stale) line('Снимок старше 120 дней — перепроверьте перед подписанием.');
+      const exists=f.status==='record', positiveAmount=exists && /[1-9]/.test(String(f.amount));
+      line('ФНС · на '+displayDate(f.asOf)+': '+(exists ? 'опубликована сумма задолженности '+displayMoney(f.amount)+'.'
+        : 'строки по этому ИНН нет. Это не означает отсутствия долгов.'),positiveAmount && !f.stale ? 'alert' : 'caution');
+      line('Опубликовано '+displayDate(f.published)+'.');
+      if (f.stale) line('Снимок старше 120 дней. Используйте более свежие сведения перед подписанием.','caution');
     }
-    const s = party && party.found && party.values && party.values.tenant_type===key;
-    if (s) {
-      const flags = {ACTIVE:'действует',LIQUIDATING:'ликвидируется',LIQUIDATED:'ликвидирована',BANKRUPT:'в реестре указан статус банкротства',REORGANIZING:'реорганизуется'};
-      line('DaData · ЕГРЮЛ/ЕГРИП: '+(party.name || 'без названия')+'; '+(flags[party.status] || 'статус не указан')+'. Получено из справочника: '+String(party.checkedAt).slice(0,10)+'.');
-    } else if (party==='waiting') line('DaData: ждём ответа справочника…');
-    else if (party && party.found===false) line('DaData: запись не найдена. Это не юридическое заключение.');
-    else line('DaData: нет доступной сверки реквизитов. Статус не подтверждён.');
-    const refs = document.createElement('div');
+    const refs=document.createElement('div'); refs.className='cm-review-links';
     [
-      ['ФНС: набор данных','https://www.nalog.gov.ru/rn77/opendata/7707329152-debtam/'],
+      ['Выгрузка ФНС','https://www.nalog.gov.ru/rn77/opendata/7707329152-debtam/'],
       ['Прозрачный бизнес','https://pb.nalog.ru/'],['Исполнительные производства','https://fssp.gov.ru/iss/ip'],
       ['Банкротство','https://bankrot.fedresurs.ru/'],['Арбитражные дела','https://kad.arbitr.ru/'],
-      ['DaData: сведения','https://dadata.ru/api/find-party/']
-    ].forEach(function(ref,i){ if(i) refs.appendChild(document.createTextNode(' · ')); refs.appendChild(link(ref[0],ref[1])); });
+      ['DaData','https://dadata.ru/api/find-party/']
+    ].forEach(function(ref){refs.appendChild(link(ref[0],ref[1]));});
     result.appendChild(refs);
-    line('Ссылки для ручной проверки. Решение принимает сотрудник; договор не блокируется.');
   }
-  function schedule() {
-    clearTimeout(timer);
-    const mine=++serial;
-    const validType=type || (number.length===10 ? 'Юрлицо' : '');
-    if (!/^(?:[0-9]{10}|[0-9]{12})$/.test(number) || !innValid(number) || /^0+$/.test(number) ||
-        (number.length===10 ? validType!=='Юрлицо' : validType!=='ИП')) {
-      last=''; result.textContent='Укажите корректный ИНН юрлица или выберите тип «ИП». Частных лиц не проверяем.'; return;
+  function current() {
+    // Visibility checks have no layout read: card edit/view and stage collapses use explicit display.
+    function visible(el) {
+      for (let p=el;p && p!==root;p=p.parentElement) if(p.hidden || p.style.display==='none') return false;
+      return true;
     }
-    const role=ctx.api.auth && ctx.api.auth.role || '';
-    const auth=authToken();
-    const cacheKey=[number, validType, role].join(':');
-    if (auth===lastAuth && last===cacheKey && Date.now()-fetched<60000) return;
-    last=''; result.textContent='Проверяем источники…';
+    const edit=Array.from(root.querySelectorAll('[data-field="inn"]')).find(visible);
+    if (edit) {
+      const form=edit.closest('.cm-stage-form,[data-active-form]') || edit.parentElement;
+      const section=edit.closest('.cm-section');
+      const group=section && form.contains(section) ? section : form; // quick form nests the counterparty section
+      const typeEl=group.querySelector('[data-field="tenant_type"]') || form.querySelector('[data-field="tenant_type"]');
+      return {group:group, before:group.querySelector('.cm-stage-edit-actions'),
+        number:String(edit.value || '').trim(), type:typeEl ? typeEl.value : rec.tenant_type,
+        ogrn:group.querySelector('[data-field="ogrn"]')?.value};
+    }
+    const view=Array.from(root.querySelectorAll('[data-inn-ro]')).find(visible);
+    if (!view) return null;
+    const group=view.closest('.cm-grid') || view.closest('.cm-row');
+    return {group:group, before:null, number:view.getAttribute('data-inn-ro'),
+      type:view.getAttribute('data-inn-review-type') ?? rec.tenant_type,
+      ogrn:group?.querySelector('[data-review-ogrn]')?.getAttribute('data-review-ogrn')};
+  }
+  function eligible(c) {
+    if (!c?.group || !/^(?:[0-9]{10}|[0-9]{12})$/.test(c.number) || /^0+$/.test(c.number) || !innValid(c.number)) return false;
+    const type=c.type || (c.number.length===10 ? 'Юрлицо' : '');
+    if (c.number.length===10 ? type!=='Юрлицо' : type!=='ИП') return false;
+    return {type:type, key:c.number+':'+type};
+  }
+  function live() {
+    return root.isConnected && !root.__cmClosing && (!root.__cmCardLive || root.__cmCardLive()) && authToken()===boundToken && (ctx.api.auth?.role || '')===boundRole;
+  }
+  function cancel() {
+    generation++; clearTimeout(timer);
+    if(pending?.controller) pending.controller.abort();
+    pending=null;
+  }
+  function refresh() {
+    const c=live() && current(), entry=eligible(c);
+    if (!entry || !boundToken) {
+      cancel(); result.hidden=true; result.replaceChildren(); anchor=null; return;
+    }
+    if (c.group!==anchor || !result.isConnected) {
+      c.group.insertBefore(result,c.before); anchor=c.group;
+    }
+    result.hidden=false;
+    if (pending?.key===entry.key) return;
+    if (last?.key===entry.key && Date.now()-last.at<60000) {
+      if(pending) cancel();
+      show(last.report,last.party,entry,c.number,c.ogrn); return;
+    }
+    cancel();
+    // Immediately replace facts for the old INN; wait for stable input before requesting anything.
+    result.replaceChildren(); line('Проверяем сведения по ИНН…');
+    const my=generation, request={key:entry.key};
+    pending=request;
+    function same() { return my===generation && live() && eligible(current())?.key===entry.key; }
     timer=setTimeout(async function(){
-      const same=()=>mine===serial && panel.isConnected && panel.open && role===(ctx.api.auth && ctx.api.auth.role || '') && auth===authToken();
-      if (!same()) return;
+      if (!same()) { if(pending===request) { cancel(); result.hidden=true; result.replaceChildren(); } return; }
       try {
-        const headers={Authorization:'Bearer '+auth,'Content-Type':'application/json'};
-        if(role) headers['X-Role']=role;
-        const rsp=await fetch('/rqsvc/registry/counterparty-review',{method:'POST',headers:headers,
-          body:JSON.stringify({collection:collection,id:Number(id),inn:number,partyType:validType})});
+        const headers={Authorization:'Bearer '+boundToken,'Content-Type':'application/json'};
+        if(boundRole) headers['X-Role']=boundRole;
+        const opts={method:'POST',headers:headers, body:JSON.stringify({collection:collection,id:Number(id),inn:c.number,partyType:entry.type})};
+        try {
+          if(typeof AbortController==='function') { request.controller=new AbortController(); opts.signal=request.controller.signal; }
+        } catch { /* some NocoBase blocks do not expose this browser constructor */ }
+        const rsp=await fetch('/rqsvc/registry/counterparty-review',opts);
         if (!same()) return;
-        if(!rsp.ok) throw new Error(rsp.status===401 || rsp.status===403 ? 'Нет доступа к проверке для этой карточки.' : 'Проверка временно недоступна.');
-        const report=await rsp.json();
-        // Reuse the standard requisites result; opening this panel sends no extra DaData requests.
-        if (!same()) return;
-        const pending=existingPartyLookup(number);
-        show(report,pending?'waiting':null,validType);
-        if (pending) {
-          const party=await Promise.resolve(pending).catch(function(){return null;});
-          if (!same()) return;
-          show(report,party,validType);
+        if(!rsp.ok) {
+          result.replaceChildren();
+          line(rsp.status===401 || rsp.status===403 ? 'Нет доступа к проверке для этой карточки.' : 'Проверка временно недоступна.','caution');
+          return;
         }
-        last=cacheKey; lastAuth=auth; fetched=Date.now();
+        const report=await rsp.json();
+        if (!same()) return;
+        const existing=existingPartyLookup(c.number);
+        if(existing) show(report,'waiting',entry,c.number,current()?.ogrn);
+        const party=existing ? await Promise.resolve(existing).catch(function(){return null;}) : null;
+        if (!same()) return;
+        last={key:entry.key, report:report, party:party, at:Date.now()};
+        show(report,party,entry,c.number,current()?.ogrn);
       } catch (e) {
-        if(same()) result.textContent=(e.message==='Нет доступа к проверке для этой карточки.' ? e.message : 'Проверка временно недоступна.')+' Карточку можно сохранить.';
+        if(same()) { result.replaceChildren(); line('Проверка временно недоступна.','caution'); }
+      } finally {
+        if(pending===request) {
+          pending=null;
+          if(!same()) { result.hidden=true; result.replaceChildren(); }
+        }
       }
     },350);
   }
   function changed(e) {
     const f=e.target && e.target.getAttribute('data-field');
-    if(f!=='inn' && f!=='tenant_type')return;
-    if(f==='inn') number=String(e.target.value || '').trim();
-    if(f==='tenant_type') type=String(e.target.value || '');
-    const scope=e.target.closest('.cm-stage-form,[data-active-form]');
-    const other=scope && scope.querySelector('[data-field="'+(f==='inn'?'tenant_type':'inn')+'"]');
-    if(other) {if(f==='inn') type=other.value;else number=String(other.value || '').trim();}
-    last=''; panel.open=true; schedule();
+    if(f==='inn' || f==='tenant_type' || f==='ogrn') refresh();
   }
-  panel.addEventListener('toggle',function(){if(panel.open) schedule(); else {clearTimeout(timer);serial++;}});
   root.addEventListener('input',changed);
   root.addEventListener('change',changed);
-  root.__counterpartyCleanup=function(){clearTimeout(timer);serial++;root.removeEventListener('input',changed);root.removeEventListener('change',changed);panel.remove();};
+  root.__counterpartyRefresh=refresh;
+  root.__counterpartyCleanup=function(){
+    cancel(); root.removeEventListener('input',changed); root.removeEventListener('change',changed);
+    result.remove(); delete root.__counterpartyCleanup; delete root.__counterpartyRefresh;
+  };
+  refresh();
 }

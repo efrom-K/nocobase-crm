@@ -473,6 +473,7 @@ function closeContractModal() {
   const root = document.getElementById('contract-modal-root');
   if (!root) return;
   root.__cmClosing = true;
+  root.__counterpartyCleanup?.();
   if (cmLatestCard === root) cmLatestCard = null;
   root.classList.remove('cm-open');
   setTimeout(function() { if (root && root.parentNode) root.remove(); }, 220);
@@ -1960,6 +1961,7 @@ function renderAllActiveReadonly(root, r) {
       : '<div class="cm-grid">' + partyFields(block.fields, r).map(function(f) { return row(f.label, readonlyFieldValue(f, r), f.full); }).join('') + '</div>';
   });
   paintInnStatus(root, r);
+  root.__counterpartyRefresh?.();
 }
 // подсказки под полями АП/ЭС: «По ставке × площади = … — подставить»
 function wireDerivedHints(root) {
@@ -2695,10 +2697,31 @@ const PARTY_STATUS = { LIQUIDATING: 'ликвидируется', LIQUIDATED: '�
 function tenantTypeShowsRegistryStatus(type, registryType) {
   return !type || ((type === 'ИП' || type === 'Юрлицо') && (!registryType || type === registryType));
 }
-window.__cmPartyCache = window.__cmPartyCache || {};
-// { found:false } | { found:true, values:{…поля договора}, status, statusText, name } ; null — DaData недоступна
-async function lookupParty(inn) {
-  if (window.__cmPartyCache[inn]) return window.__cmPartyCache[inn];
+// Keep only recent observations for the active identity/role. An in-flight lookup is shared between
+// the existing requisite hint/badge and the fact panel. The panel cannot trigger an external lookup.
+const partyStore = {context:'', entries:new Map()};
+function partyEntries() {
+  const identity=String(authToken() || '')+'|'+String(ctx.api.auth && ctx.api.auth.role || '');
+  if (partyStore.context!==identity) { partyStore.context=identity;partyStore.entries=new Map(); }
+  return partyStore.entries;
+}
+function existingPartyLookup(inn) {
+  const current=partyEntries().get(inn);
+  return current && current.until>Date.now() ? current.promise : null;
+}
+function lookupParty(inn) {
+  const current=existingPartyLookup(inn);
+  if(current) return current;
+  const entries=partyEntries();
+  const promise=fetchParty(inn).then(function(value){
+    if (!value && entries.get(inn)?.promise===promise) entries.delete(inn);
+    return value;
+  });
+  if(entries.size>=200)entries.delete(entries.keys().next().value);
+  entries.set(inn,{until:Date.now()+3600000,promise:promise});
+  return promise;
+}
+async function fetchParty(inn) {
   let sug;
   try { sug = await registryRequisite('inn', inn); }
   catch (e) { return null; }
@@ -2710,14 +2733,14 @@ async function lookupParty(inn) {
     const liq = d.state && d.state.liquidation_date ? fromISODateDisplay(dateToIso(new Date(d.state.liquidation_date))) : '';
     const mgmtName = (d.management && d.management.name) || '';
     const mgmtPost = d.management && d.management.post ? d.management.post.charAt(0) + d.management.post.slice(1).toLowerCase() : '';
-    out = { found: true, name: sug.value, status: st, statusText: PARTY_STATUS[st] ? PARTY_STATUS[st] + (st === 'LIQUIDATED' && liq ? ' ' + liq : '') : '',
+    out = { found: true, inn: String(d.inn || ''), name: sug.value, status: st, statusText: PARTY_STATUS[st] ? PARTY_STATUS[st] + (st === 'LIQUIDATED' && liq ? ' ' + liq : '') : '',
       values: d.type === 'INDIVIDUAL'
         ? { tenant_type: 'ИП', tenant_name: sug.value || '', ogrn: d.ogrn || '',
             legal_address: (d.address && (d.address.unrestricted_value || d.address.value)) || '' }
         : { tenant_type: 'Юрлицо', tenant_name: (d.name && d.name.short_with_opf) || sug.value || '', kpp: d.kpp || '', ogrn: d.ogrn || '',
             legal_address: (d.address && (d.address.unrestricted_value || d.address.value)) || '', director_post: mgmtPost, director: mgmtName } };
   }
-  window.__cmPartyCache[inn] = out;
+  out.checkedAt = new Date().toISOString();
   return out;
 }
 // самозанятый ли (плательщик НПД) — открытый сервис ФНС; лимит у них ~2 запроса в минуту, поэтому кэш по ИНН
@@ -2735,7 +2758,9 @@ async function lookupNpd(inn) {
   } catch (e) { return null; }
 }
 function partyStatusBadge(p) {
-  return p && p.statusText ? '<span class="cm-sched-badge" style="color:#c23b3b;background:#f9e6e6;border-color:#e7b9b9;">⚠ ' + escRaw(p.statusText) + '</span>' : '';
+  if (!p || !p.statusText) return '';
+  const style = p.status === 'REORGANIZING' ? 'color:#785000;background:#f6eedb;border-color:#e8d3a6;' : 'color:#9c2534;background:#f9e6e6;border-color:#e7b9b9;';
+  return '<span class="cm-sched-badge" style="' + style + '">⚠ ' + escRaw(p.statusText) + '</span>';
 }
 function attachInnLookup(el) {
   if (el.__cmInnLookup) return;
@@ -2830,8 +2855,8 @@ function attachInnLookup(el) {
       const root = el.closest('#contract-modal-root');
       return !(root && root.__cmActiveRec && root.__cmActiveRec[n] === val[n]);
     });
-    hint.style.color = '#2f7d4f';
-    hint.innerHTML = '✓ ' + escRaw(p.name) + partyStatusBadge(p)
+    hint.style.color = p.status === 'ACTIVE' ? '#1f693f' : '#465269';
+    hint.innerHTML = (p.status === 'ACTIVE' ? '✓ ' : '') + escRaw(p.name) + partyStatusBadge(p)
       + '<div style="color:#5b6478;margin-top:2px;">' + escRaw([val.kpp && 'КПП ' + val.kpp, val.ogrn && (val.tenant_type === 'ИП' ? 'ОГРНИП ' : 'ОГРН ') + val.ogrn, val.legal_address, [val.director_post, val.director].filter(Boolean).join(' ')].filter(Boolean).join(' · ')) + '</div>'
       + (differs ? link('Подставить реквизиты', 'cm-party-apply') : '');
     const a = hint.querySelector('.cm-party-apply');
@@ -2846,6 +2871,8 @@ function attachInnLookup(el) {
   el.addEventListener('input', run);
   if (el.value) run();
 }
+// @include src/_counterparty-review.js
+
 // метка «ликвидирована / банкротство» у ИНН в режиме просмотра карточки
 async function paintInnStatus(root, rec) {
   const cells = root.querySelectorAll('[data-inn-ro]');
@@ -3455,6 +3482,7 @@ async function openCompletedContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = html;
+    wireCounterpartyReview(overlay, 'completed_contracts', id, r);
     wireContractPdf(overlay, 'completed_contracts', id, pending ? 'Закрытие документов' : 'Договор в архиве');
     cmSidePanel(overlay, '[data-closing-list]', function() {
       return wireClosingDocuments(overlay, id, r, currentUser, canCloseDocs);
@@ -3597,6 +3625,7 @@ async function openContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = html;
+    wireCounterpartyReview(overlay, 'rental_contracts', id, r);
     wireContractPdf(overlay, 'rental_contracts', id, 'Активный договор');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-active', 'active', id, currentUser, canEditActiveBlocks(currentUser), r);
@@ -3823,7 +3852,9 @@ function readonlyFieldValue(f, r) {
     return money(t === null ? v : t);
   }
   if (VALUE_LABELS[f.name] && v) return esc(valueLabel(f.name, v));
-  if (f.name === 'inn' && v) return '<span data-inn-ro="' + escAttr(String(v).replace(/\D/g, '')) + '">' + esc(v) + '</span>';
+  if (f.name === 'inn' && v) return '<span data-inn-ro="' + escAttr(String(v).replace(/\D/g, ''))
+    + '" data-inn-review-type="' + escAttr(r.tenant_type || '') + '">' + esc(v) + '</span>';
+  if (f.name === 'ogrn' && v && r.tenant_type === 'Юрлицо') return '<span data-review-ogrn="' + escAttr(v) + '">' + esc(v) + '</span>';
   if (f.type === 'money') return money(v);
   if (f.type === 'status') return statusPill(f.name, v);
   if (f.type === 'url') return linkHtml(v);
@@ -4194,6 +4225,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
       form.style.display = 'block';
       btn.style.display = 'none';
       wireGenericFieldMasks(form);
+      root.__counterpartyRefresh?.();
       if (key === 'status') {
         // статус от системы показываем как «Автоматически», причину — только у ручного статуса (иначе в поле остаётся автоматическая)
         const sel = form.querySelector('[data-field="contract_status"]'), rs = form.querySelector('[data-field="status_reason"]');
@@ -4215,6 +4247,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
       form.style.display = 'none';
       readonly.style.display = '';
       if (toggleBtn) toggleBtn.style.display = '';
+      root.__counterpartyRefresh?.();
     });
   });
 
@@ -4248,12 +4281,12 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
       btn.disabled = true;
       if (statusEl) statusEl.textContent = 'Сохранение…';
       try {
-        if (!Object.keys(values).length) { form.style.display = 'none'; readonly.style.display = ''; if (toggleBtn) toggleBtn.style.display = ''; if (statusEl) statusEl.textContent = ''; btn.disabled = false; return; }
+        if (!Object.keys(values).length) { form.style.display = 'none'; readonly.style.display = ''; if (toggleBtn) toggleBtn.style.display = ''; if (statusEl) statusEl.textContent = ''; btn.disabled = false; root.__counterpartyRefresh?.(); return; }
         if (key === 'status') {
           // «Автоматически» при автоматическом статусе — ничего не меняли
           if (hasKey(values, 'contract_status') && !values.contract_status && !r.status_manual) delete values.contract_status;
           if (hasKey(values, 'status_reason') && !r.status_manual && !values.status_reason) delete values.status_reason;
-          if (!Object.keys(values).length) { form.style.display = 'none'; readonly.style.display = ''; if (toggleBtn) toggleBtn.style.display = ''; if (statusEl) statusEl.textContent = ''; btn.disabled = false; return; }
+          if (!Object.keys(values).length) { form.style.display = 'none'; readonly.style.display = ''; if (toggleBtn) toggleBtn.style.display = ''; if (statusEl) statusEl.textContent = ''; btn.disabled = false; root.__counterpartyRefresh?.(); return; }
         }
         const becameProblem = values.contract_status === '1_problem' && r.contract_status !== '1_problem';
         if (key === 'status') {
@@ -4286,6 +4319,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
         readonly.style.display = '';
         if (toggleBtn) toggleBtn.style.display = '';
         if (statusEl) statusEl.textContent = '';
+        root.__counterpartyRefresh?.();
         cmToast('Сохранено');
       } catch (e) {
         if (statusEl) statusEl.textContent = 'Не удалось сохранить';
@@ -4432,6 +4466,7 @@ function wireStageCollapseToggles(root) {
       const collapsed = content.style.display === 'none';
       content.style.display = collapsed ? 'block' : 'none';
       btn.textContent = collapsed ? '▾' : '▸';
+      root.__counterpartyRefresh?.();
     });
   });
 }
@@ -4453,6 +4488,7 @@ function wireStageEditToggles(root, id) {
       btn.style.display = 'none';
       wireAutoSave(root, id, Number(i), 'cm-save-status-' + i);
       wireFieldMasks(root, Number(i));
+      root.__counterpartyRefresh?.();
     });
   });
 
@@ -4474,6 +4510,8 @@ function wireStageEditToggles(root, id) {
       form.style.display = 'none';
       const editBtn = root.querySelector('[data-stage-edit-toggle="' + i + '"]');
       if (editBtn) editBtn.style.display = '';
+      paintInnStatus(root, r2);
+      root.__counterpartyRefresh?.();
     });
   });
 
@@ -5086,6 +5124,7 @@ function closeFormingModal(immediate) {
   const root = document.getElementById('forming-modal-root');
   if (!root) return;
   root.__cmClosing = true;
+  root.__counterpartyCleanup?.();
   if (cmLatestCard === root) cmLatestCard = null;
   const flushes = [];
   root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
@@ -5158,6 +5197,7 @@ function closeDraftModal(immediate) {
   const root = document.getElementById('draft-modal-root');
   if (!root) return;
   root.__cmClosing = true;
+  root.__counterpartyCleanup?.();
   if (cmLatestCard === root) cmLatestCard = null;
   const flushes = [];
   root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
@@ -5244,6 +5284,7 @@ function restoreDraftForm(root, snap) {
   if (f) { f.focus({ preventScroll: true }); if (snap.sel) { try { f.setSelectionRange(snap.sel[0], snap.sel[1]); } catch (e) { /* select/date */ } } }
   // то, что успели ввести, пока создавалась запись, — сохранить уже в созданный черновик
   if (changed) root.querySelectorAll('.cm-stage-form').forEach(function(fm) { if (fm.__cmFlush) fm.__cmFlush(); });
+  if (changed) root.__counterpartyRefresh?.();
 }
 
 async function advanceDraftStage(id, root) {
@@ -5428,6 +5469,7 @@ async function openDraftModal(id, isQuickHint) {
     overlay.__cmContractId = realId;
     body.style.color = '';
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
+    wireCounterpartyReview(overlay, 'draft_contracts', realId, r);
     wireContractPdf(overlay, 'draft_contracts', realId, 'Черновик договора');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-forming', 'draft', realId, currentUser, canEditActiveBlocks(currentUser), r);
@@ -5899,6 +5941,7 @@ async function openFormingContractModal(id) {
 
     body.style.color = '';
     body.innerHTML = r.is_quick ? renderQuickFormingBody(r, currentUser) : renderFormingBody(r, currentUser);
+    wireCounterpartyReview(overlay, 'forming_contracts', id, r);
     wireContractPdf(overlay, 'forming_contracts', id, 'Договор в оформлении');
     paintInnStatus(overlay, r);
     cmLoadCardPanels(overlay, 'cm-forming', 'forming', id, currentUser, canEditActiveBlocks(currentUser), r);

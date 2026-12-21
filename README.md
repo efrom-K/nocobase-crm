@@ -138,4 +138,4 @@ Keep production data, database dumps, account details, and .env files out of the
 
 **Public for viewing.** The current repository does not grant an open-source license for the original CRM. To use or deploy it, request written permission from [efrom-K](https://github.com/efrom-K), subject to the exceptions in [LICENSE](LICENSE).
 
-Previously granted [MIT permissions](https://github.com/efrom-K/nocobase-crm/blob/41abbccbf6ffed6a6792e8981151784eefffcbd7/LICENSE) are unchanged. NocoBase and other third-party components keep their own licenses.
+Previously granted [MIT permissions](docs/historical-mit-notice.txt) are unchanged. NocoBase and other third-party components keep their own licenses.

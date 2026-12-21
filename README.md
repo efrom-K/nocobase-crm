@@ -7,7 +7,7 @@
   <a href="docker-compose.yml"><img alt="PostgreSQL 14" src="https://img.shields.io/badge/PostgreSQL-14-356390?style=flat-square&amp;logo=postgresql&amp;logoColor=white"></a>
   <a href="#local-sandbox"><img alt="Docker Compose" src="https://img.shields.io/badge/Runtime-Docker%20Compose-245C87?style=flat-square&amp;logo=docker&amp;logoColor=white"></a>
   <a href="#at-a-glance"><img alt="Russian-language UI" src="https://img.shields.io/badge/UI-Russian-475569?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-38634D?style=flat-square"></a>
+  <a href="LICENSE"><img alt="All rights reserved" src="https://img.shields.io/badge/License-All%20Rights%20Reserved-74492F?style=flat-square"></a>
 </p>
 
 <p align="center"><a href="#at-a-glance">Features</a> · <a href="#contract-workflow">Workflow</a> · <a href="#local-sandbox">Local sandbox</a> · <a href="#repository-guide">Repository guide</a></p>
@@ -38,6 +38,8 @@ flowchart LR
 Files, addenda, contacts, and discussion stay with the contract as it moves through the workflow. For urgent contracts, the expedited path publishes an active lease from its draft rather than sending it through the normal approval sequence.
 
 ## Local sandbox
+
+These instructions are for authorized operators. See [License](LICENSE) before running the CRM.
 
 Use Docker with the Compose plugin. For a local evaluation, bind the published app port to loopback rather than exposing it on your network.
 
@@ -80,5 +82,7 @@ Keep keys, real tenant records, database dumps, and production configuration out
 
 ## License
 
-[MIT](LICENSE) · Built by [efrom-K](https://github.com/efrom-K).
+**Public for viewing.** The current repository does not grant an open-source license for the original CRM. To use or deploy it, request written permission from [efrom-K](https://github.com/efrom-K), subject to the exceptions in [LICENSE](LICENSE).
+
+Previously granted [MIT permissions](https://github.com/efrom-K/nocobase-crm/blob/41abbccbf6ffed6a6792e8981151784eefffcbd7/LICENSE) are unchanged. NocoBase and other third-party components keep their own licenses.
 

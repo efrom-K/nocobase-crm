@@ -1,21 +1,7 @@
-MIT License
+Copyright (c) 2026 efrom-K. All rights reserved.
 
-Copyright (c) 2026 efrom-K
+This repository is public for viewing. No license to use, deploy, reproduce, modify, distribute, or sell the original CRM material in this repository is granted by this notice. Except as allowed by applicable law or the GitHub Terms of Service, these activities require prior written permission from the applicable rights holder. For permission to use original CRM material owned by efrom-K, contact efrom-K at https://github.com/efrom-K.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This notice does not revoke permissions previously granted under the MIT License for material already made available under that license. The previous MIT notice is preserved at https://github.com/efrom-K/nocobase-crm/blob/41abbccbf6ffed6a6792e8981151784eefffcbd7/LICENSE.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+NocoBase and other third-party materials remain subject to their own license terms and notices. This notice does not supersede those terms or claim rights over those materials.

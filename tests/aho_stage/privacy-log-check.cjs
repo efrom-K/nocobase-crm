@@ -2,7 +2,7 @@
 // On the isolated acceptance container, pipe "docker logs" on stdin. Never print log payloads.
 const fs=require('node:fs'),path=require('node:path');
 if(process.env.DB_DATABASE!=='aho_fixture'||process.env.DB_HOST!=='pg')throw Error('Use isolated fixture only');
-const markers=[...JSON.parse(fs.readFileSync('/tmp/poa-synthetic-markers','utf8')),'Синтетические данные'];
+const markers=[...JSON.parse(fs.readFileSync('/tmp/poa-synthetic-markers','utf8')),'Синтетические данные','QA-DIFFERENT-NOT-SELECTED','QA-POSITION-CANARY','QA-NO-ADDRESS-PASS-CANARY','QA-REG-ADDRESS-SELECTED','QA-REG-ADDRESS-OTHER','QA-REG-ADDRESS-NO-POSITION'];
 if(fs.existsSync('/tmp/poa-private-canary'))markers.push(fs.readFileSync('/tmp/poa-private-canary','utf8').trim());
 let leaks=0, protectedEvents=0, control=false,files=0;
 function inspect(data){

@@ -17,7 +17,7 @@ BEGIN
    RAISE EXCEPTION 'Generated document fields cannot be changed';
  END IF;
  IF EXISTS(SELECT 1 FROM kn_poa_documents WHERE registry_id=OLD.id) AND NEW.status IS DISTINCT FROM OLD.status
-   AND (OLD.status IS DISTINCT FROM 'active' OR NEW.status IS DISTINCT FROM 'revoked' OR
+   AND (coalesce(OLD.status,'') NOT IN ('active','awaiting_signature','draft_incomplete') OR NEW.status IS DISTINCT FROM 'revoked' OR
         current_setting('kn_poa.revoke_id',true) IS DISTINCT FROM OLD.id::text) THEN
    RAISE EXCEPTION 'Cannot reactivate a revoked document';
  END IF;

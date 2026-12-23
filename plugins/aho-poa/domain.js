@@ -14,7 +14,7 @@ function msk(value){
  return date.toISOString();
 }
 const fmt = value => value.slice(8,10)+'.'+value.slice(5,7)+'.'+value.slice(0,4)+' '+value.slice(11,16)+' МСК';
-const slots = ['number','issuer','inn','kpp','ogrn','address','representative','position','passport','issued','start','end','signer','scope','basis','redelegation','place'];
+const slots = ['number','issuer','inn','kpp','ogrn','address','representative','position','passport','regaddress','issued','start','end','signer','scope','basis','redelegation','place'];
 function validateForm(t){
  if(!t || typeof t!=='object' || !Array.isArray(t.lines)||!t.lines.length||t.lines.length>100) bad('Не настроен утверждённый бланк');
  id(t.entityId); for(const k of ['key','version','title','approvalRef']) text(t[k],k,256);
@@ -39,12 +39,12 @@ function input(v,t){
 }
 function render(t,p,company,number){
  const values={number,issuer:t.issuerLabel||company.name,inn:company.inn,kpp:company.kpp,ogrn:company.ogrn,address:company.address,
- scope:t.scope,basis:t.basis,redelegation:t.redelegation,place:t.place,representative:p.name,position:p.position,passport:p.passport,signer:t.signerSource==='verifiedCompanyDirector'?company.director:t.signer,...p.display};
+ scope:t.scope,basis:t.basis,redelegation:t.redelegation,place:t.place,representative:p.name,position:p.position,passport:p.passport,regaddress:p.regaddress||'[Адрес регистрации не отображается]',signer:t.signerSource==='verifiedCompanyDirector'?company.director:t.signer,...p.display};
  return {title:t.title,number,lines:t.lines.map(line=>line.replace(/\{\{([a-z]+)\}\}/g,(_,k)=>text(values[k],k,['scope','basis','redelegation'].includes(k)?5000:600)))};
 }
 function supports(roles){return Array.isArray(roles)&&roles.some(r=>['root','admin','aho'].includes(r));}
 function state(r,now=Date.now()){
- if(r.status==='revoked') return 'revoked';if(r.ends_at && +new Date(r.ends_at)<=now)return 'expired';
+ if(['revoked','draft_incomplete','awaiting_signature'].includes(r.status))return r.status;if(r.ends_at && +new Date(r.ends_at)<=now)return 'expired';
  if(r.starts_at && +new Date(r.starts_at)>now)return 'future';return 'active';
 }
 function seal(key,data,context){const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,iv);c.setAAD(Buffer.from(context));

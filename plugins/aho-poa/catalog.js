@@ -11,13 +11,14 @@ function catalog({sql,key,layouts=sandboxLayouts()}){
  const info=()=>layouts.map((t,i)=>({key:t.key,label:t.review?.displayTitle||label(t,i),entityId:t.entityId||null,
    source:t.review?.sourceMatched===true?'sample':t.entityId?'neutral':null,
    // Only the nonpersonal purpose label goes to the picker; do not send document contents or source paths.
-   title:t.review?.purposeTitle||'',missing:t.review?.missingRequisites||[]}));
+   ...(t.review?.sourceDraftOnly?{sampleOnly:true}:{}),title:t.review?.purposeTitle||'',missing:t.review?.missingRequisites||[]}));
  const issuer=async id=>(await sql('SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=$1',[D.id(id)]))[0];
  const normalize=s=>String(s||'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/^(общество с ограниченной ответственностью|ооо|ао|пао)\s*/,'').replace(/[^a-zа-я0-9]/g,'');
- const val=(v,n,max)=>{const s=D.text(v,n,max);if(/[{}\[\]]|(^|\s)(TODO|ЧЕРНОВИК|ЗАПОЛНИТЬ)(\s|$)/i.test(s))throw new D.Problem(422,'Заполните «'+n+'» без маркеров макета');return s;};
+ const val=(v,n,max)=>{const s=D.text(v,n,max);if(/[{}\[\]⟦⟧]|(^|\s)(TODO|ЧЕРНОВИК|ЗАПОЛНИТЬ)(\s|$)/i.test(s))throw new D.Problem(422,'Заполните «'+n+'» без маркеров макета');return s;};
  const build=async(v,requireFull=false)=>{
   const t=layouts.find(t=>t.key===v.layoutKey);if(!t)throw new D.Problem(422,'Выберите макет');
   const co=await issuer(v.entityId);if(!co)throw new D.Problem(422,'Выберите юрлицо');
+  if(requireFull&&t.review?.sourceDraftOnly)throw new D.Problem(422,'Исходный образец доступен для ознакомления. Требуется отдельная проверенная версия для выдачи.');
   if(t.entityId&&Number(t.entityId)!==Number(co.id))throw new D.Problem(422,'Этот черновик относится к другому юрлицу');
   const verified=t.review?.issuerLegalForm||'',hasForm=/^(ООО|АО|ПАО|ИП)\s|^(Общество с ограниченной ответственностью|Индивидуальный предприниматель)\s/i.test(co.name);
   const suggested=hasForm?co.name:verified?verified+' «'+co.name+'»':co.name;

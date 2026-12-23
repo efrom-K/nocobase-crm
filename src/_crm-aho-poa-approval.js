@@ -11,6 +11,7 @@ async function poaDraftPanel(initialCompany,after){
  const layoutHolder=add('template','Основа оформления','picker');
  function updateDraft(changed){
   const ticket=++serial;preset={};pending=null;reset();const entry=(poaOptions.layouts||[]).find(x=>x.key===layoutKey);
+  const sampleOnly=!!entry?.sampleOnly;check.hidden=approve.hidden=sampleOnly||!poaOptions.canApprove;for(const k of [...labels.map(row=>row[0]),'confirmed','explicitIssuerMapping'])if(fields[k])fields[k].parentElement.hidden=sampleOnly;
   if(changed){for(const [k] of labels)if(fields[k])fields[k].value='';for(const k of ['confirmed','explicitIssuerMapping'])if(fields[k])fields[k].checked=false;if(entry?.title&&fields.title)fields.title.value=entry.title;}
   if(!entityId){msg.textContent='Выберите юрлицо, чтобы увидеть его бланки.';return;}
   if(!entry){msg.textContent='Для этого юрлица пока нет заготовок.';return;}
@@ -26,7 +27,8 @@ async function poaDraftPanel(initialCompany,after){
     director?((res.signerRole?res.signerRole+' ':'')+director):'';
    preset={...own,signer,issuerConfirmation:co?.name||''};
    for(const [k,val] of Object.entries(preset))if(fields[k]&&!fields[k].value)fields[k].value=val;
-   const unresolved=labels.filter(([k])=>k!=='issuerConfirmation'&&(!String(fields[k]?.value||preset[k]||'').trim()||/[\[\]]/.test(String(fields[k]?.value||preset[k]||'')))).map(([,label])=>label);
+   const unresolved=labels.filter(([k])=>k!=='issuerConfirmation'&&(!String(fields[k]?.value||preset[k]||'').trim()||/[\[\]⟦⟧]/.test(String(fields[k]?.value||preset[k]||'')))).map(([,label])=>label);
+   if(sampleOnly){msg.textContent='Очищенный образец из реестра. Исходные ограничения относятся к конкретному случаю и требуют отдельной сверки. Эта версия не выдаётся. Можно скачать Word.';return;}
    msg.textContent+=' '+(signer?'Подписант предложен из карточки CRM: сверьте должность и полномочия. ':'')+
     (unresolved.length?'Нужно сверить и дополнить: '+unresolved.join('; ')+'.':'Доступные данные подставлены. Сверьте текст перед утверждением.');
   }).catch(()=>{if(ticket===serial)msg.textContent+=' Автозаполнение недоступно; обновите форму.';});

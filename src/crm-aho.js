@@ -62,6 +62,10 @@ if (!document.getElementById('crm-aho-style')) {
     .hr-tile { border:1px solid #dfe3ec; border-radius:10px; padding:12px 14px; background:#fff; }
     .hr-tile[data-go], .hr-sect { cursor:pointer; }
     .hr-sect { display:flex; flex-direction:column; }
+    .hr-poa-tile {display:flex;flex-direction:column;gap:6px;min-width:0;}
+    .hr-poa-tile .hr-poa-open {flex:1;background:transparent;border:0;border-radius:4px;padding:0;box-shadow:none;}
+    .hr-poa-tile .hr-new {align-self:flex-start;max-width:100%;white-space:normal;text-align:left;line-height:1.25;font-size:12px;padding:6px 9px;}
+
     .hr-sect { text-align:left; font:inherit; color:inherit; cursor:pointer; }
     .hr-att-jump { display:inline-block; margin:0 0 10px; color:#1c2d58; font-size:13px; font-weight:600; }
     .hr-sect:hover { border-color:#1c2d58; box-shadow:0 2px 8px rgba(28,45,88,.08); }
@@ -648,7 +652,7 @@ function aPdfCurrent() {
 }
 function aRender() {
   const head = ah.tab === 'home'
-    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button><button type="button" class="hr-btn" data-aho-pdf>Скачать PDF</button>' + aPoaCreateBtn() + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
+    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button><button type="button" class="hr-btn" data-aho-pdf>Скачать PDF</button><button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
     : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу АХО">← АХО</button><div class="hr-title">' + A_SECTIONS[ah.tab] + '</div></div>';
   aRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: aRenderHome, routines: aRenderRoutines, money: aRenderMoney, poa: aRenderPoa, fire: aRenderFire, mail: aRenderMail, cars: aRenderCars, mailing: aRenderMailing, att: aRenderAtt })[ah.tab]();
@@ -680,8 +684,10 @@ function aRenderHome() {
   const d = ah.d, t = hToday(), al = aAlerts();
   const tile = function(sec, v, n) {
     const a = al.filter(function(x) { return x.sec === sec && x.lvl < 2; }), red = a.some(function(x) { return x.lvl === 0; });
-    return '<button type="button" class="hr-tile hr-sect" data-tab="' + sec + '"><span class="hr-tile-l">' + A_SECTIONS[sec] + (a.length ? ' <span class="hr-chip ' + (red ? 'red' : 'orange') + '">' + a.length + '</span>' : '') + '</span>'
+    const inside = sec === 'poa' && aPoaCreateBtn();
+    const nav = '<button type="button" class="' + (inside ? 'hr-sect hr-poa-open' : 'hr-tile hr-sect') + '" data-tab="' + sec + '"><span class="hr-tile-l">' + A_SECTIONS[sec] + (a.length ? ' <span class="hr-chip ' + (red ? 'red' : 'orange') + '">' + a.length + '</span>' : '') + '</span>'
       + '<span class="hr-tile-v">' + v + '</span><span class="hr-tile-n">' + n + '</span><span class="hr-tile-go">Открыть →</span></button>';
+    return inside ? '<section class="hr-tile hr-poa-tile" aria-label="Доверенности">' + nav + inside + '</section>' : nav;
   };
   const sm = function(s) { return ' <small style="font-size:13px;font-weight:400;">' + s + '</small>'; };
   const act = d.routines.filter(function(r) { return r.active !== false; });

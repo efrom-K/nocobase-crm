@@ -22,7 +22,11 @@ try{
  });
  await page.evaluate(()=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:'aho'}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:'aho'},request:window.entry,resource:()=>({list:()=>Promise.resolve({data:[]})})}};});
  await page.addScriptTag({content:'(async()=>{'+expand('src/crm-aho.js')+'})().catch(e=>{document.body.dataset.err=e.message;throw e;})'});
- await page.getByRole('button',{name:'Сформировать доверенность',exact:true}).first().click({timeout:6000});
+ const card=page.getByRole('region',{name:'Доверенности',exact:true});await card.locator('[data-act=newpoa]').waitFor({timeout:6000});
+ assert.equal(await page.locator('.hr-head [data-act=newpoa]').count(),0);assert.equal(await page.locator('[data-act=newpoa]').count(),1);
+ await page.setViewportSize({width:390,height:844});assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));await page.setViewportSize({width:1280,height:850});
+ await card.getByRole('button',{name:'Сформировать доверенность',exact:true}).click();
+
  const select=async(label,name)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('button',{name,exact:true}).click();};
  await select('Юрлицо','Без бланка');assert.equal(await page.locator('[data-issue]').isEnabled(),false);await select('Юрлицо','Демо организация');await select('Сотрудник или ручной ввод','Демо Сотрудник');assert.equal(await page.locator('[name=name]').inputValue(),'Демо Сотрудник');assert.equal(await page.locator('[name=passport]').inputValue(),'');
  await page.locator('[name=passport]').fill('Синтетический реквизит для проверки');

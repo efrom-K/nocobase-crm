@@ -34,5 +34,17 @@ try{
  await page.locator('[data-print]').click();await page.locator('iframe[title="Печать доверенности"]').waitFor({state:'attached'});const html=await page.locator('iframe[title="Печать доверенности"]').getAttribute('srcdoc');assert.ok(html.includes('АХО-Д/2026/1'));assert.ok(!html.includes('НЕ ЗАРЕГИСТРИРОВАНО'));const print=await browser.newPage();await print.setContent(html);await print.pdf({path:path.join(dir,'synthetic.pdf'),preferCSSPageSize:true,printBackground:true});
  await page.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('button',{name:'Истекшие · 1'}).click();await page.locator('tr[data-rec="poa:1"]').waitFor();await page.screenshot({path:path.join(dir,'registry-expired.png')});
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
+ // Approve once via the actual CRM controls in the synthetic browser; this must not issue another document.
+ await pg.query('INSERT INTO kn_poa_approvers(user_id) VALUES(5)');
+ await page.getByRole('button',{name:'Сформировать доверенность',exact:true}).first().click();await select('Юрлицо','Демо организация');
+ await page.getByRole('button',{name:'Бланки и черновики',exact:true}).click();
+ for(const [k,v] of Object.entries({title:'Учебный макет',place:'Демо',signer:'Учебный Подписант',basis:'Согласованное учебное основание',scope:'Демонстрационное полномочие',redelegation:'Учебное условие',approvalRef:'Демо 01',issuerConfirmation:'Демо организация'}))await page.locator('#poa-approve-'+k).fill(v);
+ await page.locator('#poa-approve-explicitIssuerMapping').check();await page.locator('#poa-approve-confirmed').check();
+ const draftDownload=page.waitForEvent('download');await page.locator('[data-sample]').click();const sample=await draftDownload;assert.ok(sample.suggestedFilename().includes('Черновик'));
+ await page.locator('[data-check]').click();await page.getByText('Текст проверен. Теперь версию можно утвердить.').waitFor();
+ await page.locator('#poa-approve-scope').fill('Изменённое учебное полномочие');assert.equal(await page.locator('[data-approve]').isEnabled(),false);
+ await page.locator('[data-check]').click();await page.getByText('Текст проверен. Теперь версию можно утвердить.').waitFor();await page.locator('[data-approve]').click();
+ await page.getByText('Версия бланка утверждена для выбранного юрлица').waitFor();assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,1);
+ assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
  assert.deepEqual(errors,[]);console.log('PASS: actual АХО homepage → template/employee/manual eligibility → preview → registry → reprint/PDF → expired filter, desktop/mobile. Artifacts:',dir);
 }finally{await browser?.close();await pg.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

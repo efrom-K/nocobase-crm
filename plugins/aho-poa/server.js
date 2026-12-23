@@ -3,6 +3,22 @@ const {Plugin}=require('@nocobase/server'), {Problem,supports}=require('./domain
 module.exports=class AhoPoa extends Plugin{
  async load(){
   const svc=service({db:this.app.db,...config()});
+  // The host's request logger serializes ctx.action.toJSON() AFTER the action. Remove only
+  // this module's body/query parameters after authorization, delivery and persistence.
+  const protectedPath=/^\/(?:api\/)?crmAhoPoa:(options|draft|approve|preview|issue|document|download|revoke)\/?$/;
+  this.app.use(async(ctx,next)=>{
+   if(!protectedPath.test(ctx.path))return next();
+   try{await next();}catch(e){
+    if(e.status===400&&(e.type==='entity.parse.failed'||e instanceof SyntaxError||e.body!==undefined))ctx.throw(400,'Некорректный формат запроса доверенности');
+    throw e;
+   }finally{
+    if(ctx.action?.resourceName==='crmAhoPoa')ctx.action.params={};
+    if(ctx.request){ctx.request.body=undefined;delete ctx.request.rawBody;}
+   }
+  },{tag:'ahoPoaPrivateBody',after:'logger',before:'bodyParser'});
+  // The separate optional audit logger otherwise captures both the editable file and all fields.
+  this.app.auditManager.registerAction({name:'crmAhoPoa:*',getMetaData:()=>({request:{body:null,query:null,params:null},response:{body:null}})});
+
   const route=fn=>async ctx=>{
    ctx.set('Cache-Control','no-store, private');ctx.set('X-Content-Type-Options','nosniff');
    try{ctx.body=await fn(ctx);}catch(e){if(e instanceof Problem)ctx.throw(e.status,e.message);ctx.throw(503,'Сервис доверенностей временно недоступен');}

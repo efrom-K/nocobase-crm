@@ -19,7 +19,20 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  await api('roles:create',{body:{name:'aho',title:'QA office',strategy:{actions:[]},default:false,allowConfigure:false}});
  await api('users:create',{body:{username:'qa_aho',email:'qa-poa-aho@example.org',password:pass,nickname:'QA AHO',roles:['aho']}});
  fs.writeFileSync('/tmp/aho_qa_co',String(co.id));console.log('PASS: role AHO / representative issuer / empty registry created on synthetic CRM');return;}
- if(mode!=='test')throw Error('usage seed|test');
+ if(mode==='privacy'){
+  const marker='POA-QA-SYNTHETIC-'+crypto.randomUUID(), aho=await login('qa-poa-aho@example.org',pass), entityId=Number(fs.readFileSync('/tmp/aho_qa_co','utf8'));
+  const v={entityId,layoutKey:'fixture-only',title:marker,scope:marker,passport:marker};
+  const doc=await api('crmAhoPoa:draft',{body:v,token:aho,role:'aho'});assert.ok(doc.base64.length>5000);
+  assert.ok([401,403].includes((await request('crmAhoPoa:draft',{body:v})).status));
+  assert.equal((await request('crmAhoPoa:approve',{token:aho,role:'aho',body:v})).status,403);
+  const invalid=await request('crmAhoPoa:issue',{token:aho,role:'aho',body:v});assert.ok(invalid.status>=400);
+  const bad=await fetch(base+'crmAhoPoa:issue',{method:'POST',headers:{'Content-Type':'application/json',authorization:'Bearer '+aho,'X-Role':'aho'},body:'{'+marker+':bad'});
+  assert.equal(bad.status,400);assert.ok(!(await bad.text()).includes(marker));
+  await api('crm_aho_poa:list?pageSize=1');
+  fs.writeFileSync('/tmp/poa-synthetic-markers',JSON.stringify([marker,doc.base64.slice(4000,4240)]),{mode:0o600});
+  console.log('PASS: control, valid, denied, malformed routes; inspect synthetic markers across logs');return;
+ }
+ if(mode!=='test')throw Error('usage seed|test|privacy');
  const aho=await login('qa-poa-aho@example.org',pass),uid=Number(fs.readFileSync('/tmp/aho_qa_co','utf8')),v={entityId:uid,layoutKey:'fixture-only',title:'Демо бланк',place:'Тестовый город',signer:'Синтетический подписант',basis:'Проверяемая тестовая формулировка основания',scope:'Демонстрационное полномочие для проверки формы',redelegation:'Синтетическое условие теста',approvalRef:'Демо № QA-1',issuerConfirmation:'ООО Демо',explicitIssuerMapping:true,confirmed:true,forApproval:true};
  const opts=await api('crmAhoPoa:options',{token:aho,role:'aho'});assert.equal(opts.canApprove,false);assert.equal(opts.templates.length,0);
  const draft=await api('crmAhoPoa:draft',{body:v,token:aho,role:'aho'});assert.equal(draft.proof,null);assert.ok(draft.title.includes('ЧЕРНОВИК'));assert.equal(Buffer.from(draft.base64,'base64').subarray(0,2).toString(),'PK');

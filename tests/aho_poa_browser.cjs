@@ -6,7 +6,7 @@ function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replac
 (async()=>{const {pg,svc,ctx}=await setup();let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
- const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const employeePages=[],errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});let authorizedPassport=false;const employeePages=[],errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>r.request().url().startsWith('http://aho.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
  await page.addInitScript(()=>Object.defineProperty(window,'crypto',{value:undefined,configurable:true})); // NocoBase JS sandbox
  await page.goto('http://aho.test/admin/dashpage01/tab/hometabaho1');
@@ -21,8 +21,8 @@ try{
     const n=out.length,start=(params.page-1)*params.pageSize;return {data:{data:out.slice(start,start+params.pageSize),meta:{count:n}}};}
   }
   else if(col==='crm_aho_poa')out=(await pg.query('select p.*,d.starts_at poa_starts_at,d.ends_at poa_ends_at,true poa_can_print from crm_aho_poa p left join kn_poa_documents d on d.registry_id=p.id')).rows;
-  else if(col==='roles')out={resources:['crm_hr_private'],actions:{}};
-  else if(col==='crm_hr_private')throw new Error('test failed: unexpected HR read');
+  else if(col==='roles')out={resources:['crm_hr_private'],actions:authorizedPassport?{'crm_hr_private:list':{fields:['passport']}}:{}};
+  else if(col==='crm_hr_private'){if(!authorizedPassport)throw new Error('test failed: unexpected HR read');out=[{passport:'Учебные реквизиты'}];}
   return {data:{data:out}};
  });
  await page.evaluate(()=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:'aho'}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:'aho'},request:window.entry,resource:()=>({list:()=>Promise.resolve({data:[]})})}};});
@@ -40,7 +40,12 @@ try{
  await select('Сотрудник или ручной ввод','Демо Подрядчик');assert.equal(await page.locator('[name=position]').inputValue(),'Консультант');
  await select('Тип представителя','Аутсорс');await select('Сотрудник или ручной ввод','Демо Подрядчик');await select('Тип представителя','Все сотрудники');
  await select('Юрлицо','Без бланка');assert.equal(await page.locator('[data-issue]').isEnabled(),false);await select('Юрлицо','Демо организация');await select('Сотрудник или ручной ввод','Демо Сотрудник');assert.equal(await page.locator('[name=name]').inputValue(),'Демо Сотрудник');assert.equal(await page.locator('[name=passport]').inputValue(),'');
- await page.locator('[name=passport]').fill('Синтетический реквизит для проверки');
+ await page.getByRole('button',{name:'На 7 дней',exact:true}).click();
+ await page.locator('[data-peek]').click();await page.getByText('Для этого бланка нужны паспортные данные.',{exact:false}).waitFor();authorizedPassport=true;
+ await select('Сотрудник или ручной ввод','Демо Сотрудник');await page.waitForFunction(()=>document.querySelector('[name=passport]').value==='Учебные реквизиты');
+ assert.equal(Math.round((Date.parse(await page.locator('[name=end]').inputValue()+'Z')-Date.parse(await page.locator('[name=start]').inputValue()+'Z'))/86400000),7);
+ await page.locator('[data-peek]').click();await page.getByText('ПРЕДПРОСМОТР · НЕ ЗАРЕГИСТРИРОВАНО').waitFor();
+
  for(const [k,d] of Object.entries({issued:'2026-12-01T10:00',start:'2026-12-01T10:00',end:'2026-12-01T11:00'}))await page.locator('[name='+k+']').fill(d);
  await page.locator('[data-peek]').click();await page.getByText('ПРЕДПРОСМОТР · НЕ ЗАРЕГИСТРИРОВАНО').waitFor();
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,0);
@@ -54,6 +59,7 @@ try{
  await pg.query('INSERT INTO kn_poa_approvers(user_id) VALUES(5)');
  await page.getByRole('button',{name:'Сформировать доверенность',exact:true}).first().click();await select('Юрлицо','Демо организация');
  await page.getByRole('button',{name:/^Бланки и черновики/}).click();
+ await page.waitForFunction(()=>document.querySelector('#poa-approve-signer')?.value==='Демо Подписант');assert.equal(await page.locator('#poa-approve-issuerConfirmation').inputValue(),'Демо организация');
  for(const [k,v] of Object.entries({title:'Учебный макет',place:'Демо',signer:'Учебный Подписант',basis:'Согласованное учебное основание',scope:'Демонстрационное полномочие',redelegation:'Учебное условие',approvalRef:'Демо 01',issuerConfirmation:'Демо организация'}))await page.locator('#poa-approve-'+k).fill(v);
  await page.locator('#poa-approve-explicitIssuerMapping').check();await page.locator('#poa-approve-confirmed').check();
  const draftDownload=page.waitForEvent('download');await page.locator('[data-sample]').click();const sample=await draftDownload;assert.ok(sample.suggestedFilename().includes('Черновик'));

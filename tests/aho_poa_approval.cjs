@@ -13,9 +13,10 @@ test('draft-only to authorized, scoped, immutable version',async t=>{
 
 test('issuer-specific drafts: no cross-company reuse, missing authority stays draft, no real names in fixture',async t=>{
  const {pg,db,ctx}=await setup();t.after(()=>pg.close());const {service}=require('../plugins/aho-poa/service'),fixture=require('../plugins/aho-poa/synthetic-layout.json');
- const layout={...fixture,entityId:1,review:{displayTitle:'Демо вариант',purposeTitle:'Только подтверждённое назначение',sourceMatched:true}};
+ const layout={...fixture,entityId:1,review:{displayTitle:'Демо вариант',purposeTitle:'Только подтверждённое назначение',sourceMatched:true,preset:{basis:'Только учебное основание',scope:'Условный предмет без реальных прав'},sourceRef:'private-test-reference'}};
  const svc=service({db,layouts:[layout],templates:[],key:Buffer.alloc(32,1)});
  assert.deepEqual((await svc.info(ctx)).layouts[0],{key:layout.key,label:'Демо вариант',entityId:1,source:'sample',title:layout.review.purposeTitle,missing:[]});
+ const hints=await svc.draft(ctx,{layoutKey:layout.key,entityId:1,defaultsOnly:true});assert.equal(hints.fields.basis,'Только учебное основание');assert.equal(hints.fields.scope,'Условный предмет без реальных прав');assert.ok(!JSON.stringify(hints).includes('private-test-reference'));assert.equal(hints.fields.signer,undefined);await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:2,defaultsOnly:true}),{status:422});
  const draft=await svc.draft(ctx,{layoutKey:layout.key,entityId:1});assert.match(draft.title,/ЧЕРНОВИК/);assert.match(draft.title,/подтверждённое назначение/);assert.equal(draft.proof,null);
  await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:2}),{status:422});
  await pg.exec('INSERT INTO kn_poa_approvers VALUES(5)');await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:1,forApproval:true}),{status:422});

@@ -38,7 +38,7 @@ function input(v,t){
  issued,start,end,display:{issued:fmt(v.issued),start:fmt(v.start),end:fmt(v.end)},templateKey:t.key,templateVersion:t.version};
 }
 function render(t,p,company,number){
- const values={number,issuer:company.name,inn:company.inn,kpp:company.kpp,ogrn:company.ogrn,address:company.address,
+ const values={number,issuer:t.issuerLabel||company.name,inn:company.inn,kpp:company.kpp,ogrn:company.ogrn,address:company.address,
  scope:t.scope,basis:t.basis,redelegation:t.redelegation,place:t.place,representative:p.name,position:p.position,passport:p.passport,signer:t.signerSource==='verifiedCompanyDirector'?company.director:t.signer,...p.display};
  return {title:t.title,number,lines:t.lines.map(line=>line.replace(/\{\{([a-z]+)\}\}/g,(_,k)=>text(values[k],k,['scope','basis','redelegation'].includes(k)?5000:600)))};
 }

@@ -5,9 +5,12 @@ const {setup}=require('./aho_poa_support.cjs'),{service}=require('../plugins/aho
 const demo={...fixture,key:'direct-fixture',entityId:1,review:{purposeTitle:'Учебный бланк',issuerLegalForm:'ООО',sourceMatched:true,directProfile:{complete:true,scope:'Учебное полномочие',place:'Тестовый город',basis:'Учебное основание',redelegation:'Учебное ограничение',signerRole:'Учебный руководитель',sourceRef:'demo'}}};
 const neutral={...demo,key:'neutral-fixture',entityId:2,review:{purposeTitle:'Неполный учебный бланк',issuerLegalForm:'ООО',sourceMatched:false}};
 const alternate={...neutral,key:'alternate-fixture',review:{...neutral.review,purposeTitle:'Другой учебный бланк'}};
+const monthly={...demo,key:'monthly-fixture',entityId:3,review:{...demo.review,purposeTitle:'Месячный учебный бланк',directProfile:{...demo.review.directProfile,termMonths:1}}};
+const monthlyNeutral={...neutral,key:'monthly-neutral',entityId:3};
 function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replace(/^\/\/ @include (\S+)[ \t]*$/gm,(_,s)=>expand(s));}
-(async()=>{const {pg,db,ctx}=await setup({protectedWord:true}),svc=service({db,templates:[],layouts:[demo,neutral,alternate],key:require('node:crypto').randomBytes(32)});let browser;
+(async()=>{const {pg,db,ctx}=await setup({protectedWord:true}),svc=service({db,templates:[],layouts:[demo,neutral,alternate,monthly,monthlyNeutral],key:require('node:crypto').randomBytes(32)});let browser;
 try{
+ await pg.query('INSERT INTO crm_legal_entities VALUES (3,$1,$2,$3,$4,$5,$6)',['Месячная организация','0000000000','','0000000000000','','Учебный Подписант']);
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
  const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const employeePages=[],errors=[],issued=[],operations=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>r.request().url().startsWith('http://aho.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
@@ -67,6 +70,23 @@ try{
  await page.getByRole('button',{name:'Истекшие · 1'}).click();await page.locator('tr[data-rec="poa:2"]').waitFor();assert.equal(await page.locator('tr[data-rec="poa:1"]').count(),0);await page.screenshot({path:path.join(dir,'registry-expired.png')});
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,2);
  assert.equal(issued.length,2);assert.equal(issued[1].employeeId,'');assert.equal(issued[1].name,'Учебный представитель');
+ // The one complete form is preferred among alternatives and its strict term is a calendar month.
+ await formAction.click();await select('Компания','Месячная организация');await select('Кому выдать','Демо Сотрудник');
+ assert.equal(await page.getByRole('button',{name:'Тип доверенности',exact:true}).innerText(),'Месячный учебный бланк');
+ const month=page.getByRole('button',{name:'1 месяц · по бланку',exact:true});assert.equal(await month.getAttribute('aria-pressed'),'true');
+ await page.getByText('Изменить даты и время · МСК').click();
+ await page.locator('[name=issued]').fill('2027-01-31T10:00');await page.locator('[name=start]').fill('2027-01-31T10:00');assert.equal(await page.locator('[name=end]').inputValue(),'2027-02-28T10:00');
+ await page.locator('[name=start]').fill('2028-01-31T10:00');assert.equal(await page.locator('[name=end]').inputValue(),'2028-02-29T10:00');await page.locator('[name=start]').fill('2027-01-31T10:00');
+ await page.getByRole('button',{name:'30 дней',exact:true}).click();assert.equal(await page.locator('[name=end]').inputValue(),'2027-03-02T10:00');await page.getByText('По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.').waitFor();
+ await month.click();assert.equal(await page.locator('[name=end]').inputValue(),'2027-02-28T10:00');assert.equal(await page.getByText('По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.').count(),0);
+ const monthlyDownload=page.waitForEvent('download');await page.locator('[data-issue]').click();const mf=await monthlyDownload;assert.equal(fs.readFileSync(await mf.path()).subarray(0,2).toString(),'PK');
+ await page.locator('tr[data-rec="poa:3"]').waitFor();assert.ok((await page.locator('tr[data-rec="poa:3"]').innerText()).includes('Ожидает подписи'));
+ assert.equal(issued[2].end,'2027-02-28T10:00');
+ // A nonconforming term is permitted only as documented incomplete output.
+ await formAction.click();await select('Компания','Месячная организация');await select('Кому выдать','Демо Сотрудник');await page.getByRole('button',{name:'1 день',exact:true}).click();await page.getByText('По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.').waitFor();
+ const nonconforming=page.waitForEvent('download');await page.locator('[data-issue]').click();const nf=await nonconforming;assert.equal(fs.readFileSync(await nf.path()).subarray(0,2).toString(),'PK');
+ await page.locator('tr[data-rec="poa:4"]').waitFor();assert.ok((await page.locator('tr[data-rec="poa:4"]').innerText()).includes('Черновик · требуется дополнение'));
+ assert.equal(issued.length,4);assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,4);
  assert.ok(!operations.some(x=>['draft','approve','preview','document'].includes(x)));assert.ok(!(await page.locator('body').innerText()).includes('QA-PASSPORT-ONLY-WORD'));
- assert.deepEqual(errors,[]);console.log('PASS: actual АХО homepage → company/person → 7-day Word → registry → identical download → incomplete manual Word & calendar expiry, desktop/mobile. Artifacts:',dir);
+ assert.deepEqual(errors,[]);console.log('PASS: actual АХО homepage → company/person → 7-day Word → registry → identical download → incomplete manual Word & calendar expiry, strict calendar month & nonconforming draft, desktop/mobile. Artifacts:',dir);
 }finally{await browser?.close();await pg.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

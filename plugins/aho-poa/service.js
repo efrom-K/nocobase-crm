@@ -42,6 +42,7 @@ function service({db,templates,key,layouts}) {
     name=actual;position=e.position;kind=e.employment_type||'staff';}
    const required=k=>t.lines.some(l=>l.includes('{{'+k+'}}'));if(!name)throw new Problem(422,'Выберите представителя или укажите его имя');
    if(required('position')&&!position){position='[Должность представителя]';missing.push('Должность представителя');}
+   if(t.termMonths&&(v.issued!==v.start||Direct.monthEnd(v.start,t.termMonths)!==v.end))missing.push('Срок отличается от периода исходного бланка');
    if(required('passport')&&!v.employeeId)missing.push('Удостоверяющий документ представителя');
    const p=D.input({...v,name,position,kind,passport:required('passport')?'[Только в зарегистрированном Word]':''},form);
    return {p,co,renderForm:form,missing,wordOnly:!!v.employeeId&&required('passport')};}
@@ -63,7 +64,7 @@ function service({db,templates,key,layouts}) {
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
  const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
@@ -78,9 +79,10 @@ function service({db,templates,key,layouts}) {
   // Require the existing explicit unscoped roster-view grant; an unexpected scope/field policy fails closed.
   if(!await rosterAllowed(tx))throw new Problem(403,'Нет подтверждённого доступа к выбранному сотруднику');
   if(!t.direct)await budget(uid,tx);
-  const row=await sql("SELECT h.passport FROM crm_hr_private h JOIN crm_employees e ON e.id=h.employee_id WHERE h.employee_id=$1 AND e.status='active' LIMIT 2",[p.employeeId],tx);
-  if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600){if(t.direct)return null;throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');}
-  return row[0].passport.trim();
+  const needsAddress=t.direct&&t.wordRegistrationAddress;
+  const row=await sql("SELECT h.passport"+(needsAddress?',h.reg_address':'')+" FROM crm_hr_private h JOIN crm_employees e ON e.id=h.employee_id WHERE h.employee_id=$1 AND e.status='active' LIMIT 2",[p.employeeId],tx);
+  if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600||needsAddress&&(typeof row[0].reg_address!=='string'||!row[0].reg_address.trim()||row[0].reg_address.length>600)){if(t.direct)return null;throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');}
+  return {passport:row[0].passport.trim(),address:needsAddress?row[0].reg_address.trim():null};
  };
  const issue=async(ctx,v)=>{
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
@@ -93,8 +95,8 @@ function service({db,templates,key,layouts}) {
    const [old]=await sql('SELECT d.registry_id,d.document_no,d.fingerprint,p.status FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id WHERE d.owner_id=$1 AND d.request_id=$2',[uid,p.requestId],tx);
    if(old){if(old.fingerprint!==finger)throw new Problem(409,'Повторный запрос с изменёнными данными');return {id:String(old.registry_id),number:old.document_no,...(t.direct?{status:old.status}:{})};}
    if(t.direct)await budget(uid,tx);
-   let pass=t.direct?'[Удостоверяющий документ представителя не подставлен]':p.passport;
-   if(wordOnly&&(!t.direct||!missing.length)){const val=await scopedPassport(ctx,uid,t,p,tx);if(val)pass=val;else missing.push('Удостоверяющий документ представителя');}
+   let registration='[Адрес регистрации не подставлен]',pass=t.direct?'[Удостоверяющий документ представителя не подставлен]':p.passport;
+   if(wordOnly&&(!t.direct||!missing.length)){const val=await scopedPassport(ctx,uid,t,p,tx);if(val){pass=val.passport;if(val.address)registration=val.address;}else missing.push(t.wordRegistrationAddress?'Обязательные паспортные данные и адрес регистрации представителя':'Удостоверяющий документ представителя');}
    const status=t.direct?(missing.length?'draft_incomplete':'awaiting_signature'):'active';
    const registry=db.getRepository('crm_aho_poa');
    const publicFields={legal_entity_id:p.entityId,to_whom:p.name,purpose:t.title,issued_on:v.issued.slice(0,10),valid_until:v.end.slice(0,10),status};
@@ -103,7 +105,7 @@ function service({db,templates,key,layouts}) {
    if((await sql('SELECT 1 FROM crm_aho_poa WHERE number=$1 AND id<>$2',[number,rid],tx)).length)throw new Problem(409,'Такой номер уже есть в реестре');
    await registry.update({filterByTk:created.id,values:{number},transaction:tx,context:ctx});
    const marked={...renderForm,title:status==='draft_incomplete'?'ЧЕРНОВИК · ТРЕБУЕТСЯ ДОПОЛНЕНИЕ · '+t.title:t.title};
-   const result=D.render(marked,{...p,passport:'[Паспортные данные не отображаются]'},co,number),final=D.render(marked,{...p,passport:pass},co,number);
+   const result=D.render(marked,{...p,passport:'[Паспортные данные не отображаются]'},co,number),final=D.render(marked,{...p,passport:pass,regaddress:registration},co,number);
    if(status==='draft_incomplete'){const why='Для завершения: '+[...new Set(missing)].join('; ')+'.';result.lines.push(why);final.lines.push(why);}
    const layout=status==='draft_incomplete'?{...t.layout,blocks:[...t.layout.blocks,final.lines.length-1]}:t.layout;
    const file=await word(final,layout);

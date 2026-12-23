@@ -39,3 +39,8 @@ test('fixed source → single click, no approval, distinct pending or incomplete
  assert.equal((await pg.query('select count(*)::int as n from kn_poa_template_versions')).rows[0].n,0);
  await svc.revoke(ctx,ready.id);await assert.rejects(svc.attachment(ctx,ready.id),{status:409});
 });
+
+test('source month is a calendar month rather than thirty days',()=>{
+ const {monthEnd}=require('../plugins/aho-poa/direct');
+ assert.equal(monthEnd('2026-01-31T12:15',1),'2026-02-28T12:15');assert.equal(monthEnd('2028-01-31T12:15',1),'2028-02-29T12:15');assert.equal(monthEnd('2026-12-23T12:15',1),'2027-01-23T12:15');
+});

@@ -8,6 +8,7 @@ try{
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
  const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>r.request().url().startsWith('http://aho.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
+ await page.addInitScript(()=>Object.defineProperty(window,'crypto',{value:undefined,configurable:true})); // NocoBase JS sandbox
  await page.goto('http://aho.test/admin/dashpage01/tab/hometabaho1');
  await page.exposeFunction('entry',async({url,data,params})=>{
   const [col,act]=url.split(':');let out=[];

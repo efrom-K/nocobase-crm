@@ -1,6 +1,8 @@
 // The new sheet uses the existing АХО modal/form/button vocabulary. No PII in URL, storage, notifications or registry lists.
 let poaOptions=null, poaAlarm=0;
-function poaUuid(){const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;const h=Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
+// Non-secret per-form idempotency ID, not an access credential. The CRM sandbox may omit WebCrypto.
+function poaUuid(){let a;try{a=crypto.getRandomValues(new Uint8Array(16));}catch(_){a=Array.from({length:16},()=>Math.floor(Math.random()*256));}
+a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;const h=Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
 async function poaApi(action,data,id){
  const r=await ctx.api.request({url:'crmAhoPoa:'+action,method:data?'POST':'GET',params:id?{filterByTk:id}:undefined,data,skipNotify:true});
  return r.data?.data??r.data;

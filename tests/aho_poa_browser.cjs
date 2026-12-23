@@ -53,7 +53,7 @@ try{
  // Approve once via the actual CRM controls in the synthetic browser; this must not issue another document.
  await pg.query('INSERT INTO kn_poa_approvers(user_id) VALUES(5)');
  await page.getByRole('button',{name:'Сформировать доверенность',exact:true}).first().click();await select('Юрлицо','Демо организация');
- await page.getByRole('button',{name:'Бланки и черновики',exact:true}).click();
+ await page.getByRole('button',{name:/^Бланки и черновики/}).click();
  for(const [k,v] of Object.entries({title:'Учебный макет',place:'Демо',signer:'Учебный Подписант',basis:'Согласованное учебное основание',scope:'Демонстрационное полномочие',redelegation:'Учебное условие',approvalRef:'Демо 01',issuerConfirmation:'Демо организация'}))await page.locator('#poa-approve-'+k).fill(v);
  await page.locator('#poa-approve-explicitIssuerMapping').check();await page.locator('#poa-approve-confirmed').check();
  const draftDownload=page.waitForEvent('download');await page.locator('[data-sample]').click();const sample=await draftDownload;assert.ok(sample.suggestedFilename().includes('Черновик'));

@@ -90,6 +90,8 @@ async function aPoaWizard(){
  function field(k,title,picker=false,type='text'){const el=document.createElement('div');el.className='hr-f';const label=document.createElement('label');label.textContent=title;el.append(label);const node=document.createElement(picker?'div':'input');if(picker){node.className='poa-picker';}else{node.type=type;node.id='poa-'+token+'-'+k;node.autocomplete='off';label.htmlFor=node.id;node.name=k;}el.append(node);form.append(el);fields[k]=node;holders[k]=el;}
  field('issuer','Юрлицо',true);field('tpl','Бланк',true);field('kind','Представитель',true);field('person','Сотрудник / ручной ввод',true);field('name','ФИО');field('position','Должность');field('passport','Паспортные данные');field('issued','Дата выдачи · МСК',false,'datetime-local');field('start','Начало действия · МСК',false,'datetime-local');field('end','Окончание действия · МСК',false,'datetime-local');
  fields.issued.value=fields.start.value=now;
+ const periods=document.createElement('div');periods.className='poa-footer';periods.setAttribute('aria-label','Быстрый выбор срока');
+ for(const [days,caption] of [[1,'На 1 день'],[7,'На 7 дней'],[30,'На 30 дней']]){const btn=document.createElement('button');btn.type='button';btn.className='hr-btn';btn.textContent=caption;btn.onclick=()=>{const from=Date.parse(fields.start.value+'Z');if(Number.isFinite(from)){fields.end.value=new Date(from+days*86400000).toISOString().slice(0,16);reset();}};periods.append(btn);}holders.end.append(periods);
  function reset(){prev.replaceChildren();if(!uncertain)msg.textContent='';}
  form.oninput=reset;
  function status(){save.disabled=busy||!t||!poaOptions.ready;peek.disabled=busy||!t;holders.passport.hidden=!t?.passport;holders.position.hidden=!t?.position;fields.passport.disabled=!t?.passport;
@@ -107,7 +109,7 @@ async function aPoaWizard(){
  async function run(issue){
  if(busy||!t)return;
  const v={requestId:token,entityId,employeeId,kind,templateKey:t.key,templateVersion:t.version};for(const k of ['name','position','passport','issued','start','end'])v[k]=fields[k].value;
- if(!v.name.trim()||!v.issued||!v.start||!v.end||v.start<v.issued||v.end<=v.start||t.passport&&!v.passport.trim()||t.position&&!v.position.trim()){msg.textContent='Проверьте ФИО, необходимые реквизиты и даты: окончание должно быть позже начала.';return;}
+ if(!v.name.trim()||!v.issued||!v.start||!v.end||v.start<v.issued||v.end<=v.start||t.passport&&!v.passport.trim()||t.position&&!v.position.trim()){msg.textContent=!v.name.trim()?'Выберите сотрудника или заполните ФИО.':!v.end?'Выберите срок кнопкой или укажите окончание.':!v.issued||!v.start||v.start<v.issued||v.end<=v.start?'Проверьте даты: окончание должно быть позже начала.':t.passport&&!v.passport.trim()?'Для этого бланка нужны паспортные данные. Их нет среди доступных вам реквизитов сотрудника.':'Для этого бланка нужна должность; в карточке сотрудника она не заполнена.';return;}
  busy=true;form.inert=true;peek.disabled=save.disabled=true;msg.textContent=issue?'Регистрируем…':'Подготавливаем…';
  try{if(issue){const out=await poaApi('issue',v);trust=true;m.remove();ah.tab='poa';ah.poaStatus='';ah.poaLe='';await aReload();hToast('В реестр внесена доверенность '+out.number);await aPoaOpenGenerated({id:out.id,poa_can_print:true});try{await aPoaDownload(out.id);}catch{hToast('Запись сохранена. Повторите скачивание Word из реестра.');}}
  else{const d=await poaApi('preview',v);prev.innerHTML=aPoaDocMarkup(d,true);msg.textContent='Предпросмотр. Записи в реестре пока нет.';}}

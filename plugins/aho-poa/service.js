@@ -90,6 +90,6 @@ function service({db,templates,key,layouts}) {
    return {id:rid,status:'revoked'};
   });
  };
- return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>approvals.approve(ctx,await guard(ctx),v),document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),revoke};
+ return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>approvals.approve(ctx,await guard(ctx),v),document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),revoke};
 }
 module.exports={service,config};

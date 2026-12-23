@@ -19,14 +19,25 @@ function catalog({sql,key,layouts=sandboxLayouts()}){
   const t=layouts.find(t=>t.key===v.layoutKey);if(!t)throw new D.Problem(422,'Выберите макет');
   const co=await issuer(v.entityId);if(!co)throw new D.Problem(422,'Выберите юрлицо');
   if(t.entityId&&Number(t.entityId)!==Number(co.id))throw new D.Problem(422,'Этот черновик относится к другому юрлицу');
-  const values={};
+  const verified=t.review?.issuerLegalForm||'',hasForm=/^(ООО|АО|ПАО|ИП)\s|^(Общество с ограниченной ответственностью|Индивидуальный предприниматель)\s/i.test(co.name);
+  const suggested=hasForm?co.name:verified?verified+' «'+co.name+'»':co.name;
+  const issuerLabel=v.issuerLabel?D.text(v.issuerLabel,'Полное наименование доверителя',300):suggested;
+  if(requireFull&&t.review?.enforceFullIssuer&&!/^(ООО|АО|ПАО|ИП)\s|^(Общество с ограниченной ответственностью|Индивидуальный предприниматель)\s/i.test(issuerLabel))throw new D.Problem(422,'Сверьте организационно-правовую форму и название доверителя');
+  if(normalize(issuerLabel)!==normalize(co.name))throw new D.Problem(422,'Полное наименование не совпадает с выбранным юрлицом');
+  const values={issuerLabel};
   for(const [k,n,limit] of [['title','Название и назначение',160],['scope','Полномочия',5000],['basis','Основание полномочий подписанта',1000],['redelegation','Условие передоверия',1000],['place','Место составления',180],['signer','ФИО и должность подписанта',250],['approvalRef','Реквизиты согласованного образца',240]])
   {const supplied=v[k]||(!requireFull&&(t.review?.preset?.[k]||(k==='title'?t.review?.purposeTitle:null)));values[k]=requireFull?val(supplied,n,limit):supplied?D.text(supplied,n,limit):'['+n+']';}
   // One version per issuer, layout and operator-selected purpose; a different purpose does not overwrite the old one.
   const slug=crypto.createHash('sha256').update(values.title.toLowerCase().trim()).digest('hex').slice(0,20);
   return {co,t:{...t,...values,key:t.key+'-'+slug,entityId:D.id(co.id),version:'preview',approvalState:'draft'},layout:t};
  };
- const material=(uid,t)=>JSON.stringify([uid,t.key,t.entityId,t.title,t.scope,t.basis,t.redelegation,t.place,t.signer,t.approvalRef,t.layout,t.lines]);
+ // Curated non-personal suggestions for the selected issuer/layout only. No raw Word or employee/issuer person records.
+ const defaults=async v=>{
+  const {layout,t}=await build(v,false),r=layout.review||{},preset=r.preset||{},fields={issuerLabel:t.issuerLabel};
+  for(const k of ['place','basis','scope','redelegation','approvalRef'])if(typeof preset[k]==='string'&&preset[k].trim())fields[k]=preset[k];
+  fields.title=r.purposeTitle||'Доверенность';return {fields,signerRole:r.signerRole||'',individual:r.individual===true};
+ };
+ const material=(uid,t)=>JSON.stringify([uid,t.key,t.entityId,t.title,t.scope,t.basis,t.redelegation,t.place,t.signer,t.issuerLabel,t.approvalRef,t.layout,t.lines]);
  const proof=(uid,t)=>crypto.createHmac('sha256',key).update('template-preview:v1:'+material(uid,t)).digest('hex');
  const demo=async(v,uid,full)=>{
   const {co,t}=await build(v,full);
@@ -48,6 +59,6 @@ function catalog({sql,key,layouts=sandboxLayouts()}){
   const [rec]=await sql('INSERT INTO kn_poa_template_versions(issuer_id,form_key,version,fingerprint,approver_id,form) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(fingerprint) DO NOTHING RETURNING version',[t.entityId,t.key,t.version,fingerprint,uid,JSON.stringify(t)]);
   if(!rec){const [current]=await sql('SELECT version FROM kn_poa_template_versions WHERE fingerprint=$1',[fingerprint]);return {version:current.version,already:true};}return {version:rec.version};
  };
- return {info,canApprove,demo,approve};
+ return {info,canApprove,demo,approve,defaults};
 }
 module.exports={catalog,published,sandboxLayouts};

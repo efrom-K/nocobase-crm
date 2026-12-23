@@ -25,7 +25,9 @@ try{
  await page.locator('button[data-tab=poa]').waitFor({timeout:6000});assert.equal(await page.locator('[data-act=newpoa]').count(),0);
  await page.locator('button[data-tab=poa]').click();const formAction=page.getByRole('button',{name:'Сформировать доверенность',exact:true});assert.equal(await formAction.count(),1);
  await page.setViewportSize({width:390,height:844});assert.ok(await formAction.evaluate(e=>e.getBoundingClientRect().right<=innerWidth));await page.setViewportSize({width:1280,height:850});await formAction.click();
- const select=async(label,name)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('button',{name,exact:true}).click();};
+ const select=async(label,name)=>{const trigger=page.getByRole('button',{name:label,exact:true});await trigger.click();
+  // Safari pointer selection can clear focus with no related target before click.
+  await trigger.dispatchEvent('focusout',{relatedTarget:null});await page.getByRole('button',{name,exact:true}).click();assert.equal(await trigger.textContent(),name);};
  await select('Юрлицо','Без бланка');assert.equal(await page.locator('[data-issue]').isEnabled(),false);await select('Юрлицо','Демо организация');await select('Сотрудник или ручной ввод','Демо Сотрудник');assert.equal(await page.locator('[name=name]').inputValue(),'Демо Сотрудник');assert.equal(await page.locator('[name=passport]').inputValue(),'');
  await page.locator('[name=passport]').fill('Синтетический реквизит для проверки');
  for(const [k,d] of Object.entries({issued:'2026-12-01T10:00',start:'2026-12-01T10:00',end:'2026-12-01T11:00'}))await page.locator('[name='+k+']').fill(d);

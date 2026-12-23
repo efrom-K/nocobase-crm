@@ -1,0 +1,18 @@
+name: AHO Word acceptance
+on:
+  pull_request:
+    paths:
+      - 'plugins/aho-poa/**'
+      - 'tests/aho_stage/**'
+      - '.github/workflows/aho-word.yml'
+permissions:
+  contents: read
+jobs:
+  ephemeral-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tests/aho_stage/word-only-ci.sh

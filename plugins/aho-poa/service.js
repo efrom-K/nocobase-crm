@@ -31,7 +31,9 @@ function service({db,templates,key,layouts}) {
   return D.id(uid);
  };
  const prepare=async(v,t,tx)=>{
-  const p=D.input(v,t),[co]=await sql('SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=$1',[p.entityId],tx);
+  const wordOnly=!!v?.employeeId&&t.lines.some(l=>l.includes('{{passport}}'));
+  if(wordOnly&&v.passport)throw new Problem(422,'Для выбранного сотрудника не передавайте паспорт в форму');
+  const p=D.input(wordOnly?{...v,passport:'[Только в зарегистрированном Word]'}:v,t),[co]=await sql('SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=$1',[p.entityId],tx);
   if(!co) throw new Problem(404,'Юрлицо не найдено');
   if(p.employeeId) {
    const [e]=await sql("SELECT full_name,first_name,last_name,position,employment_type FROM crm_employees WHERE id=$1 AND status IS DISTINCT FROM 'fired'",[p.employeeId],tx);
@@ -40,7 +42,7 @@ function service({db,templates,key,layouts}) {
    if(name!==p.name||e.employment_type && e.employment_type!==p.kind) throw new Problem(409,'Карточка сотрудника изменилась');
    if(t.lines.some(l=>l.includes('{{position}}')) && e.position && e.position!==p.position)throw new Problem(409,'Должность в карточке изменилась');
   }
-  return {p,co};
+  return {p,co,wordOnly};
  };
  const template=async v=>{
   const t=(await forms()).find(x=>Number(x.entityId)===Number(v?.entityId)&&x.key===v?.templateKey&&x.version===v?.templateVersion);
@@ -48,36 +50,54 @@ function service({db,templates,key,layouts}) {
   return t;
  };
  const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
- const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co}=await prepare(v,t);return D.render(t,p,co,'ПРЕДПРОСМОТР');};
+ const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co}=await prepare(v,t);return D.render(t,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
+ // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
+ const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
+  const b=attempts.get(uid)||{until:now+ttl,n:0};attempts.set(uid,b);if(++b.n>20)throw new Problem(429,'Слишком много попыток. Повторите позднее');};
+ const scopedPassport=async(ctx,uid,t,p,tx)=>{
+  if(!ctx.state.currentRoles?.includes('aho')||!t.employeeWordPassport||t.approvalState!=='approved')throw new Problem(403,'Для этого бланка нужна роль АХО и утверждённая версия для выбранного юрлица');
+  const verified=await sql("SELECT 1 FROM kn_poa_template_versions WHERE issuer_id=$1 AND form_key=$2 AND version::text=$3 AND form->>'employeeWordPassport'='true'",[p.entityId,t.key,t.version],tx);
+  if(!verified.length)throw new Problem(403,'Шаблон не утверждён для этой операции');
+  // Require the existing explicit unscoped roster-view grant; an unexpected scope/field policy fails closed.
+  const allowed=await sql(`SELECT 1 FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=r.id WHERE r."dataSourceKey"='main' AND r."roleName"='aho' AND r.name='crm_employees' AND r."usingActionsConfig" AND a.name='view' AND a."scopeId" IS NULL AND (a.fields IS NULL OR a.fields::jsonb ? 'id')`,[],tx);
+  if(!allowed.length)throw new Problem(403,'Нет подтверждённого доступа к выбранному сотруднику');
+  throttle(uid);await sql('SELECT pg_advisory_xact_lock(hashtext($1))',['kn-poa-word:'+uid],tx);
+  const [cap]=await sql("SELECT count(*)::int AS n FROM kn_poa_documents WHERE owner_id=$1 AND recorded_at>now()-interval '15 minutes'",[uid],tx);
+  if(Number(cap.n)>=10)throw new Problem(429,'Слишком много документов за короткое время');
+  const row=await sql("SELECT h.passport FROM crm_hr_private h JOIN crm_employees e ON e.id=h.employee_id WHERE h.employee_id=$1 AND e.status='active' LIMIT 2",[p.employeeId],tx);
+  if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600)throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');
+  return row[0].passport.trim();
+ };
  const issue=async(ctx,v)=>{
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   const t=await template(v);
   return db.sequelize.transaction(async tx=>{
-   const {p,co}=await prepare(v,t,tx);
+   const {p,co,wordOnly}=await prepare(v,t,tx);
    const finger=crypto.createHmac('sha256',key).update(JSON.stringify(p)).digest('hex');
    // Serialize competing attempts before even allocating the registry record.
    await sql('SELECT pg_advisory_xact_lock(hashtext($1))',[String(uid)+':'+p.requestId],tx);
    const [old]=await sql('SELECT registry_id,document_no,fingerprint FROM kn_poa_documents WHERE owner_id=$1 AND request_id=$2',[uid,p.requestId],tx);
    if(old){if(old.fingerprint!==finger)throw new Problem(409,'Повторный запрос с изменёнными данными');return {id:String(old.registry_id),number:old.document_no};}
+   const pass=wordOnly?await scopedPassport(ctx,uid,t,p,tx):p.passport;
    const registry=db.getRepository('crm_aho_poa');
    const publicFields={legal_entity_id:p.entityId,to_whom:p.name,purpose:t.title,issued_on:v.issued.slice(0,10),valid_until:v.end.slice(0,10),status:'active'};
    const created=await registry.create({values:publicFields,transaction:tx,context:ctx});
    const rid=String(created.id),number='АХО-Д/'+v.issued.slice(0,4)+'/'+rid;
    if((await sql('SELECT 1 FROM crm_aho_poa WHERE number=$1 AND id<>$2',[number,rid],tx)).length)throw new Problem(409,'Такой номер уже есть в реестре');
    await registry.update({filterByTk:created.id,values:{number},transaction:tx,context:ctx});
-   const result=D.render(t,p,co,number),file=await word(result,t.layout);
-   const sealed=D.seal(key,{result,word64:file.toString('base64'),employeeId:p.employeeId,kind:p.kind,approvalRef:t.approvalRef},uid+':'+rid);
+   const result=D.render(t,{...p,passport:'[Только в зарегистрированном Word]'},co,number),file=await word(D.render(t,{...p,passport:pass},co,number),t.layout);
+   const sealed=D.seal(key,{result,safeMetadata:true,selectedPrivateWord:wordOnly,wordOnly:t.lines.some(l=>l.includes('{{passport}}')),word64:file.toString('base64'),employeeId:p.employeeId,kind:p.kind,approvalRef:t.approvalRef},uid+':'+rid);
    await sql('INSERT INTO kn_poa_documents (registry_id,owner_id,request_id,document_no,issued_at,starts_at,ends_at,template_key,template_version,fingerprint,sealed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[rid,uid,p.requestId,number,p.issued,p.start,p.end,t.key,t.version,finger,sealed],tx);
    return {id:rid,number};
   });
  };
- const read=async(ctx,id,download=false)=>{
+ const read=async(ctx,id,download=false,binary=false)=>{
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   const [r]=await sql('SELECT d.registry_id,d.sealed,d.starts_at,d.ends_at,p.status FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id WHERE d.registry_id=$1 AND d.owner_id=$2',[D.id(id),uid]);
   if(!r)throw new Problem(404,'Документ недоступен');
   const snap=D.unseal(key,r.sealed,uid+':'+r.registry_id),status=D.state(r);
-  if(download){if(status==='revoked')throw new Problem(409,'Доверенность отозвана');return {name:'Доверенность-'+snap.result.number.replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx',mime,base64:snap.word64};}
-  return {...snap.result,status};
+  if(download){if(snap.selectedPrivateWord&&!ctx.state.currentRoles?.includes('aho'))throw new Problem(403,'Необходима действующая роль АХО');if(!binary&&(snap.wordOnly||!snap.safeMetadata))throw new Problem(409,'Используйте скачивание Word');if(status==='revoked')throw new Problem(409,'Доверенность отозвана');return {name:'Доверенность-'+snap.result.number.replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx',mime,base64:snap.word64};}
+  return snap.safeMetadata?{...snap.result,status,wordOnly:snap.wordOnly}:{title:'Сформированная доверенность',number:snap.result.number,lines:['Полный оригинал доступен только в файле Word.'],wordOnly:true,status};
  };
  const revoke=async(ctx,id)=>{
   const uid=await guard(ctx),rid=D.id(id);
@@ -90,6 +110,6 @@ function service({db,templates,key,layouts}) {
    return {id:rid,status:'revoked'};
   });
  };
- return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>approvals.approve(ctx,await guard(ctx),v),document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),revoke};
+ return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>approvals.approve(ctx,await guard(ctx),v),document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),revoke};
 }
 module.exports={service,config};

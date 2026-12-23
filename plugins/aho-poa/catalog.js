@@ -55,7 +55,7 @@ function catalog({sql,key,layouts=sandboxLayouts()}){
   for(const k of ['name','inn','ogrn'])if(!String(co[k]||'').trim())throw new D.Problem(422,'В карточке юрлица не заполнены реквизиты: '+k);
   // Approval belongs to a verified signed-in human role, never to a user-provided approver ID.
   const fingerprint=crypto.createHash('sha256').update(material(uid,t)).digest('hex');t.version=crypto.randomUUID();t.approvalState='approved';t.approvedBy=String(uid);t.approvedOn=new Date().toISOString().slice(0,10);
-  delete t.review;D.validateForm(t);
+  t.employeeWordPassport=Number(layout.entityId)===Number(t.entityId)&&layout.approvalState==='draft'&&t.lines.some(l=>l.includes('{{passport}}'));delete t.review;D.validateForm(t);
   const [rec]=await sql('INSERT INTO kn_poa_template_versions(issuer_id,form_key,version,fingerprint,approver_id,form) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(fingerprint) DO NOTHING RETURNING version',[t.entityId,t.key,t.version,fingerprint,uid,JSON.stringify(t)]);
   if(!rec){const [current]=await sql('SELECT version FROM kn_poa_template_versions WHERE fingerprint=$1',[fingerprint]);return {version:current.version,already:true};}return {version:rec.version};
  };

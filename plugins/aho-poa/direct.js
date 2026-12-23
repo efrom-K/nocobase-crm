@@ -6,10 +6,10 @@ const unresolved=s=>typeof s!=='string'||!s.trim()||/[{}\[\]⟦⟧]/.test(s);
 const slots=t=>[...new Set(t.lines.flatMap(s=>Array.from(s.matchAll(/\{\{([a-z]+)\}\}/g),m=>m[1])))];
 const cap=(s,n)=>typeof s==='string'&&s.trim()?s.trim().slice(0,n):'';
 function derive(layout) {
- const r=layout.review||{};if(!(Number(layout.entityId)>0)||!r.purposeTitle||layout.approvalState!=='draft')return null;
+ const r=layout.review||{};if(!(Number(layout.entityId)>0)||!layout.review||layout.approvalState!=='draft')return null;
  const a=r.directProfile||{},preset={...r.preset,...a},s=slots(layout);
  const missing=[],values={};const f=(k,label,max=1000)=>{const v=cap(preset[k],max);if(unresolved(v))missing.push(label);return v||'['+label+']';};
- const title=cap(r.purposeTitle,160);for(const [k,n,max] of [['place','Место составления',180],['scope','Объём полномочий',5000],['basis','Основание полномочий',1000],['redelegation','Условие о передоверии',1000]])if(s.includes(k))values[k]=f(k,n,max);
+ const title=cap(r.purposeTitle||r.displayTitle||'Доверенность',160);for(const [k,n,max] of [['place','Место составления',180],['scope','Объём полномочий',5000],['basis','Основание полномочий',1000],['redelegation','Условие о передоверии',1000]])if(s.includes(k))values[k]=f(k,n,max);
  const src=cap(a.sourceRef||r.sourceRef,128),role=cap(a.signerRole||r.signerRole,100);
  if(!role&&!r.individual)missing.push('Должность подписанта');if(!src||!r.sourceMatched)missing.push('Оформленный образец этого доверителя');
  if(a.complete!==true||r.sourceDraftOnly)missing.push('Проверенный объём и ограничения полномочий');

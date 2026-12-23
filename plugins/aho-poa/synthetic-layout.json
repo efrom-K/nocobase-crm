@@ -1,0 +1,37 @@
+{
+  "key": "fixture-only",
+  "version": "draft",
+  "title": "Синтетический макет",
+  "entityId": null,
+  "approvalState": "draft",
+  "lines": [
+    "{{issuer}} · {{inn}} · {{ogrn}}",
+    "№ {{number}} · {{issued}} · {{place}}",
+    "{{signer}}: {{basis}}",
+    "{{representative}}, {{position}}; {{passport}}",
+    "{{scope}}",
+    "{{redelegation}}",
+    "С {{start}} до {{end}}.",
+    "Подпись __________________"
+  ],
+  "layout": {
+    "base": {
+      "font": "Arial",
+      "size": 24
+    },
+    "blocks": [
+      "title",
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "review": {
+    "verifiedIssuerName": []
+  }
+}

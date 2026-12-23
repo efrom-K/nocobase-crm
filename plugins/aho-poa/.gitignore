@@ -1,0 +1,5 @@
+node_modules/
+local-templates/
+*.docx
+*.pdf
+.env*

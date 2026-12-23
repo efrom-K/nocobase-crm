@@ -1,0 +1,25 @@
+// Read-only layout drafts may be previewed; only a verified approver can activate a version.
+function poaSaveBase64(f){const bytes=Uint8Array.from(atob(f.base64),c=>c.charCodeAt(0)),u=URL.createObjectURL(new Blob([bytes],{type:f.mime}));const a=document.createElement('a');a.href=u;a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}
+async function poaDraftPanel(initialCompany,after){
+ await aPoaInit();if(!poaOptions)return;
+ const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Бланки доверенностей<small>Макет не является доверенностью и не вносится в реестр</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b poa-sheet"><div class="hr-form"></div><p role="status" class="poa-hint"></p><div data-paper></div><div class="poa-footer"><button class="hr-btn" data-sample>Скачать черновик Word</button><button class="hr-btn pri" data-check>Проверить версию</button><button class="hr-btn pri" disabled data-approve>Утвердить версию для юрлица</button></div></div>',true);
+ const box=m.querySelector('.poa-sheet'),form=box.querySelector('.hr-form'),msg=box.querySelector('[role=status]'),paper=box.querySelector('[data-paper]'),sample=box.querySelector('[data-sample]'),check=box.querySelector('[data-check]'),approve=box.querySelector('[data-approve]'),fields={};
+ let entityId=initialCompany||'',layoutKey=poaOptions.layouts?.[0]?.key||'',proof=null,locked=false;
+ const reset=()=>{proof=null;approve.disabled=true;paper.replaceChildren();msg.textContent='';};
+ const add=(k,label,type)=>{const f=document.createElement('div');f.className='hr-f'+(type==='area'?' full':'');const l=document.createElement('label');l.textContent=label;const n=document.createElement(type==='picker'?'div':type==='area'?'textarea':'input');if(type==='picker'){n.className='poa-picker';}else{n.id='poa-approve-'+k;n.autocomplete='off';l.htmlFor=n.id;if(type==='check')n.type='checkbox';else if(type!=='area')n.type='text';}f.append(l,n);form.append(f);fields[k]=n;return n;};
+ poaPicker(add('company','Юрлицо','picker'),ah.d.les.map(x=>[String(x.id),x.name]),String(entityId),v=>{entityId=v;reset();},'Юрлицо бланка');
+ poaPicker(add('template','Основа оформления','picker'),(poaOptions.layouts||[]).map(x=>[x.key,x.label]),layoutKey,v=>{layoutKey=v;reset();},'Основа оформления');
+ const labels=[['title','Название и назначение бланка'],['place','Место составления'],['signer','ФИО и должность проверенного подписанта'],['basis','Основание полномочий подписанта'],['scope','Точный объём полномочий представителя (дословно из согласованного бланка)'],['redelegation','Условие о передоверии из согласованного бланка'],['approvalRef','Номер/дата или внутреннее обозначение согласованного образца'],['issuerConfirmation','Введите полное название выбранного юрлица для подтверждения']];
+ if(poaOptions.canApprove){
+  for(const [k,l] of labels)add(k,l,['basis','scope','redelegation'].includes(k)?'area':'text');
+  add('explicitIssuerMapping','Проверено: этот макет и полномочия относятся к выбранному юрлицу','check');
+  add('confirmed','Утверждаю этот текст, сроковые поля и подписанта для оформления новых документов','check');
+ }else{check.hidden=true;approve.hidden=true;msg.textContent='Доступен ознакомительный черновик. Утверждение выполняет уполномоченный АХО или администратор.';}
+ form.oninput=reset;
+ function values(){const v={entityId,layoutKey};for(const [k] of labels)v[k]=fields[k]?.value||'';v.explicitIssuerMapping=!!fields.explicitIssuerMapping?.checked;v.confirmed=!!fields.confirmed?.checked;return v;}
+ const run=async mode=>{if(locked||!entityId||!layoutKey){if(!entityId)msg.textContent='Выберите юрлицо.';return;}locked=true;form.inert=true;sample.disabled=check.disabled=approve.disabled=true;
+ try{const v=values();if(mode==='approve'){if(!v.confirmed||!v.explicitIssuerMapping||!proof)throw Error('Сначала подтвердите сверку и проверьте версию.');await poaApi('approve',{...v,proof});m.remove();await aPoaInit();await after?.();hToast('Версия бланка утверждена для выбранного юрлица');return;}
+ const result=await poaApi('draft',{...v,forApproval:mode==='check'});paper.innerHTML=aPoaDocMarkup(result,true);if(mode==='download')poaSaveBase64(result);
+ proof=result.proof;msg.textContent=proof?'Текст проверен. Теперь версию можно утвердить.':'Черновик. Реестр не менялся.';}
+ catch(e){proof=null;msg.textContent=e?.response?.data?.errors?.[0]?.message||e.message||'Не удалось выполнить операцию.';}finally{locked=false;form.inert=false;sample.disabled=check.disabled=false;approve.disabled=!proof;}};sample.onclick=()=>run('download');check.onclick=()=>run('check');approve.onclick=()=>run('approve');
+}

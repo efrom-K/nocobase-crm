@@ -1,0 +1,25 @@
+{
+  "name": "@kn-crm/plugin-aho-poa",
+  "version": "0.1.0",
+  "main": "server.js",
+  "displayName": "АХО: подготовка доверенностей",
+  "dependencies": {
+    "docx": "9.5.1"
+  },
+  "description": "AHO printable power of attorney",
+  "license": "UNLICENSED",
+  "files": [
+    "server.js",
+    "domain.js",
+    "service.js",
+    "catalog.js",
+    "word.js",
+    "synthetic-layout.json",
+    "up.sql",
+    "rollback.sql",
+    "dist/client/index.js"
+  ],
+  "bundledDependencies": [
+    "docx"
+  ]
+}

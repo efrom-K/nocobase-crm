@@ -648,7 +648,7 @@ function aPdfCurrent() {
 }
 function aRender() {
   const head = ah.tab === 'home'
-    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button><button type="button" class="hr-btn" data-aho-pdf>Скачать PDF</button>' + aPoaCreateBtn() + '<button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
+    ? '<div class="hr-head"><h2 class="hr-title">Административно-хозяйственный отдел</h2>' + crmSettingsGear('АХО') + '<button class="hr-btn" data-act="ahoxlsx">⬇ Выгрузить в Excel</button><button type="button" class="hr-btn" data-aho-pdf>Скачать PDF</button><button class="hr-new" data-act="newexp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Счёт</button></div>'
     : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу АХО">← АХО</button><div class="hr-title">' + A_SECTIONS[ah.tab] + '</div></div>';
   aRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: aRenderHome, routines: aRenderRoutines, money: aRenderMoney, poa: aRenderPoa, fire: aRenderFire, mail: aRenderMail, cars: aRenderCars, mailing: aRenderMailing, att: aRenderAtt })[ah.tab]();
@@ -992,7 +992,7 @@ function aRenderPoa() {
   const byLe = {};
   filtered.forEach(function(p) { (byLe[p.legal_entity_id || 0] = byLe[p.legal_entity_id || 0] || []).push(p); });
   aBody().innerHTML = '<div class="hr-bar"><select data-f="poaLe"><option value="">Все юрлица</option>' + ah.d.les.map(function(l) { return '<option value="' + l.id + '"' + (ah.poaLe === String(l.id) ? ' selected' : '') + '>' + hEsc(l.name) + '</option>'; }).join('') + '</select>'
-    + aPoaCreateBtn() + (aDirectorView()?'':'<button class="hr-new" data-act="newpoalegacy">Внести готовую</button>') + '</div>' + aPoaFilters(list)
+    + aPoaCreateBtn() + (aDirectorView()?'':'<button class="hr-btn" data-act="newpoalegacy">Внести готовую</button>') + '</div>' + aPoaFilters(list)
     + (filtered.length ? Object.keys(byLe).map(function(k) {
       return '<div class="hr-grp">' + hEsc(aLeName(k) || 'Юрлицо не указано') + '<span>' + byLe[k].length + '</span></div><div class="hr-card" tabindex="0" role="region" aria-label="Список записей"><table><thead><tr><th>На кого</th><th>Для чего</th><th>Номер</th><th>Выдана</th><th>Срок</th></tr></thead><tbody>'
         + byLe[k].map(function(p) {

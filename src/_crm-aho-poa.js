@@ -48,9 +48,14 @@ function aPoaStyle(){
 function poaPicker(host,rows,selected,onchange,label){
  host.innerHTML='';const b=document.createElement('button'),l=document.createElement('div');b.type='button';b.setAttribute('aria-label',label);b.setAttribute('aria-expanded','false');l.className='poa-list';l.hidden=true;host.append(b,l);
  const set=()=>{b.textContent=(rows.find(r=>String(r[0])===String(selected))||['','Выберите…'])[1];};set();
- const close=()=>{l.hidden=true;b.setAttribute('aria-expanded','false');};
+ const close=()=>{l.hidden=true;b.setAttribute('aria-expanded','false');};const sheet=host.closest('.poa-sheet');
+ if(sheet&&!sheet.hasAttribute('data-poa-outside')){sheet.setAttribute('data-poa-outside','1');sheet.addEventListener('pointerdown',e=>{for(const menu of sheet.querySelectorAll('.poa-picker')){if(!menu.contains(e.target)){const list=menu.querySelector('.poa-list'),button=menu.querySelector('button');if(list)list.hidden=true;if(button)button.setAttribute('aria-expanded','false');}}});}
+ if(!rows.length){b.disabled=true;b.textContent='Нет доступных вариантов';}
+
  for(const [id,title] of rows){const o=document.createElement('button');o.type='button';o.textContent=title;o.onclick=()=>{selected=id;set();close();b.focus();onchange(id);};l.append(o);}
- b.onclick=()=>{l.hidden=!l.hidden;b.setAttribute('aria-expanded',String(!l.hidden));if(!l.hidden)l.querySelector('button')?.focus();};host.onfocusout=e=>{if(!host.contains(e.relatedTarget))close();};
+ // Safari can dispatch focusout with relatedTarget=null as an option is pressed, before click.
+ b.onclick=()=>{l.hidden=!l.hidden;b.setAttribute('aria-expanded',String(!l.hidden));};
+ host.onfocusout=e=>{if(e.relatedTarget&&!host.contains(e.relatedTarget))close();};
  host.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close();b.focus();}if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const opts=Array.from(l.children);l.hidden=false;b.setAttribute('aria-expanded','true');const i=opts.indexOf(document.activeElement);opts[(i+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length]?.focus();}};
 }
 async function aPoaPassportAccess(){
@@ -70,7 +75,7 @@ async function aPoaWizard(){
  function reset(){prev.replaceChildren();if(!uncertain)msg.textContent='';}
  form.oninput=reset;
  function status(){save.disabled=busy||!t||!poaOptions.ready;peek.disabled=busy||!t;holders.passport.hidden=!t?.passport;holders.position.hidden=!t?.position;fields.passport.disabled=!t?.passport;
- msg.textContent=!entityId?'Сначала выберите юрлицо.':!t?'Для этого юрлица пока нет утверждённого бланка. Запись не создаётся.':!poaOptions.ready?'Хранилище не настроено. Доступен только предпросмотр.':'Полномочия и подписант берутся из утверждённого бланка.';}
+ msg.textContent=!entityId?'Сначала выберите юрлицо.':!t?'У юрлица пока нет выбранного утверждённого бланка. Откройте «Бланки и черновики», чтобы посмотреть или согласовать макет. Запись не создаётся.':!poaOptions.ready?'Хранилище не настроено. Доступен только предпросмотр.':'Полномочия и подписант берутся из утверждённого бланка.';}
  async function fill(id){
   const n=++seq;employeeId=id;fields.passport.value='';const e=(ah.d.emps||[]).find(x=>String(x.id)===String(id));fields.name.value=e?(e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')):'';fields.position.value=e?.position||'';fields.name.readOnly=!!e;fields.position.readOnly=!!e?.position;reset();
   if(!id||!t?.passport||!(await aPoaPassportAccess()))return;

@@ -44,7 +44,7 @@ function render(t,p,company,number){
 }
 function supports(roles){return Array.isArray(roles)&&roles.some(r=>['root','admin','aho'].includes(r));}
 function state(r,now=Date.now()){
- if(r.status==='revoked') return 'revoked';if(r.ends_at && +new Date(r.ends_at)<=now)return 'expired';
+ if(['revoked','draft_incomplete','awaiting_signature'].includes(r.status))return r.status;if(r.ends_at && +new Date(r.ends_at)<=now)return 'expired';
  if(r.starts_at && +new Date(r.starts_at)>now)return 'future';return 'active';
 }
 function seal(key,data,context){const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,iv);c.setAAD(Buffer.from(context));

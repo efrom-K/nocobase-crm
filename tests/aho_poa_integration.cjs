@@ -23,3 +23,19 @@ test('a short burst cannot produce an unbounded series of private Words',async t
  await assert.rejects(svc.issue(ctx,fresh()),{status:429});await svc.issue(ctx,original);
  assert.equal((await pg.query('select count(*)::int as n from kn_poa_documents')).rows[0].n,10);
 });
+test('fixed source → single click, no approval, distinct pending or incomplete status',async t=>{
+ const {pg,db,ctx}=await setup({protectedWord:true});t.after(()=>pg.close());
+ const {service}=require('../plugins/aho-poa/service'),form=require('../plugins/aho-poa/synthetic-layout.json');
+ await pg.exec('TRUNCATE kn_poa_template_versions');
+ const layout={...form,entityId:1,review:{sourceMatched:true,purposeTitle:'Выдать учебную доверенность',issuerLegalForm:'ООО',directProfile:{signerRole:'Руководитель',scope:'Действия в учебной базе',basis:'Демо основание',place:'Учебный город',redelegation:'Только условный пример',sourceRef:'fixture',complete:true}}};
+ const svc=service({db,templates:[],key:Buffer.alloc(32,5),layouts:[layout,{...layout,key:'unconfirmed',review:{...layout.review,directProfile:undefined}}]});
+ const opt=await svc.info(ctx);assert.equal(opt.canApprove,false);assert.equal(opt.templates.length,2);
+ const call=template=>({entityId:1,employeeId:8,templateKey:template.key,templateVersion:template.version,requestId:require('node:crypto').randomUUID(),issued:'2026-01-02T10:00',start:'2026-01-02T10:00',end:'2026-01-09T10:00'});
+ const read=async r=>{const f=await svc.attachment(ctx,r.id);return (await require('jszip').loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('string')};
+ const v1=call(opt.templates[0]);await assert.rejects(svc.issue(ctx,{...v1,scope:'Different'}),{status:422});
+ const [ready,again]=await Promise.all([svc.issue(ctx,v1),svc.issue(ctx,v1)]);assert.deepEqual(ready,again);assert.equal(ready.status,'awaiting_signature');assert.equal((await svc.document(ctx,ready.id)).status,'awaiting_signature');assert.match(await read(ready),/QA-PASSPORT-ONLY-WORD/);
+ const incomplete=await svc.issue(ctx,call(opt.templates[1]));assert.equal(incomplete.status,'draft_incomplete');const word=await read(incomplete);assert.match(word,/ЧЕРНОВИК/);assert.doesNotMatch(word,/QA-PASSPORT-ONLY-WORD/);
+ await pg.exec('DELETE FROM crm_hr_private');const missing=await svc.issue(ctx,call(opt.templates[0]));assert.equal(missing.status,'draft_incomplete');assert.match(await read(missing),/Удостоверяющий документ/);
+ assert.equal((await pg.query('select count(*)::int as n from kn_poa_template_versions')).rows[0].n,0);
+ await svc.revoke(ctx,ready.id);await assert.rejects(svc.attachment(ctx,ready.id),{status:409});
+});

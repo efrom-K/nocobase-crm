@@ -2,7 +2,6 @@
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-permissions.js
 // @include src/_crm-aho-poa.js
-// @include src/_crm-aho-poa-approval.js
 // «Дашборд АХО» — вкладка «АХО» на «Главной» (/admin/dashpage01/tab/hometabaho1, блок crmblock008; старая /admin/ahodash01, crmblock005, оставлена для ссылок) — рабочее место офис-менеджера (административно-хозяйственный отдел).
 // Устроен как дашборд HR: главный экран = плитки разделов + лента «Требует внимания»; клик по плитке открывает раздел, «← Дашборд АХО» возвращает.
 // Разделы повторяют её работу: регулярные дела по регламенту, счета (согласование, оплата, закрывающие) и регулярные платежи с планом/фактом,
@@ -57,6 +56,7 @@ if (!document.getElementById('crm-aho-style')) {
     .hr-seg { display:inline-flex; border:1px solid #c3cad8; border-radius:6px; overflow:hidden; }
     .hr-seg button { border:none; background:#fff; padding:7px 12px; font:inherit; font-size:13px; cursor:pointer; color:#3a4256; }
     .hr-seg button.on { background:#1c2d58; color:#fff; font-weight:600; }
+    .hr-seg[aria-label="Статус доверенности"] { max-width:100%; flex-wrap:wrap; }
     .hr-only { display:flex; gap:10px; align-items:center; background:#eef2f9; border:1px solid #dde5f3; border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:13.5px; }
     .hr-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:14px; }
     .hr-tile { border:1px solid #dfe3ec; border-radius:10px; padding:12px 14px; background:#fff; }
@@ -584,7 +584,7 @@ function aAlerts() {
   const noDate = d.poa.filter(function(p) { return p.status !== 'revoked' && !p.valid_until; });
   d.poa.filter(function(p) { return p.status !== 'revoked' && p.valid_until; }).forEach(function(p) {
     const n = hDays(t, p.valid_until);
-    if ((aPoaStatus(p)==='expired') && n > -60) add(1, 'Доверенность истекла: ' + p.to_whom + ' — ' + (p.purpose || ''), aLeName(p.legal_entity_id) + ', до ' + hDate(p.valid_until), { poa: p.id }, p.valid_until);
+    if ((aPoaCalendar(p)==='expired') && n > -60) add(1, 'Доверенность истекла: ' + p.to_whom + ' — ' + (p.purpose || ''), aLeName(p.legal_entity_id) + ', до ' + hDate(p.valid_until), { poa: p.id }, p.valid_until);
     else if (n >= 0 && n <= 30) add(1, 'Доверенность истекает: ' + p.to_whom + ' — ' + (p.purpose || ''), aLeName(p.legal_entity_id) + ', до ' + hDate(p.valid_until), { poa: p.id }, p.valid_until);
   });
   if (noDate.length) add(2, 'Доверенности без срока действия: ' + noDate.length, 'укажите «Действует до» — иначе не будет напоминаний', { tab: 'poa' });
@@ -688,7 +688,7 @@ function aRenderHome() {
   const todayR = act.filter(function(r) { return r.next_on && hD(r.next_on) <= t; });
   const openExp = d.exps.filter(function(x) { return ['new', 'approval', 'approved', 'paid', 'docs'].indexOf(x.status) !== -1; });
   const month = t.slice(0, 7), paidMonth = d.exps.filter(function(x) { return x.paid_on && hD(x.paid_on).slice(0, 7) === month; }).reduce(function(s, x) { return s + (Number(x.amount) || 0); }, 0);
-  const poaAct = d.poa.filter(function(p) { return p.status !== 'revoked' && (!p.valid_until || hD(p.valid_until) >= t); });
+  const poaAct = d.poa.filter(function(p) { return !['revoked','awaiting_signature','draft_incomplete'].includes(aPoaStatus(p)) && (!p.valid_until || hD(p.valid_until) >= t); });
   const fireOpen = d.fire.filter(function(f) { return f.status !== 'fixed'; });
   const mailOpen = d.mail.filter(function(x) { return x.status !== 'done' && x.status !== 'answered'; });
   const finesOpen = d.fines.filter(function(f) { return !f.paid_on; });
@@ -988,7 +988,7 @@ function aPoaState(p) {
 function aRenderPoa() {
   aPoaArm();
   const list = ah.d.poa.filter(function(p) { return !ah.poaLe || String(p.legal_entity_id) === ah.poaLe; });
-  const filtered = list.filter(p=>!ah.poaStatus||aPoaStatus(p)===ah.poaStatus);
+  const filtered = list.filter(p=>aPoaMatches(p,ah.poaStatus));
   const byLe = {};
   filtered.forEach(function(p) { (byLe[p.legal_entity_id || 0] = byLe[p.legal_entity_id || 0] || []).push(p); });
   aBody().innerHTML = '<div class="hr-bar"><select data-f="poaLe"><option value="">Все юрлица</option>' + ah.d.les.map(function(l) { return '<option value="' + l.id + '"' + (ah.poaLe === String(l.id) ? ' selected' : '') + '>' + hEsc(l.name) + '</option>'; }).join('') + '</select>'
@@ -1394,7 +1394,7 @@ function aExportXlsx() {
     rows: d.routines.slice().sort(function(a, b) { return (a.active === false) - (b.active === false) || String(a.next_on || '9').localeCompare(String(b.next_on || '9')); })
       .map(function(r) { return [r.title || '', aRoutineWhen(r), dt(r.next_on), dt(r.last_done_on), r.active === false ? 'нет' : 'да']; }) });
   const poaSt = function(p) {
-    if(p.poa_ends_at) return ({expired:'истекла',active:'действует',future:'ещё не действует',revoked:'отозвана'})[aPoaStatus(p)];
+    if(p.poa_ends_at||['awaiting_signature','draft_incomplete'].includes(p.status)) return ({awaiting_signature:'ожидает подписи',draft_incomplete:'черновик · требуется дополнение',revoked:'отозвана'})[aPoaStatus(p)] + (aPoaCalendar(p)==='expired'?' · срок истёк':'');
     if (p.status === 'revoked') return 'отозвана';
     if (!p.valid_until) return 'срок не указан';
     const n = hDays(hToday(), p.valid_until);

@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'), crypto=require('node:crypto'), D=require('./domain');
 const {Problem}=D;
-const {word,mime}=require('./word');
+const {word,mime}=require('./word'),Direct=require('./direct');
 const {catalog,published,sandboxLayouts}=require('./catalog');
 const path=require('node:path');
 const KEY=/^[A-Za-z0-9+/]{43}=$/;
@@ -23,14 +23,28 @@ function config(env=process.env) {
 function service({db,templates,key,layouts}) {
  const sql=async(q,b=[],tx)=> (await db.sequelize.query(q,{bind:b,transaction:tx,logging:false}))[0];
  const approvals=catalog({sql,key,layouts});
- const forms=async()=>[...templates,...await published(sql)];
+ const fixed=(layouts||[]).map(Direct.derive).filter(Boolean);
+ const forms=async()=>fixed.length?fixed:[...templates,...await published(sql)];
  const guard=async ctx=>{
   const uid=ctx.state?.currentUser?.id;if(!uid)throw new Problem(401,'Войдите в CRM');
   if(!D.supports(ctx.state.currentRoles))throw new Problem(403,'Недостаточно прав');
   if((await sql('SELECT 1 FROM crm_readonly_users WHERE user_id=$1',[uid])).length)throw new Problem(403,'Доступ только для просмотра');
   return D.id(uid);
  };
- const prepare=async(v,t,tx)=>{
+ const rosterAllowed=async tx=>(await sql(`SELECT 1 FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=r.id WHERE r."dataSourceKey"='main' AND r."roleName"='aho' AND r.name='crm_employees' AND r."usingActionsConfig" AND a.name='view' AND a."scopeId" IS NULL AND (a.fields IS NULL OR a.fields::jsonb ? 'id')`,[],tx)).length>0;
+ const prepare=async(v,t,tx,ctx)=>{
+  if(t.direct){
+   Direct.allowInput(v);const [row]=await sql('SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=$1',[D.id(v.entityId)],tx);
+   if(!row)throw new Problem(404,'Юрлицо не найдено');const {form,co,missing}=Direct.forCompany(t,row);let name=v.name,position=v.position,kind=v.kind||'external';
+   if(v.employeeId){if(ctx?.state.currentRoles?.includes('aho')&&!await rosterAllowed(tx))throw new Problem(403,'Недостаточно доступа к справочнику сотрудников');const [e]=await sql("SELECT full_name,first_name,last_name,position,employment_type FROM crm_employees WHERE id=$1 AND status='active'",[D.id(v.employeeId)],tx);
+    if(!e)throw new Problem(409,'Сотрудник недоступен. Обновите список');const actual=(e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')).trim();
+    if(v.name&&v.name!==actual||v.position&&v.position!==e.position||v.kind&&v.kind!==(e.employment_type||'staff'))throw new Problem(409,'Карточка сотрудника изменилась');
+    name=actual;position=e.position;kind=e.employment_type||'staff';}
+   const required=k=>t.lines.some(l=>l.includes('{{'+k+'}}'));if(!name)throw new Problem(422,'Выберите представителя или укажите его имя');
+   if(required('position')&&!position){position='[Должность представителя]';missing.push('Должность представителя');}
+   if(required('passport')&&!v.employeeId)missing.push('Удостоверяющий документ представителя');
+   const p=D.input({...v,name,position,kind,passport:required('passport')?'[Только в зарегистрированном Word]':''},form);
+   return {p,co,renderForm:form,missing,wordOnly:!!v.employeeId&&required('passport')};}
   const wordOnly=!!v?.employeeId&&t.lines.some(l=>l.includes('{{passport}}'));
   if(wordOnly&&v.passport)throw new Problem(422,'Для выбранного сотрудника не передавайте паспорт в форму');
   const p=D.input(wordOnly?{...v,passport:'[Только в зарегистрированном Word]'}:v,t),[co]=await sql('SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=$1',[p.entityId],tx);
@@ -42,53 +56,60 @@ function service({db,templates,key,layouts}) {
    if(name!==p.name||e.employment_type && e.employment_type!==p.kind) throw new Problem(409,'Карточка сотрудника изменилась');
    if(t.lines.some(l=>l.includes('{{position}}')) && e.position && e.position!==p.position)throw new Problem(409,'Должность в карточке изменилась');
   }
-  return {p,co,wordOnly};
+  return {p,co,wordOnly,renderForm:t,missing:[]};
  };
  const template=async v=>{
   const t=(await forms()).find(x=>Number(x.entityId)===Number(v?.entityId)&&x.key===v?.templateKey&&x.version===v?.templateVersion);
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
- const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co}=await prepare(v,t);return D.render(t,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
+ const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
   const b=attempts.get(uid)||{until:now+ttl,n:0};attempts.set(uid,b);if(++b.n>20)throw new Problem(429,'Слишком много попыток. Повторите позднее');};
+ const budget=async(uid,tx)=>{throttle(uid);await sql('SELECT pg_advisory_xact_lock(hashtext($1))',['kn-poa-word:'+uid],tx);
+  const [cap]=await sql("SELECT count(*)::int AS n FROM kn_poa_documents WHERE owner_id=$1 AND recorded_at>now()-interval '15 minutes'",[uid],tx);
+  if(Number(cap.n)>=10)throw new Problem(429,'Слишком много документов за короткое время');};
  const scopedPassport=async(ctx,uid,t,p,tx)=>{
-  if(!ctx.state.currentRoles?.includes('aho')||!t.employeeWordPassport||t.approvalState!=='approved')throw new Problem(403,'Для этого бланка нужна роль АХО и утверждённая версия для выбранного юрлица');
-  const verified=await sql("SELECT 1 FROM kn_poa_template_versions WHERE issuer_id=$1 AND form_key=$2 AND version::text=$3 AND form->>'employeeWordPassport'='true'",[p.entityId,t.key,t.version],tx);
+  if(!ctx.state.currentRoles?.includes('aho')||!t.employeeWordPassport||(!t.direct&&t.approvalState!=='approved'))throw new Problem(403,'Для этого бланка нужна роль АХО и утверждённая версия для выбранного юрлица');
+  const verified=t.direct?fixed.filter(f=>f===t&&f.employeeWordPassport&&!f.incomplete):await sql("SELECT 1 FROM kn_poa_template_versions WHERE issuer_id=$1 AND form_key=$2 AND version::text=$3 AND form->>'employeeWordPassport'='true'",[p.entityId,t.key,t.version],tx);
   if(!verified.length)throw new Problem(403,'Шаблон не утверждён для этой операции');
   // Require the existing explicit unscoped roster-view grant; an unexpected scope/field policy fails closed.
-  const allowed=await sql(`SELECT 1 FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=r.id WHERE r."dataSourceKey"='main' AND r."roleName"='aho' AND r.name='crm_employees' AND r."usingActionsConfig" AND a.name='view' AND a."scopeId" IS NULL AND (a.fields IS NULL OR a.fields::jsonb ? 'id')`,[],tx);
-  if(!allowed.length)throw new Problem(403,'Нет подтверждённого доступа к выбранному сотруднику');
-  throttle(uid);await sql('SELECT pg_advisory_xact_lock(hashtext($1))',['kn-poa-word:'+uid],tx);
-  const [cap]=await sql("SELECT count(*)::int AS n FROM kn_poa_documents WHERE owner_id=$1 AND recorded_at>now()-interval '15 minutes'",[uid],tx);
-  if(Number(cap.n)>=10)throw new Problem(429,'Слишком много документов за короткое время');
+  if(!await rosterAllowed(tx))throw new Problem(403,'Нет подтверждённого доступа к выбранному сотруднику');
+  if(!t.direct)await budget(uid,tx);
   const row=await sql("SELECT h.passport FROM crm_hr_private h JOIN crm_employees e ON e.id=h.employee_id WHERE h.employee_id=$1 AND e.status='active' LIMIT 2",[p.employeeId],tx);
-  if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600)throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');
+  if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600){if(t.direct)return null;throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');}
   return row[0].passport.trim();
  };
  const issue=async(ctx,v)=>{
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   const t=await template(v);
   return db.sequelize.transaction(async tx=>{
-   const {p,co,wordOnly}=await prepare(v,t,tx);
+   const {p,co,wordOnly,renderForm,missing}=await prepare(v,t,tx,ctx);
    const finger=crypto.createHmac('sha256',key).update(JSON.stringify(p)).digest('hex');
    // Serialize competing attempts before even allocating the registry record.
    await sql('SELECT pg_advisory_xact_lock(hashtext($1))',[String(uid)+':'+p.requestId],tx);
-   const [old]=await sql('SELECT registry_id,document_no,fingerprint FROM kn_poa_documents WHERE owner_id=$1 AND request_id=$2',[uid,p.requestId],tx);
-   if(old){if(old.fingerprint!==finger)throw new Problem(409,'Повторный запрос с изменёнными данными');return {id:String(old.registry_id),number:old.document_no};}
-   const pass=wordOnly?await scopedPassport(ctx,uid,t,p,tx):p.passport;
+   const [old]=await sql('SELECT d.registry_id,d.document_no,d.fingerprint,p.status FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id WHERE d.owner_id=$1 AND d.request_id=$2',[uid,p.requestId],tx);
+   if(old){if(old.fingerprint!==finger)throw new Problem(409,'Повторный запрос с изменёнными данными');return {id:String(old.registry_id),number:old.document_no,...(t.direct?{status:old.status}:{})};}
+   if(t.direct)await budget(uid,tx);
+   let pass=t.direct?'[Удостоверяющий документ представителя не подставлен]':p.passport;
+   if(wordOnly&&(!t.direct||!missing.length)){const val=await scopedPassport(ctx,uid,t,p,tx);if(val)pass=val;else missing.push('Удостоверяющий документ представителя');}
+   const status=t.direct?(missing.length?'draft_incomplete':'awaiting_signature'):'active';
    const registry=db.getRepository('crm_aho_poa');
-   const publicFields={legal_entity_id:p.entityId,to_whom:p.name,purpose:t.title,issued_on:v.issued.slice(0,10),valid_until:v.end.slice(0,10),status:'active'};
+   const publicFields={legal_entity_id:p.entityId,to_whom:p.name,purpose:t.title,issued_on:v.issued.slice(0,10),valid_until:v.end.slice(0,10),status};
    const created=await registry.create({values:publicFields,transaction:tx,context:ctx});
    const rid=String(created.id),number='АХО-Д/'+v.issued.slice(0,4)+'/'+rid;
    if((await sql('SELECT 1 FROM crm_aho_poa WHERE number=$1 AND id<>$2',[number,rid],tx)).length)throw new Problem(409,'Такой номер уже есть в реестре');
    await registry.update({filterByTk:created.id,values:{number},transaction:tx,context:ctx});
-   const result=D.render(t,{...p,passport:'[Только в зарегистрированном Word]'},co,number),file=await word(D.render(t,{...p,passport:pass},co,number),t.layout);
-   const sealed=D.seal(key,{result,safeMetadata:true,selectedPrivateWord:wordOnly,wordOnly:t.lines.some(l=>l.includes('{{passport}}')),word64:file.toString('base64'),employeeId:p.employeeId,kind:p.kind,approvalRef:t.approvalRef},uid+':'+rid);
+   const marked={...renderForm,title:status==='draft_incomplete'?'ЧЕРНОВИК · ТРЕБУЕТСЯ ДОПОЛНЕНИЕ · '+t.title:t.title};
+   const result=D.render(marked,{...p,passport:'[Паспортные данные не отображаются]'},co,number),final=D.render(marked,{...p,passport:pass},co,number);
+   if(status==='draft_incomplete'){const why='Для завершения: '+[...new Set(missing)].join('; ')+'.';result.lines.push(why);final.lines.push(why);}
+   const layout=status==='draft_incomplete'?{...t.layout,blocks:[...t.layout.blocks,final.lines.length-1]}:t.layout;
+   const file=await word(final,layout);
+   const sealed=D.seal(key,{result,safeMetadata:true,selectedPrivateWord:wordOnly&&status!=='draft_incomplete',wordOnly:t.lines.some(l=>l.includes('{{passport}}')),word64:file.toString('base64'),employeeId:p.employeeId,kind:p.kind,approvalRef:t.approvalRef},uid+':'+rid);
    await sql('INSERT INTO kn_poa_documents (registry_id,owner_id,request_id,document_no,issued_at,starts_at,ends_at,template_key,template_version,fingerprint,sealed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[rid,uid,p.requestId,number,p.issued,p.start,p.end,t.key,t.version,finger,sealed],tx);
-   return {id:rid,number};
+   return {id:rid,number,...(t.direct?{status}: {})};
   });
  };
  const read=async(ctx,id,download=false,binary=false)=>{
@@ -110,6 +131,6 @@ function service({db,templates,key,layouts}) {
    return {id:rid,status:'revoked'};
   });
  };
- return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>approvals.approve(ctx,await guard(ctx),v),document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),revoke};
+ return {info,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>{const uid=await guard(ctx);if(fixed.length)throw new Problem(403,'Выдача использует встроенный каталог бланков');return approvals.approve(ctx,uid,v);},document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),revoke};
 }
 module.exports={service,config};

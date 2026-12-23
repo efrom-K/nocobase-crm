@@ -30,5 +30,5 @@ test('an original kept for reference cannot publish via approval even for an adm
  assert.ok((await svc.info(ctx)).layouts[0].sampleOnly);const opt={entityId:1,layoutKey:layout.key};
  const draft=await svc.draft(ctx,opt);assert.match(draft.title,/ЧЕРНОВИК/);assert.equal(draft.proof,null);
  const admin={state:{currentUser:{id:5},currentRoles:['admin']}};await assert.rejects(svc.draft(admin,{...opt,forApproval:true}),{status:422});
- await assert.rejects(svc.approve(admin,{...opt,confirmed:true}),{status:422});assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,0);
+ await assert.rejects(svc.approve(admin,{...opt,confirmed:true}),{status:403});assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,0);
 });

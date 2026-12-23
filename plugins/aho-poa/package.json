@@ -11,6 +11,7 @@
   "files": [
     "server.js",
     "domain.js",
+    "direct.js",
     "service.js",
     "catalog.js",
     "word.js",

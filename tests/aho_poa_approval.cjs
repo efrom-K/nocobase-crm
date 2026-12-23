@@ -10,3 +10,14 @@ test('draft-only to authorized, scoped, immutable version',async t=>{
  const old=(await svc.info(ctx)).templates.find(x=>x.title===opt.title),v2={...opt,scope:'Иная редакция учебного полномочия'};const preview2=await svc.draft(ctx,v2);await svc.approve(ctx,{...v2,proof:preview2.proof});const updated=(await svc.info(ctx)).templates.filter(x=>x.title===opt.title);assert.equal(updated.length,1);assert.notEqual(updated[0].version,old.version);
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,0);
 });
+
+test('issuer-specific drafts: no cross-company reuse, missing authority stays draft, no real names in fixture',async t=>{
+ const {pg,db,ctx}=await setup();t.after(()=>pg.close());const {service}=require('../plugins/aho-poa/service'),fixture=require('../plugins/aho-poa/synthetic-layout.json');
+ const layout={...fixture,entityId:1,review:{displayTitle:'Демо вариант',purposeTitle:'Только подтверждённое назначение',sourceMatched:true}};
+ const svc=service({db,layouts:[layout],templates:[],key:Buffer.alloc(32,1)});
+ assert.deepEqual((await svc.info(ctx)).layouts[0],{key:layout.key,label:'Демо вариант',entityId:1,source:'sample',title:layout.review.purposeTitle,missing:[]});
+ const draft=await svc.draft(ctx,{layoutKey:layout.key,entityId:1});assert.match(draft.title,/ЧЕРНОВИК/);assert.match(draft.title,/подтверждённое назначение/);assert.equal(draft.proof,null);
+ await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:2}),{status:422});
+ await pg.exec('INSERT INTO kn_poa_approvers VALUES(5)');await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:1,forApproval:true}),{status:422});
+ assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,0);
+});

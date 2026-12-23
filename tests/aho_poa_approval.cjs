@@ -4,7 +4,7 @@ test('draft-only to authorized, scoped, immutable version',async t=>{
  const draft=await svc.draft(ctx,opt);assert.equal(draft.proof,null);assert.match(draft.title,/ЧЕРНОВИК/);assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,0);
  await assert.rejects(svc.approve(ctx,opt),{status:403});await pg.exec('INSERT INTO kn_poa_approvers VALUES(5)');
  const checked=await svc.draft(ctx,opt);assert.ok(checked.proof);
- for(const ch of [{explicitIssuerMapping:false},{scope:'Подменённый текст'},{issuerConfirmation:'Другой'},{signer:'[не указано]'}])await assert.rejects(svc.approve(ctx,{...opt,...ch,proof:checked.proof}));
+ for(const ch of [{explicitIssuerMapping:false},{scope:'Подменённый текст'},{issuerConfirmation:'Другой'},{signer:'[не указано]'},{scope:'⟦уточнить договор⟧'}])await assert.rejects(svc.approve(ctx,{...opt,...ch,proof:checked.proof}));
  await svc.approve(ctx,{...opt,proof:checked.proof});await svc.approve(ctx,{...opt,proof:checked.proof});assert.equal((await pg.query('SELECT count(*) n FROM kn_poa_template_versions')).rows[0].n,1);
  await assert.rejects(pg.exec("UPDATE kn_poa_template_versions SET form='{}'"));
  const old=(await svc.info(ctx)).templates.find(x=>x.title===opt.title),v2={...opt,scope:'Иная редакция учебного полномочия'};const preview2=await svc.draft(ctx,v2);await svc.approve(ctx,{...v2,proof:preview2.proof});const updated=(await svc.info(ctx)).templates.filter(x=>x.title===opt.title);assert.equal(updated.length,1);assert.notEqual(updated[0].version,old.version);
@@ -21,4 +21,14 @@ test('issuer-specific drafts: no cross-company reuse, missing authority stays dr
  await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:2}),{status:422});
  await pg.exec('INSERT INTO kn_poa_approvers VALUES(5)');await assert.rejects(svc.draft(ctx,{layoutKey:layout.key,entityId:1,forApproval:true}),{status:422});
  assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,0);
+});
+
+test('an original kept for reference cannot publish via approval even for an administrator',async t=>{
+ const {pg,db,ctx}=await setup();t.after(()=>pg.close());const orig=require('../plugins/aho-poa/synthetic-layout.json');
+ const layout={...orig,entityId:1,review:{sourceDraftOnly:'source cannot be automatically reissued',purposeTitle:'Учебный образец'}};
+ const svc=require('../plugins/aho-poa/service').service({db,layouts:[layout],templates:[],key:Buffer.alloc(32,1)});
+ assert.ok((await svc.info(ctx)).layouts[0].sampleOnly);const opt={entityId:1,layoutKey:layout.key};
+ const draft=await svc.draft(ctx,opt);assert.match(draft.title,/ЧЕРНОВИК/);assert.equal(draft.proof,null);
+ const admin={state:{currentUser:{id:5},currentRoles:['admin']}};await assert.rejects(svc.draft(admin,{...opt,forApproval:true}),{status:422});
+ await assert.rejects(svc.approve(admin,{...opt,confirmed:true}),{status:422});assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,0);
 });

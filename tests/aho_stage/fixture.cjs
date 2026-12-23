@@ -11,6 +11,7 @@ const pass=process.env.INIT_ROOT_PASSWORD;
 (async()=>{for(let i=0;i<90;i++){try{root=await login('qa-poa-owner@example.org',pass);if(root)break;}catch{}await new Promise(r=>setTimeout(r,2000));}assert.ok(root,'root session');
  if(mode==='seed'){
  const mk=async(name,fields)=>api('collections:create',{body:{name,title:name,autoGenId:true,createdAt:true,updatedAt:true,fields:Object.entries(fields).map(([field,type])=>({name:field,type,interface:type==='integer'?'integer':type==='dateOnly'?'date':'input'}))}});
+ await mk('crm_readonly_users',{user_id:'integer'}); // mirror the office read-only guard schema, without real accounts
  await mk('crm_aho_poa',{legal_entity_id:'integer',to_whom:'string',number:'string',purpose:'string',issued_on:'dateOnly',valid_until:'dateOnly',status:'string'});
  await mk('crm_legal_entities',{name:'string',inn:'string',kpp:'string',ogrn:'string',address:'string',director:'string'});
  await mk('crm_employees',{full_name:'string',first_name:'string',last_name:'string',position:'string',employment_type:'string',status:'string'});

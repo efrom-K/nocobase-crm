@@ -1,0 +1,48 @@
+# Synthetic staging only. No published ports, external network, production volumes or production keys.
+services:
+  app:
+    image: ${AHO_QA_APP_IMAGE:?pin the installed image}
+    mem_limit: 1800m
+    cpus: 0.8
+    environment:
+      APP_KEY: ${AHO_QA_APP_KEY:?}
+      AHO_POA_SEAL_KEY: ${AHO_QA_SEAL_KEY:?}
+      DB_DIALECT: postgres
+      DB_HOST: pg
+      DB_PORT: 5432
+      DB_DATABASE: aho_fixture
+      DB_USER: aho_fixture
+      DB_PASSWORD: ${AHO_QA_DB_PASSWORD:?}
+      INIT_ROOT_EMAIL: qa-poa-owner@example.org
+      INIT_ROOT_PASSWORD: ${AHO_QA_PASSWORD:?}
+      TZ: Europe/Moscow
+    volumes:
+      - qa_app:/app/nocobase/storage
+      - ./package.tgz:/private-qa/plugin.tgz:ro
+      - ./fixture.cjs:/private-qa/fixture.cjs:ro
+    depends_on:
+      pg:
+        condition: service_healthy
+    networks: [qa]
+  pg:
+    image: ${AHO_QA_PG_IMAGE:?pin postgres image}
+    cpus: 0.35
+    mem_limit: 250m
+    environment:
+      POSTGRES_DB: aho_fixture
+      POSTGRES_USER: aho_fixture
+      POSTGRES_PASSWORD: ${AHO_QA_DB_PASSWORD:?}
+    volumes:
+      - qa_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U aho_fixture -d aho_fixture"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [qa]
+networks:
+  qa:
+    internal: true
+volumes:
+  qa_app:
+  qa_pg:

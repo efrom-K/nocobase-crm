@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path');
 if(process.env.DB_DATABASE!=='aho_fixture'||process.env.DB_HOST!=='pg')throw Error('Use isolated fixture only');
 const markers=[...JSON.parse(fs.readFileSync('/tmp/poa-synthetic-markers','utf8')),'Синтетические данные'];
+if(fs.existsSync('/tmp/poa-private-canary'))markers.push(fs.readFileSync('/tmp/poa-private-canary','utf8').trim());
 let leaks=0, protectedEvents=0, control=false,files=0;
 function inspect(data){
  for(const l of data.split('\n')){if(!l)continue;

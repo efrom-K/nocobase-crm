@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# GitHub-hosted disposable machine ONLY. Never access a production host, account or fixture env.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+cd "$(git rev-parse --show-toplevel)"
+tmp=$(mktemp -d)
+export AHO_QA_APP_IMAGE=nocobase/nocobase:2.2.7
+export AHO_QA_PG_IMAGE=postgres:14-alpine
+export AHO_QA_APP_KEY=$(openssl rand -hex 32) AHO_QA_DB_PASSWORD=$(openssl rand -hex 16) AHO_QA_PASSWORD=$(openssl rand -hex 16) AHO_QA_SEAL_KEY=$(openssl rand -base64 32)
+cp tests/aho_stage/{compose.yml,fixture.cjs} "$tmp/"
+scripts/package_aho_word.sh "$tmp"
+cp "$tmp"/kn-crm-plugin-aho-poa-*.tgz "$tmp/package.tgz"
+dc(){ docker compose -p poa_word_ci -f "$tmp/compose.yml" "$@"; }
+trap 'dc down -v --remove-orphans >/dev/null' EXIT
+dc up -d
+dc exec -T app node /private-qa/fixture.cjs seed
+dc exec -T pg psql -X -v ON_ERROR_STOP=1 -1 -U aho_fixture -d aho_fixture < plugins/aho-poa/up.sql
+dc exec -T pg psql -X -v ON_ERROR_STOP=1 -1 -U aho_fixture -d aho_fixture <<'SQL'
+INSERT INTO "dataSourcesRolesResources" (id,"dataSourceKey","roleName",name,"usingActionsConfig","createdAt","updatedAt") VALUES (771001,'main','aho','crm_employees',true,now(),now());
+INSERT INTO "dataSourcesRolesResourcesActions" (id,"rolesResourceId",name,fields,"createdAt","updatedAt") VALUES (771002,771001,'view','["id","full_name","first_name","last_name","position","employment_type","status"]',now(),now());
+INSERT INTO crm_hr_private(id,employee_id,passport,"createdAt","updatedAt") SELECT 8801,id,'QA-WORD-ONLY-CANARY',now(),now() FROM crm_employees WHERE full_name='QA Person One';
+INSERT INTO crm_hr_private(id,employee_id,passport,"createdAt","updatedAt") SELECT 8802,id,'QA-DIFFERENT-NOT-SELECTED',now(),now() FROM crm_employees WHERE full_name='QA Person Two';
+SQL
+dc cp plugins/aho-poa/synthetic-layout.json app:/tmp/poa-qa-layout.json
+dc cp tests/aho_stage/privacy-log-check.cjs app:/tmp/poa-log-check.cjs
+dc exec -T app node -e "const f=require('fs');const t=require('/tmp/poa-qa-layout.json');t.entityId=Number(f.readFileSync('/tmp/aho_qa_co'));f.mkdirSync('storage/kn-aho-poa',{recursive:true,mode:448});f.writeFileSync('storage/kn-aho-poa/layouts.json',JSON.stringify([t]),{mode:384});f.writeFileSync('/tmp/poa-private-canary','QA-WORD-ONLY-CANARY',{mode:384});"
+dc exec -T app yarn nocobase pm add /private-qa/plugin.tgz
+dc exec -T app yarn nocobase pm enable @kn-crm/plugin-aho-poa
+dc exec -T app node /private-qa/fixture.cjs test
+dc exec -T app node /private-qa/fixture.cjs privacy
+dc logs --no-log-prefix app | dc exec -T app node /tmp/poa-log-check.cjs

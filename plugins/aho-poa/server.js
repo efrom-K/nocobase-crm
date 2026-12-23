@@ -5,7 +5,7 @@ module.exports=class AhoPoa extends Plugin{
   const svc=service({db:this.app.db,...config()});
   // The host's request logger serializes ctx.action.toJSON() AFTER the action. Remove only
   // this module's body/query parameters after authorization, delivery and persistence.
-  const protectedPath=/^\/(?:api\/)?crmAhoPoa:(options|draft|approve|preview|issue|document|download|revoke)\/?$/;
+  const protectedPath=/^\/(?:api\/)?crmAhoPoa:(options|draft|approve|preview|issue|document|download|word|revoke)\/?$/;
   this.app.use(async(ctx,next)=>{
    if(!protectedPath.test(ctx.path))return next();
    try{await next();}catch(e){
@@ -37,8 +37,8 @@ module.exports=class AhoPoa extends Plugin{
   },{tag:'ahoPoaDates',after:'auth',before:'acl'});
   this.app.resourceManager.define({name:'crmAhoPoa',actions:{
    options:route(ctx=>svc.info(ctx)),draft:route(ctx=>svc.draft(ctx,ctx.action.params.values)),approve:route(ctx=>svc.approve(ctx,ctx.action.params.values)),preview:route(ctx=>svc.preview(ctx,ctx.action.params.values)),
-   issue:route(ctx=>svc.issue(ctx,ctx.action.params.values)),document:route(ctx=>svc.document(ctx,ctx.action.params.filterByTk)),download:route(ctx=>svc.download(ctx,ctx.action.params.filterByTk)),revoke:route(ctx=>svc.revoke(ctx,ctx.action.params.values?.id))
+   issue:route(ctx=>svc.issue(ctx,ctx.action.params.values)),document:route(ctx=>svc.document(ctx,ctx.action.params.filterByTk)),download:route(ctx=>svc.download(ctx,ctx.action.params.filterByTk)),word:route(async ctx=>{const f=await svc.attachment(ctx,ctx.action.params.filterByTk);ctx.withoutDataWrapping=true;ctx.attachment(f.name);ctx.type=f.mime;return Buffer.from(f.base64,'base64');}),revoke:route(ctx=>svc.revoke(ctx,ctx.action.params.values?.id))
   }});
-  this.app.acl.allow('crmAhoPoa',['options','draft','approve','preview','issue','document','download','revoke'],ctx=>supports(ctx.state.currentRoles)&&!!ctx.state.currentUser?.id);
+  this.app.acl.allow('crmAhoPoa',['options','draft','approve','preview','issue','document','download','word','revoke'],ctx=>supports(ctx.state.currentRoles)&&!!ctx.state.currentUser?.id);
  }
 };

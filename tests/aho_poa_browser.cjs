@@ -3,7 +3,7 @@
 const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const {setup}=require('./aho_poa_support.cjs'), root=path.join(__dirname,'..');
 function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replace(/^\/\/ @include (\S+)[ \t]*$/gm,(_,s)=>expand(s));}
-(async()=>{const {pg,svc,ctx}=await setup();let browser;
+(async()=>{const {pg,svc,ctx}=await setup({protectedWord:true});let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
  const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});let authorizedPassport=false;const employeePages=[],errors=[];page.on('pageerror',e=>errors.push(String(e)));
@@ -11,7 +11,7 @@ try{
  await page.addInitScript(()=>Object.defineProperty(window,'crypto',{value:undefined,configurable:true})); // NocoBase JS sandbox
  await page.goto('http://aho.test/admin/dashpage01/tab/hometabaho1');
  await page.exposeFunction('entry',async({url,data,params})=>{
-  const [col,act]=url.split(':');let out=[];
+  const [col,act]=url.split(':');let out=[];if(url==='crmAhoPoa:word'){const f=await svc.attachment(ctx,params.filterByTk);return {syntheticWord:f.base64,mime:f.mime};}
   if(col==='crmAhoPoa'){const a={options:'info',draft:'draft',approve:'approve',preview:'preview',issue:'issue',document:'document',download:'download',revoke:'revoke'};out=await svc[a[act]](ctx,['document','download'].includes(act)?params.filterByTk:act==='revoke'?data.id:data);}
   else if(col==='crm_legal_entities')out=(await pg.query('select * from crm_legal_entities')).rows;
   else if(col==='crm_employees'){
@@ -25,7 +25,7 @@ try{
   else if(col==='crm_hr_private'){if(!authorizedPassport)throw new Error('test failed: unexpected HR read');out=[{passport:'Учебные реквизиты'}];}
   return {data:{data:out}};
  });
- await page.evaluate(()=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:'aho'}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:'aho'},request:window.entry,resource:()=>({list:()=>Promise.resolve({data:[]})})}};});
+ await page.evaluate(()=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:'aho'}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:'aho'},request:async req=>{const r=await window.entry(req);if(!r.syntheticWord)return r;return {data:new Blob([Uint8Array.from(atob(r.syntheticWord),c=>c.charCodeAt(0))],{type:r.mime})};},resource:()=>({list:()=>Promise.resolve({data:[]})})}};});
  await page.addScriptTag({content:'(async()=>{'+expand('src/crm-aho.js')+'})().catch(e=>{document.body.dataset.err=e.message;throw e;})'});
  await page.locator('button[data-tab=poa]').waitFor({timeout:6000});assert.equal(await page.locator('[data-act=newpoa]').count(),0);
  await page.locator('button[data-tab=poa]').click();const formAction=page.getByRole('button',{name:'Сформировать доверенность',exact:true});assert.equal(await formAction.count(),1);
@@ -41,8 +41,7 @@ try{
  await select('Тип представителя','Аутсорс');await select('Сотрудник или ручной ввод','Демо Подрядчик');await select('Тип представителя','Все сотрудники');
  await select('Юрлицо','Без бланка');assert.equal(await page.locator('[data-issue]').isEnabled(),false);await select('Юрлицо','Демо организация');await select('Сотрудник или ручной ввод','Демо Сотрудник');assert.equal(await page.locator('[name=name]').inputValue(),'Демо Сотрудник');assert.equal(await page.locator('[name=passport]').inputValue(),'');
  await page.getByRole('button',{name:'На 7 дней',exact:true}).click();
- await page.locator('[data-peek]').click();await page.getByText('Для этого бланка нужны паспортные данные.',{exact:false}).waitFor();authorizedPassport=true;
- await select('Сотрудник или ручной ввод','Демо Сотрудник');await page.waitForFunction(()=>document.querySelector('[name=passport]').value==='Учебные реквизиты');
+ assert.ok(await page.locator('[name=passport]').isHidden());assert.equal(await page.locator('[name=passport]').inputValue(),'');
  assert.equal(Math.round((Date.parse(await page.locator('[name=end]').inputValue()+'Z')-Date.parse(await page.locator('[name=start]').inputValue()+'Z'))/86400000),7);
  await page.locator('[data-peek]').click();await page.getByText('ПРЕДПРОСМОТР · НЕ ЗАРЕГИСТРИРОВАНО').waitFor();
 
@@ -51,8 +50,8 @@ try{
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,0);
  await page.screenshot({path:path.join(dir,'form-desktop.png')});
  await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.querySelector('.poa-sheet').scrollWidth<=document.querySelector('.poa-sheet').clientWidth+1));await page.screenshot({path:path.join(dir,'form-mobile.png')});await page.setViewportSize({width:1280,height:850});
- const fileEvent=page.waitForEvent('download');await page.locator('[data-issue]').click();const file=await fileEvent;assert.ok(file.suggestedFilename().endsWith('.docx'));await file.saveAs(path.join(dir,'synthetic.docx'));await page.getByRole('button',{name:'Печать / PDF'}).waitFor();const again=page.waitForEvent('download');await page.locator('[data-word]').click();const file2=await again;assert.ok(fs.readFileSync(await file2.path()).equals(fs.readFileSync(path.join(dir,'synthetic.docx'))));
- await page.locator('[data-print]').click();await page.locator('iframe[title="Печать доверенности"]').waitFor({state:'attached'});const html=await page.locator('iframe[title="Печать доверенности"]').getAttribute('srcdoc');assert.ok(html.includes('АХО-Д/2026/1'));assert.ok(!html.includes('НЕ ЗАРЕГИСТРИРОВАНО'));const print=await browser.newPage();await print.setContent(html);await print.pdf({path:path.join(dir,'synthetic.pdf'),preferCSSPageSize:true,printBackground:true});
+ const fileEvent=page.waitForEvent('download');await page.locator('[data-issue]').click();const file=await fileEvent;assert.ok(file.suggestedFilename().endsWith('.docx'));await file.saveAs(path.join(dir,'synthetic.docx'));await page.getByRole('button',{name:'Скачать Word для печати'}).waitFor();const again=page.waitForEvent('download');await page.locator('[data-word]').click();const file2=await again;assert.ok(fs.readFileSync(await file2.path()).equals(fs.readFileSync(path.join(dir,'synthetic.docx'))));
+ assert.ok(await page.locator('[data-print]').isHidden());assert.ok(!(await page.locator('body').innerText()).includes('QA-PASSPORT-ONLY-WORD'));
  await page.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('button',{name:'Истекшие · 1'}).click();await page.locator('tr[data-rec="poa:1"]').waitFor();await page.screenshot({path:path.join(dir,'registry-expired.png')});
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
  // Approve once via the actual CRM controls in the synthetic browser; this must not issue another document.
@@ -66,7 +65,7 @@ try{
  await page.locator('[data-check]').click();await page.getByText('Текст проверен. Теперь версию можно утвердить.').waitFor();
  await page.locator('#poa-approve-scope').fill('Изменённое учебное полномочие');assert.equal(await page.locator('[data-approve]').isEnabled(),false);
  await page.locator('[data-check]').click();await page.getByText('Текст проверен. Теперь версию можно утвердить.').waitFor();await page.locator('[data-approve]').click();
- await page.getByText('Версия бланка утверждена для выбранного юрлица').waitFor();assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,1);
+ await page.getByText('Версия бланка утверждена для выбранного юрлица').waitFor();assert.equal((await pg.query('select count(*) n from kn_poa_template_versions')).rows[0].n,2);
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
  assert.deepEqual(errors,[]);console.log('PASS: actual АХО homepage → template/employee/manual eligibility → preview → registry → reprint/PDF → expired filter, desktop/mobile. Artifacts:',dir);
 }finally{await browser?.close();await pg.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -6,7 +6,7 @@ function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replac
 (async()=>{const {pg,svc,ctx}=await setup();let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
- const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ const dir=process.env.AHO_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'aho-poa-ui-'));const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const employeePages=[],errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>r.request().url().startsWith('http://aho.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
  await page.addInitScript(()=>Object.defineProperty(window,'crypto',{value:undefined,configurable:true})); // NocoBase JS sandbox
  await page.goto('http://aho.test/admin/dashpage01/tab/hometabaho1');
@@ -14,7 +14,12 @@ try{
   const [col,act]=url.split(':');let out=[];
   if(col==='crmAhoPoa'){const a={options:'info',draft:'draft',approve:'approve',preview:'preview',issue:'issue',document:'document',download:'download',revoke:'revoke'};out=await svc[a[act]](ctx,['document','download'].includes(act)?params.filterByTk:act==='revoke'?data.id:data);}
   else if(col==='crm_legal_entities')out=(await pg.query('select * from crm_legal_entities')).rows;
-  else if(col==='crm_employees')out=(await pg.query('select * from crm_employees')).rows;
+  else if(col==='crm_employees'){
+   out=(await pg.query("select * from crm_employees where status is distinct from 'fired' order by id")).rows;
+   if(params.page){employeePages.push(params.page);assert.deepEqual(params.filter,{status:{$ne:'fired'}});assert.ok(!params.fields.includes('passport'));
+    out=out.concat(Array.from({length:53},(_,i)=>({id:1000+i,full_name:'Тестовый представитель '+i,employment_type:'self'})));
+    const n=out.length,start=(params.page-1)*params.pageSize;return {data:{data:out.slice(start,start+params.pageSize),meta:{count:n}}};}
+  }
   else if(col==='crm_aho_poa')out=(await pg.query('select p.*,d.starts_at poa_starts_at,d.ends_at poa_ends_at,true poa_can_print from crm_aho_poa p left join kn_poa_documents d on d.registry_id=p.id')).rows;
   else if(col==='roles')out={resources:['crm_hr_private'],actions:{}};
   else if(col==='crm_hr_private')throw new Error('test failed: unexpected HR read');
@@ -28,6 +33,12 @@ try{
  const select=async(label,name)=>{const trigger=page.getByRole('button',{name:label,exact:true});await trigger.click();
   // Safari pointer selection can clear focus with no related target before click.
   await trigger.dispatchEvent('focusout',{relatedTarget:null});await page.getByRole('button',{name,exact:true}).click();assert.equal(await trigger.textContent(),name);};
+ await page.getByRole('button',{name:'Тип представителя',exact:true}).waitFor();assert.deepEqual(employeePages,[1,2]);assert.equal(await page.getByRole('button',{name:'Тип представителя',exact:true}).innerText(),'Все сотрудники');
+ await page.getByRole('button',{name:'Сотрудник или ручной ввод'}).click();await page.getByRole('searchbox',{name:'Поиск по ФИО'}).fill('представитель 52');
+ assert.equal(await page.locator('.poa-list:not([hidden]) button:visible').count(),1);await page.getByRole('button',{name:'Тестовый представитель 52'}).click();
+ assert.equal(await page.locator('[name=name]').inputValue(),'Тестовый представитель 52');
+ await select('Сотрудник или ручной ввод','Демо Подрядчик');assert.equal(await page.locator('[name=position]').inputValue(),'Консультант');
+ await select('Тип представителя','Аутсорс');await select('Сотрудник или ручной ввод','Демо Подрядчик');await select('Тип представителя','Все сотрудники');
  await select('Юрлицо','Без бланка');assert.equal(await page.locator('[data-issue]').isEnabled(),false);await select('Юрлицо','Демо организация');await select('Сотрудник или ручной ввод','Демо Сотрудник');assert.equal(await page.locator('[name=name]').inputValue(),'Демо Сотрудник');assert.equal(await page.locator('[name=passport]').inputValue(),'');
  await page.locator('[name=passport]').fill('Синтетический реквизит для проверки');
  for(const [k,d] of Object.entries({issued:'2026-12-01T10:00',start:'2026-12-01T10:00',end:'2026-12-01T11:00'}))await page.locator('[name='+k+']').fill(d);

@@ -13,9 +13,9 @@ INSERT INTO crm_employees(id,position,department,legal_entity_id,extra_le_ids,st
 (1,'QA old','QA depot',10,'[]','active','staff','2024-01-02','2024-01-08','1','QA-PHONE-PRIVATE',now()),
 (2,'QA different company','QA other',20,'[]','active','staff',NULL,NULL,'1',NULL,now()),
 (3,'QA candidate','QA depot',10,'[20]','active','staff',NULL,NULL,'1',NULL,now()),
-(4,'QA missing company',NULL,NULL,'[]','active','staff',NULL,NULL,'1',NULL,now()),
+(4,'QA missing company',NULL,NULL,'[]','active','external',NULL,NULL,'1',NULL,now()),
 (5,'QA inactive',NULL,10,'[]','fired','staff',NULL,NULL,'1',NULL,now()),
-(6,'QA same-company position','QA depot',10,'[]','active','staff',NULL,NULL,'1',NULL,now());
+(6,'QA same-company position','QA depot',10,'[]','active','self',NULL,NULL,'1',NULL,now());
 INSERT INTO crm_hr_private VALUES (1,1,'QA-PASSPORT-CANARY','QA-HOME-CANARY',now());
 INSERT INTO crm_staff_positions VALUES (1,10,'QA roster same','QA depot'),(2,20,'QA roster other','QA other');
 INSERT INTO roles VALUES ('hr','{"actions":["view","create","update","destroy"]}'),('admin','{"actions":["view","create","update","destroy"]}'),('aho','{"actions":["view"]}'),('root','{}');

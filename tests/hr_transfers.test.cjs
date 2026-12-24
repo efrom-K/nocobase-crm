@@ -14,7 +14,7 @@ test('transaction, current permissions, no historical backfill, idempotent trans
  assert.equal((await svc.options(admin,1)).allowTransfer,true);
  assert.equal((await svc.history(hr,1)).events.length,0);assert.equal((await svc.history(hr,1)).facts.length,2);
  for(const c of [aho,root,role('hr',103),{state:{}}]){await assert.rejects(svc.options(c,1),e=>[401,403].includes(e.status));await assert.rejects(svc.history(c,1),e=>[401,403].includes(e.status));}
- for(const i of [3,4,5]){const opt=await svc.options(hr,i);assert.equal(opt.allowTransfer,false);assert.ok(opt.reason);}
+ for(const i of [3,4,6]){const opt=await svc.options(hr,i);assert.equal(opt.allowTransfer,true);assert.equal(opt.scope,i===3?'shared':i===4?'unassigned':'single');if(i!==6)assert.deepEqual(opt.suggestions,[]);const before=(await sql("SELECT to_jsonb(e)-ARRAY['position','updatedAt'] AS e FROM crm_employees e WHERE id=$1",[i]))[0].e;const payload={employeeId:i,entityId:opt.entityId,expectedVersion:opt.version,newPosition:'QA transfer '+i,requestId:crypto.randomUUID()};await assert.rejects(svc.issue(hr,{...payload,entityId:i===4?10:null}),code(409));assert.equal((await svc.issue(hr,payload)).ok,true);assert.deepEqual((await sql("SELECT to_jsonb(e)-ARRAY['position','updatedAt'] AS e FROM crm_employees e WHERE id=$1",[i]))[0].e,before);assert.equal((await svc.history(hr,i)).events[0].kind,'transfer');}assert.equal((await svc.options(hr,5)).allowTransfer,false);
  await sql('INSERT INTO crm_readonly_users VALUES(102)');assert.equal((await svc.options(admin,1)).allowTransfer,false);await sql('DELETE FROM crm_readonly_users WHERE user_id=102');
  const send=(custom={})=>({...{employeeId:1,entityId:10,expectedVersion:o.version,newPosition:'QA transferred',comment:'QA order',requestId:crypto.randomUUID()},...custom});
  await assert.rejects(svc.issue(hr,send({entityId:20})),code(409));await assert.rejects(svc.issue(hr,send({department:'QA other'})),code(422));await assert.rejects(svc.issue(hr,send({newPosition:'QA old'})),code(422));await assert.rejects(svc.issue(aho,send()),code(403));
@@ -28,6 +28,16 @@ test('transaction, current permissions, no historical backfill, idempotent trans
  const serialized=JSON.stringify(result);for(const canary of ['QA-PHONE-PRIVATE','QA-NEW-PHONE','QA-PASSPORT-CANARY','QA-NEW-PASSPORT','QA-HOME-CANARY'])assert.ok(!serialized.includes(canary));
  await sql("UPDATE crm_employees SET position='QA system',\"updatedAt\"=now() WHERE id=1");result=await svc.history(hr,1);assert.equal(result.events[0].kind,'card_changed');assert.equal(result.events[0].actor_id,null);
  await sql(`INSERT INTO "dataSourcesRolesResources" VALUES ('main','hr','crm_employees',true)`);await assert.rejects(svc.history(hr,1),code(403));await sql(`DELETE FROM "dataSourcesRolesResources"`);
- const rollback=fs.readFileSync(path.join(__dirname,'../plugins/hr-transfers/rollback.sql'),'utf8');await pg.exec(rollback);assert.equal((await sql('SELECT count(*)::int AS n FROM kn_hr_employee_history'))[0].n,5);
+ const rollback=fs.readFileSync(path.join(__dirname,'../plugins/hr-transfers/rollback.sql'),'utf8');await pg.exec(rollback);assert.equal((await sql('SELECT count(*)::int AS n FROM kn_hr_employee_history'))[0].n,8);
  await pg.close();
+});
+
+test('all entity links are versioned; stale shared and unassigned requests are rejected',async()=>{
+ const pg=new PGlite();await pg.exec(fixture);await pg.exec(up);
+ const db={sequelize:{query:async(q,{bind,transaction})=>[(await (transaction||pg).query(q,bind)).rows],transaction:fn=>pg.transaction(fn)}};const svc=service({db});
+ for(const [employeeId,change] of [[3,"extra_le_ids='[20,10]'"],[4,'legal_entity_id=10']]){
+  const o=await svc.options(hr,employeeId);const request={employeeId,entityId:o.entityId,expectedVersion:o.version,newPosition:'QA obsolete job',requestId:crypto.randomUUID()};
+  await pg.exec(`UPDATE crm_employees SET ${change} WHERE id=${employeeId}`);await assert.rejects(svc.issue(hr,request),code(409));
+  assert.ok(!(await svc.history(hr,employeeId)).events.some(r=>r.kind==='transfer'));
+ }await pg.close();
 });

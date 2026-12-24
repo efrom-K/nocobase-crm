@@ -14,8 +14,7 @@ const extraCheck=v=>{
 };
 function eligibility(e){
  if(e.status!=='active')return 'Перевод доступен только действующему сотруднику';
- if(!Number(e.legal_entity_id)||!e.entity_name)return 'Сначала укажите основное юридическое лицо в карточке';
- if(!extraCheck(e.extra_le_ids))return 'Карточка относится к нескольким юрлицам: общую должность нельзя изменить только для одного из них';
+ if(e.legal_entity_id!=null&&(!Number(e.legal_entity_id)||!e.entity_name))return 'В карточке некорректная ссылка на юрлицо';
  return null;
 }
 function version(e){return hash([String(e.id),e.position??null,e.department??null,String(e.legal_entity_id),e.extra_le_ids??null,e.status??null,e.employment_type??null,e.revision??null]);}
@@ -47,9 +46,10 @@ function service({db}){
   const actor=await guard(ctx),e=await person(id(employeeId));
   let reason=eligibility(e);
   try{await guard(ctx,true);}catch(err){if(!(err instanceof Problem))throw err;reason=reason||err.message;}
-  const suggestions=reason?[]:(await sql(`SELECT DISTINCT btrim(position) AS position FROM crm_employees WHERE legal_entity_id=$1 AND status='active' AND position IS NOT NULL AND btrim(position)<>'' AND length(btrim(position))<=160
+  const scope=!extraCheck(e.extra_le_ids)?'shared':e.legal_entity_id==null?'unassigned':'single';
+  const suggestions=reason||scope!=='single'?[]:(await sql(`SELECT DISTINCT btrim(position) AS position FROM crm_employees WHERE legal_entity_id=$1 AND status='active' AND position IS NOT NULL AND btrim(position)<>'' AND length(btrim(position))<=160
     UNION SELECT DISTINCT btrim(position) AS position FROM crm_staff_positions WHERE legal_entity_id=$1 AND position IS NOT NULL AND btrim(position)<>'' AND length(btrim(position))<=160 ORDER BY position LIMIT 250`,[e.legal_entity_id])).map(x=>x.position);
-  return {allowTransfer:!reason,reason,currentPosition:e.position||'',entityId:e.legal_entity_id,entityName:e.entity_name,version:version(e),suggestions: suggestions.filter(x=>x!==e.position)};
+  return {allowTransfer:!reason,reason,currentPosition:e.position||'',entityId:e.legal_entity_id,entityName:e.entity_name,scope,version:version(e),suggestions: suggestions.filter(x=>x!==e.position)};
  };
  const history=async(ctx,employeeId)=>{
   await guard(ctx);const e=await person(id(employeeId));
@@ -60,7 +60,7 @@ function service({db}){
  };
  const issue=async(ctx,v)=>{
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!fields.includes(k)))throw new Problem(422,'Проверьте поля перевода');
-  const employeeId=id(v.employeeId),entityId=id(v.entityId),next=cleanPosition(v.newPosition),comment=text(v.comment??'',1000,'Комментарий до 1000 знаков');
+  const employeeId=id(v.employeeId),entityId=v.entityId===null?null:id(v.entityId),next=cleanPosition(v.newPosition),comment=text(v.comment??'',1000,'Комментарий до 1000 знаков');
   if(typeof v.expectedVersion!=='string'||!/^[0-9a-f]{64}$/.test(v.expectedVersion)||typeof v.requestId!=='string'||!uuid.test(v.requestId))throw new Problem(422,'Откройте карточку перевода заново');
   const req=v.requestId.toLowerCase(),fingerprint=hash([employeeId,entityId,v.expectedVersion,next,comment]);
   return db.sequelize.transaction(async tx=>{

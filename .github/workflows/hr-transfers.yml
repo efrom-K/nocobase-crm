@@ -1,0 +1,39 @@
+name: HR transfers acceptance
+on:
+  pull_request:
+    paths:
+      - 'plugins/hr-transfers/**'
+      - 'tests/hr_stage/**'
+      - 'tests/hr_transfer*'
+      - 'src/crm-hr.js'
+      - '.github/workflows/hr-transfers.yml'
+permissions:
+  contents: read
+jobs:
+  hr-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native NocoBase and PostgreSQL
+        run: bash tests/hr_stage/ci.sh
+  hr-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Isolated backend and actual HR dashboard browser
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$tmp" @electric-sql/pglite@0.3.15 playwright-core@1.58.2
+          export NODE_PATH="$tmp/node_modules" CHROME="$(command -v google-chrome)"
+          node --test tests/hr_transfers.test.cjs
+          node tests/hr_transfers_browser.cjs

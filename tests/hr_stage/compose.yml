@@ -1,0 +1,47 @@
+# Synthetic fixture only, internal docker network, no published ports or real credentials.
+services:
+  app:
+    image: nocobase/nocobase:2.2.7
+    mem_limit: 1800m
+    cpus: 0.8
+    environment:
+      APP_KEY: ${HR_QA_APP_KEY:?}
+      DB_DIALECT: postgres
+      DB_HOST: pg
+      DB_PORT: 5432
+      DB_DATABASE: hr_fixture
+      DB_USER: hr_fixture
+      DB_PASSWORD: ${HR_QA_DB_PASSWORD:?}
+      INIT_ROOT_EMAIL: qa-hr-owner@example.org
+      INIT_ROOT_PASSWORD: ${HR_QA_PASSWORD:?}
+      TZ: Europe/Moscow
+    volumes:
+      - qa_app:/app/nocobase/storage
+      - ./package.tgz:/private-qa/plugin.tgz:ro
+      - ./fixture.cjs:/private-qa/fixture.cjs:ro
+    depends_on:
+      pg:
+        condition: service_healthy
+    networks: [qa]
+  pg:
+    image: postgres:14-alpine
+    cpus: 0.35
+    mem_limit: 250m
+    environment:
+      POSTGRES_DB: hr_fixture
+      POSTGRES_USER: hr_fixture
+      POSTGRES_PASSWORD: ${HR_QA_DB_PASSWORD:?}
+    volumes:
+      - qa_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U hr_fixture -d hr_fixture"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [qa]
+networks:
+  qa:
+    internal: true
+volumes:
+  qa_app:
+  qa_pg:

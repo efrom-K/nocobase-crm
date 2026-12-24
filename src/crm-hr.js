@@ -2180,7 +2180,7 @@ function hHistoryValue(field,value){
   return String(value);
 }
 function hTransferHistoryList(data){
-  const rows=Array.isArray(data?.rows)?data.rows:[],facts=Array.isArray(data?.facts)?data.facts:[];
+  const rows=Array.isArray(data?.events)?data.events:[],facts=Array.isArray(data?.facts)?data.facts:[];
   const factHtml=facts.length?'<div style="padding:8px 0;border-bottom:1px solid #eef0f5"><div class="hr-hint" style="font-size:11.5px;margin-bottom:4px">Сведения из текущей карточки (не журнал прошлых изменений)</div>'+facts.map(f=>'<div style="font-size:13px;margin:3px 0"><b>'+hEsc(f.label)+'</b>: '+hEsc(hDate(f.date)||f.date)+'</div>').join('')+'</div>':'';
   const events=rows.map(row=>{
     const when=row.recorded_at;const date=when&&!isNaN(Date.parse(when))?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(when))+' МСК':'Дата не указана';

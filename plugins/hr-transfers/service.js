@@ -56,7 +56,7 @@ function service({db}){
   const rows=await sql(`SELECT h.kind,h.recorded_at,h.effective_on::text AS effective_on,h.changes,h.comment,h.actor_id,coalesce(u.nickname,u.username) AS author_name
     FROM kn_hr_employee_history h LEFT JOIN users u ON u.id=h.actor_id WHERE h.employee_id=$1 ORDER BY h.recorded_at DESC,h.id DESC LIMIT 501`,[e.id]);
   const facts=[['hired_on','Дата приёма'],['started_on','Фактический выход'],['fired_on','Дата увольнения']].filter(([k])=>e[k]).map(([k,label])=>({label,date:String(e[k]).slice(0,10)}));
-  return {rows:rows.slice(0,500),truncated:rows.length>500,facts};
+  return {events:rows.slice(0,500),truncated:rows.length>500,facts};
  };
  const issue=async(ctx,v)=>{
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!fields.includes(k)))throw new Problem(422,'Проверьте поля перевода');

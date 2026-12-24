@@ -33,7 +33,7 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  const staff=(path,body,token=hr,role='hr')=>api(path,{token,role,body});
  const get=(action,i,token=hr,role='hr')=>staff('crmHrTransfer:'+action+'?filterByTk='+i,undefined,token,role);
  const post=(body,token=hr,role='hr')=>request('crmHrTransfer:issue',{token,role,body});
- const h0=await get('history',ids.emps[0]);assert.equal(h0.rows.length,0);assert.equal(h0.facts.length,2);
+ const h0=await get('history',ids.emps[0]);assert.equal(h0.events.length,0);assert.equal(h0.facts.length,2);
  const o=await get('options',ids.emps[0]);assert.equal(o.allowTransfer,true);assert.ok(o.suggestions.includes('QA available job'));assert.ok(!o.suggestions.includes('QA other company job'));
  assert.equal((await get('options',ids.emps[0],admin,'admin')).allowTransfer,true);
  for(const i of ids.emps.slice(2))assert.equal((await get('options',i)).allowTransfer,false);
@@ -43,13 +43,13 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  assert.equal((await post({...payload,entityId:ids.other})).status,409);assert.equal((await post({...payload,department:'QA forbidded'})).status,422);
  // Concurrent operations on a single employee: exactly one version wins, the other is stale.
  const [a,b]=await Promise.all([post(payload),post({...payload,newPosition:'QA transfer B',requestId:crypto.randomUUID()})]);assert.deepEqual([a.status,b.status].sort(),[200,409]);
- let hist=await get('history',ids.emps[0]);assert.equal(hist.rows.length,1);const winner=hist.rows[0].changes[0].after;assert.ok(['QA transfer A','QA transfer B'].includes(winner));assert.equal(Number(hist.rows[0].actor_id),Number(ids.hr));assert.equal(hist.rows[0].author_name,'QA HR');
+ let hist=await get('history',ids.emps[0]);assert.equal(hist.events.length,1);const winner=hist.events[0].changes[0].after;assert.ok(['QA transfer A','QA transfer B'].includes(winner));assert.equal(Number(hist.events[0].actor_id),Number(ids.hr));assert.equal(hist.events[0].author_name,'QA HR');
  // Native NocoBase CRUD uses the actor hook, not the dedicated transfer API.
  await staff('crm_employees:update?filterByTk='+ids.emps[0],{department:'QA changed department',phone:'QA-PHONE-NEW'});
  await staff('crm_hr_private:update?filterByTk='+ids.priv,{passport:'QA-PASSPORT-NEW'},admin,'admin');
- hist=await get('history',ids.emps[0]);assert.equal(hist.rows.length,4);
- const change=hist.rows.find(r=>r.kind==='card_changed');assert.equal(Number(change.actor_id),Number(ids.hr));assert.deepEqual(change.changes,[{field:'department',before:'QA depot',after:'QA changed department'}]);
- const priv=hist.rows.filter(r=>r.kind==='private_changed');assert.deepEqual(priv.map(x=>Number(x.actor_id)).sort(),[Number(ids.hr),Number(ids.admin)].sort());assert.ok(priv.every(x=>x.changes.length===0));
+ hist=await get('history',ids.emps[0]);assert.equal(hist.events.length,4);
+ const change=hist.events.find(r=>r.kind==='card_changed');assert.equal(Number(change.actor_id),Number(ids.hr));assert.deepEqual(change.changes,[{field:'department',before:'QA depot',after:'QA changed department'}]);
+ const priv=hist.events.filter(r=>r.kind==='private_changed');assert.deepEqual(priv.map(x=>Number(x.actor_id)).sort(),[Number(ids.hr),Number(ids.admin)].sort());assert.ok(priv.every(x=>x.changes.length===0));
  for(const canary of ['QA-PHONE-NEW','QA-TEST-PHONE','QA-PRIVATE-CANARY','QA-PASSPORT-NEW','QA-ADDR-CANARY'])assert.ok(!JSON.stringify(hist).includes(canary));
  const current=await staff('crm_employees:get?filterByTk='+ids.emps[0]);assert.equal(current.position,winner);assert.equal(String(current.legal_entity_id),String(ids.co));assert.equal(current.status,'active');assert.equal(current.rate,'1');
  const o2=await get('options',ids.emps[1],admin,'admin');assert.equal((await post({...payload,employeeId:ids.emps[1],expectedVersion:o2.version,requestId:crypto.randomUUID()},admin,'admin')).status,200);

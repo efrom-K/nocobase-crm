@@ -58,8 +58,8 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  noPrivate(opts);
  const admin=await login('qa-poa-admin@example.org',pass);
  for(const [token,role] of [[aho,'aho'],[admin,'admin']]){
-  const roster=await api('crmAhoPoa:roster',{token,role});assert.equal(roster.rows.length,5);noPrivate(roster);
-  for(const person of roster.rows){assert.deepEqual(Object.keys(person).sort(),['employment_type','full_name','id','position']);}
+  const payload=await api('crmAhoPoa:roster',{token,role}),roster=Array.isArray(payload)?payload:payload?.rows;assert.ok(Array.isArray(roster),'NocoBase roster response must contain rows');assert.equal(roster.length,5);noPrivate(roster);
+  for(const person of roster){assert.deepEqual(Object.keys(person).sort(),['employment_type','full_name','id','position']);}
   const phone=await api('crmAhoPoa:roster?filterByTk='+ids[0],{token,role});assert.equal(String(phone.id),String(ids[0]));assert.equal(phone.phone,'+7 000 000 00 01');noPrivate(phone);
   assert.equal((await request('crmAhoPoa:roster?filterByTk='+ids[2],{token,role})).status,404);
  }

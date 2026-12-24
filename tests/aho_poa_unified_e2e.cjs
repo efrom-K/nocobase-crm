@@ -4,13 +4,13 @@
 const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {setup}=require('./aho_poa_support.cjs'),{service}=require('../plugins/aho-poa/service'),root=path.join(__dirname,'..');
 function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replace(/^\/\/ @include (\S+)[ \t]*$/gm,(_,s)=>expand(s));}
-(async()=>{let browser;const {pg,db,ctx}=await setup({protectedWord:true});
+(async()=>{let browser;const {pg,db,ctx}=await setup({protectedWord:true});const activeRole=process.env.AHO_UI_ROLE||'aho';ctx.state.currentRoles=[activeRole];
 try{
  await pg.exec("ALTER TABLE crm_employees ADD COLUMN IF NOT EXISTS phone text; UPDATE crm_employees SET full_name='Учебный Сотрудник',phone='+7 900 000 00 01' where id=8; UPDATE crm_employees SET full_name='Нет телефона' where id=9; UPDATE crm_legal_entities SET name='Нет реквизитов' WHERE id=2; INSERT INTO crm_legal_entities VALUES(5,'ООО Учебная компания','0000000000','770001001','0000000000000','г. Тест, учебный адрес','Учебный Подписант')");
  const svc=service({db,templates:[],layouts:[],issuerProfiles:[{id:5,crmName:'ООО Учебная компания',legalName:'ООО Учебная компания',role:'Директор',basis:'Устав',place:'г. Тест',sourceRef:'QA-only'}],key:require('node:crypto').randomBytes(32)});
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
  const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});
- const errors=[],issued=[],operations=[],phoneGets=[],registry=[],docs=new Map();
+ const errors=[],issued=[],operations=[],phoneGets=[],registry=[],docs=new Map(),poaRosterRequests=[];
  page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>r.request().url().startsWith('http://aho.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
  await page.goto('http://aho.test/admin/dashpage01/tab/hometabaho1');
@@ -18,7 +18,7 @@ try{
   operations.push(url);let out=[];
   if(url==='crmAhoPoa:options')out=await svc.info(ctx);
   else if(url==='crm_legal_entities:list')out=(await pg.query('select id,name from crm_legal_entities order by id')).rows;
-  else if(url==='crm_employees:list'){if(params.page){assert.ok(!params.fields.includes('phone'));assert.ok(!params.fields.includes('passport'));}out=(await pg.query('select id,full_name,position,employment_type from crm_employees order by id')).rows;}
+  else if(url==='crm_employees:list'){if(params.page){poaRosterRequests.push(params.page);assert.ok(!params.fields.includes('phone'));assert.ok(!params.fields.includes('passport'));}out=(await pg.query('select id,full_name,position,employment_type from crm_employees order by id')).rows;}
   else if(url==='crm_employees:get'){
    assert.deepEqual(params.fields,['id','phone']);phoneGets.push(params.filterByTk);
    out=(await pg.query('select id,phone from crm_employees where id=$1',[Number(params.filterByTk)])).rows[0];
@@ -29,12 +29,22 @@ try{
   else if(url==='roles:get')out={resources:[],actions:{}};
   return {data:{data:out}};
  });
- await page.evaluate(()=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:'aho'}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:'aho'},request:async req=>{const r=await window.entry(req);if(!r.syntheticWord)return r;return {data:new Blob([Uint8Array.from(atob(r.syntheticWord),c=>c.charCodeAt(0))],{type:r.mime})};},resource:()=>({list:()=>Promise.resolve({data:[]})})}};});
+ await page.evaluate((activeRole)=>{localStorage.setItem('NOCOBASE_TOKEN','synthetic-session');window.fetch=async()=>new Response(JSON.stringify({data:{id:5,roles:[{name:activeRole}]}}),{headers:{'Content-Type':'application/json'}});window.ctx={element:document.querySelector('main'),render:html=>document.querySelector('main').innerHTML=html,api:{auth:{role:activeRole},request:async req=>{const r=await window.entry(req);if(!r.syntheticWord)return r;return {data:new Blob([Uint8Array.from(atob(r.syntheticWord),c=>c.charCodeAt(0))],{type:r.mime})};},resource:()=>({list:()=>Promise.resolve({data:[]})})}};},activeRole);
  await page.addScriptTag({content:'(async()=>{'+expand('src/crm-aho.js')+'})().catch(e=>{document.body.dataset.err=e.message;throw e;})'});
  await page.locator('button[data-tab=poa]').waitFor();await page.locator('button[data-tab=poa]').click();
  const action=page.getByRole('button',{name:'Сформировать доверенность',exact:true});assert.equal(await action.count(),1);await action.click();
  const select=async(label,name)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('button',{name,exact:true}).click();};
  const save=page.locator('[data-issue]'),phone=page.locator('[name=phone]'),scope=page.locator('[name=scopeText]');
+ if(activeRole!=='aho'){
+  await page.getByText('Для автозаполнения кадровых данных переключитесь на доступную роль АХО. Сейчас можно ввести представителя вручную.').waitFor();
+  assert.ok(await page.locator('[name=name]').isVisible());assert.ok(await page.getByRole('button',{name:'Кому выдать',exact:true}).isDisabled());
+  await select('Компания','ООО Учебная компания');await select('Полномочия','Получение корреспонденции');
+  await page.locator('[name=name]').fill('Учебный внешний представитель');await page.locator('[name=position]').fill('Представитель');await page.locator('[name=manualPassport]').fill('QA-MANUAL');await phone.fill('+7 900 000 00 04');assert.ok(await save.isEnabled());
+  const dl=page.waitForEvent('download');await save.click();const f=await dl;const bytes=fs.readFileSync(await f.path());assert.ok(bytes.length>100);const xml=require('node:child_process').execFileSync('unzip',['-p',await f.path(),'word/document.xml'],{encoding:'utf8'});assert.match(xml,/QA-MANUAL/);assert.doesNotMatch(xml,/QA-PASSPORT-ONLY-WORD|QA-OTHER-NO-DISCLOSURE/);
+  await page.locator('tr[data-rec="poa:1"]').waitFor();await page.locator('tr[data-rec="poa:1"]').click();const dl2=page.waitForEvent('download');await page.locator('[data-word]').click();const f2=await dl2;assert.equal(f2.suggestedFilename(),f.suggestedFilename());assert.ok(bytes.equals(fs.readFileSync(await f2.path())));
+  assert.equal(issued.length,1);assert.equal(Number((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n),1);assert.equal(issued[0].employeeId,'');assert.deepEqual(phoneGets,[]);assert.deepEqual(poaRosterRequests,[]);assert.deepEqual(errors,[]);
+  console.log('PASS '+activeRole+': manual issue, real Word and reprint, no privileged directory/phone reads');return;
+ }
  await select('Компания','ООО Учебная компания');await select('Кому выдать','Учебный Сотрудник');
  await phone.waitFor();await page.waitForFunction(()=>document.querySelector('[name=phone]').value==='+7 900 000 00 01');
  assert.deepEqual(phoneGets,['8']);assert.ok(await save.isDisabled());assert.ok(await page.locator('[name=manualPassport]').isHidden());

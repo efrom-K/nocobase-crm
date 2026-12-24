@@ -54,3 +54,20 @@ test('official corrections cannot silently bind a different issuer; no home addr
  assert.ok(U.companyForm({...co,inn:'',ogrn:''},[p],[]).public.needs.length);
  t=U.companyForm({...co,inn:'123456789012',ogrn:'123456789012345'},[{...p,individual:true,inn:'123456789012',ogrn:'123456789012345'}],[]);assert.equal(t.company.address,'');assert.equal(t.company.kpp,'');
 });
+test('admin/root manual entry parity, no private employee lookup or cross-owner reprint',async t=>{
+ const {pg,svc,ctx,base}=await make(t), admin={state:{currentUser:{id:15},currentRoles:['admin']}},root={state:{currentUser:{id:14},currentRoles:['root']}};
+ for(const c of [admin,root]){
+  const o=await svc.info(c);assert.equal(o.canIssue,true);assert.equal(o.canUseRosterPassport,false);
+  await assert.rejects(svc.issue(c,base()),{status:403});
+ }
+ assert.equal((await svc.info(ctx)).canUseRosterPassport,true);
+ const v={...base(),employeeId:'',name:'Ручной представитель',position:'Курьер',manualPassport:'Данные введены вручную'};
+ const rec=await svc.issue(admin,v);const file=await svc.attachment(admin,rec.id);
+ const xml=await (await JSZip.loadAsync(Buffer.from(file.base64,'base64'))).file('word/document.xml').async('text');
+ assert.ok(xml.includes(v.manualPassport)&&!xml.includes('QA-PASSPORT-ONLY-WORD'));
+ await assert.rejects(svc.download(admin,rec.id),{status:409});await assert.rejects(svc.attachment(root,rec.id),{status:404});
+ const fromRoster=await svc.issue(ctx,base());await assert.rejects(svc.attachment({state:{currentUser:{id:5},currentRoles:['admin']}},fromRoster.id),{status:403});
+ const restricted={state:{currentUser:{id:15},currentRoles:['company_director']}};
+ await assert.rejects(svc.issue(restricted,v),{status:403});await assert.rejects(svc.attachment(restricted,rec.id),{status:403});
+ assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,2);
+});

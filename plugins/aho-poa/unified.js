@@ -15,15 +15,29 @@ function validateProfiles(profiles) {
     D.text(s.text,'Текст полномочий',3000);D.text(s.sourceRef,'Источник формулировки',300);if(s.termMonths!=null&&(!Number.isInteger(s.termMonths)||s.termMonths<1||s.termMonths>24))throw Error('Invalid source term');}}
  }return profiles;
 }
+// A managing company may act for the principal only if an explicit, independently
+// verified EGRUL relationship and the manager's own acting director are recorded.
+function managerEvidence(p,profiles){
+ const m=p.management;
+ if(!m||p.blockedReason||p.authoritative!==true||p.individual===true)return null;
+ const matches=profiles.filter(x=>x.id===m.managerEntityId&&x!==p);
+ if(matches.length!==1)return null;
+ const mgr=matches[0];
+ if(mgr.authoritative!==true||mgr.individual||mgr.management||mgr.managerOrganization||mgr.blockedReason)return null;
+ if(!m.sourceRef||!mgr.sourceRef||!p.sourceRef||!/^\d{4}-\d{2}-\d{2}$/.test(m.effectiveOn||'')||
+    !/^\d{10}$/.test(mgr.inn||'')||!/^\d{13}$/.test(mgr.ogrn||'')||
+    mgr.inn!==m.inn||mgr.ogrn!==m.ogrn||norm(mgr.legalName)!==norm(p.managerOrganization)||
+    !compact(mgr.director)||!compact(mgr.role)||!compact(mgr.legalName))return null;
+ return {name:mgr.legalName,inn:mgr.inn,ogrn:mgr.ogrn,director:mgr.director,role:mgr.role,effectiveOn:m.effectiveOn,
+  basis:'Статьи 40, 42 Федерального закона от 08.02.1998 № 14-ФЗ; сведения ЕГРЮЛ о праве управляющей организации действовать от имени доверителя без доверенности и о руководителе управляющей организации.'};
+}
 function companyForm(co,profiles,fixed){
  const id=Number(co.id),p=profiles.find(x=>Number(x.id)===id),needs=[];
  const company={name:'',inn:compact(co.inn),ogrn:compact(co.ogrn),kpp:compact(co.kpp),address:compact(co.address),director:compact(co.director),role:'',individual:false,basis:''};
  let place='', source=null;
  if(p&&norm(p.crmName)===norm(co.name)){
   source=p;company.name=compact(p.legalName);company.individual=p.individual===true;
-  // A managing company is not a natural person. Do not silently use the former director
-  // or infer the human signatory from another company's registry profile.
-  if(p.blockedReason||p.managerOrganization)needs.push('Подтвердить основание и конкретного подписанта управляющей организации');
+
   // INN and OGRN establish identity; exact official data may supersede stale *details*,
   // but no different entity is substituted. For cards with no IDs require independent binding.
   const official=p.authoritative===true, liveId=!!(company.inn||company.ogrn);
@@ -39,6 +53,11 @@ function companyForm(co,profiles,fixed){
   for(const k of ['kpp','director','address'])company[k]=preferOfficial?(compact(p[k])||company[k]):(company[k]||compact(p[k]));
   if(company.individual){company.address='';company.kpp='';company.director=company.name;}
   company.role=compact(p.role);company.basis=compact(p.basis);place=compact(p.place);
+  if(p.management||p.managerOrganization||p.blockedReason){
+   const manager=bound?managerEvidence(p,profiles):null;
+   if(!manager){company.director='';company.role='';needs.push('Подтвердить основание и конкретного подписанта управляющей организации');}
+   else {company.management=manager;company.director=manager.director;company.role=manager.role;company.basis=manager.basis;}
+  }
  }else needs.push('Подтверждённая карточка доверителя');
  if(!company.name)needs.push('Полное юридическое наименование');
  if(!new RegExp(company.individual?'^[0-9]{12}$':'^[0-9]{10}$').test(company.inn))needs.push('ИНН доверителя');
@@ -59,7 +78,7 @@ function companyForm(co,profiles,fixed){
   const generic=!grants[id],details=generic?standards[id]:null;
   return {id,title,available:id!=='other',description:generic?(details?.description||'Укажите точные действия и ограничения своим текстом.'):grants[id].text,
    requiresTarget:!!details?.context,requiresSubject:!!details?.context,...(grants[id]?.termMonths?{termMonths:grants[id].termMonths}:{})};});
- const version=crypto.createHash('sha256').update(JSON.stringify(['letterhead/1',id,company,place,grants])).digest('hex');
+ const version=crypto.createHash('sha256').update(JSON.stringify(['letterhead/2',id,company,place,grants])).digest('hex');
  return {public:{entityId:id,key:'letterhead',version,title:'Доверенность',unified:true,direct:true,position:true,passport:true,needs:[...new Set(needs)],scopeChoices},company,place,grants};
 }
 const fields=['requestId','employeeId','entityId','kind','name','position','manualPassport','scopeId','scopeText','scopeTarget','scopeSubject','phone','issued','start','end','templateVersion','templateKey'];

@@ -1,6 +1,6 @@
 {
   "name": "@kn-crm/plugin-aho-poa",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "main": "server.js",
   "displayName": "АХО: подготовка доверенностей",
   "dependencies": {

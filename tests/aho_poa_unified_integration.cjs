@@ -71,3 +71,22 @@ test('admin/root manual entry parity, no private employee lookup or cross-owner 
  await assert.rejects(svc.issue(restricted,v),{status:403});await assert.rejects(svc.attachment(restricted,rec.id),{status:403});
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,2);
 });
+test('a managing legal entity is an explicit, independently evidenced signing chain, not a fallback director',async t=>{
+ const {pg,db,ctx}=await setup({protectedWord:true});t.after(()=>pg.close());
+ await pg.exec("UPDATE crm_legal_entities SET inn='7000000001',ogrn='1234567890123',kpp='770101001',address='Демо, ул. Тестовая, д. 1',director='Бывший Директор'; INSERT INTO crm_legal_entities VALUES(13,'УК Демо','7000000013','770201001','1234567890013','Демо адрес','УК Подписант');");
+ const manager={...makeProfile(13,'УК Демо'),legalName:'ООО «Демо УК»',authoritative:true,inn:'7000000013',ogrn:'1234567890013',director:'УК Подписант',role:'Генеральный директор'};
+ const principal={...makeProfile(1,'Демо организация'),authoritative:true,inn:'7000000001',ogrn:'1234567890123',director:'',role:'',basis:'',managerOrganization:manager.legalName,management:{managerEntityId:13,inn:manager.inn,ogrn:manager.ogrn,effectiveOn:'2026-02-02',sourceRef:'QA-only relationship'}};
+ const row=(await pg.query('select * from crm_legal_entities where id=1')).rows[0];
+ for(const invalid of [{...principal,management:{...principal.management,ogrn:'1234567890000'}},{...principal,blockedReason:'unconfirmed'},{...principal,management:null}]){
+  const result=U.companyForm(row,[invalid,manager],[]);assert.ok(result.public.needs.length);assert.equal(result.company.director,'');}
+ const f=U.companyForm(row,[principal,manager],[]);assert.deepEqual(f.public.needs,[]);assert.equal(f.company.director,manager.director);
+ assert.ok(U.companyForm(row,[principal,{...manager,managerOrganization:'Other company'}],[]).public.needs.length);
+ const s=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:[principal,manager],layouts:[]});
+ const opts=await s.info(ctx),v={entityId:1,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:opts.templates.find(t=>t.entityId===1).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:'2026-12-24T11:00',start:'2026-12-24T11:00',end:'2026-12-31T23:59'};
+ await assert.rejects(s.issue(ctx,{...v,issued:'2026-02-01T11:00'}),{status:422});
+ const x=await s.issue(ctx,v),file=await s.attachment(ctx,x.id),xml=await (await JSZip.loadAsync(Buffer.from(file.base64,'base64'))).file('word/document.xml').async('text');
+ assert.ok(xml.includes(principal.legalName)&&xml.includes(manager.legalName)&&xml.includes(manager.director));
+ assert.ok(xml.includes('Статьи 40, 42')&&xml.includes(manager.inn)&&xml.includes(manager.ogrn));
+ assert.ok(!xml.includes('Бывший Директор')&&!xml.includes('ОБРАЗЕЦ')&&!xml.includes('договор управления №'));
+ assert.deepEqual(await s.attachment(ctx,x.id),file);assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
+});

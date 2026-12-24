@@ -19,6 +19,7 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,rosterAllowed}){
    if(!co)throw new D.Problem(404,'Юрлицо не найдено');const f=U.companyForm(co,profiles,fixed);
    if(f.public.version!==p.templateVersion)throw new D.Problem(409,'Реквизиты изменились. Откройте форму заново');
    if(f.public.needs.length)throw new D.Problem(422,'В карточке доверителя не подтверждено: '+f.public.needs.join(', '));
+   if(f.company.management&&p.display.issued.slice(0,10)<f.company.management.effectiveOn)throw new D.Problem(422,'Дата выдачи раньше начала полномочий управляющей организации по ЕГРЮЛ');
    const g=U.grant(f,p);if(g.addressRequired&&!p.employeeId)throw new D.Problem(422,'Для этого вида доверенности необходим адрес регистрации из карточки выбранного сотрудника');
    await budget(uid,tx);let employee=null,passport=p.manualPassport,regaddress='';
    if(p.employeeId){if(!await rosterAllowed(tx))throw new D.Problem(403,'Нет доступа к справочнику сотрудников');

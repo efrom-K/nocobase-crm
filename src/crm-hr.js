@@ -2159,6 +2159,88 @@ function hFileDocsView(e, p, list) {
     + ' · отметка без файла — «Изменить», файл — 📎 у пункта</div>' + hFilesBox('emp', e.id, list);
 }
 
+// Кадровый перевод: только HR/admin в дашборде «Кадры». Сервер повторно проверяет права и версию карточки.
+function hTransferCan() { return hCan() && hRoleNames().some(r => ['hr','admin'].includes(r)); }
+async function hTransferApi(action,id,values) {
+  const r=await ctx.api.request({url:'crmHrTransfer:'+action,method:values?'POST':'GET',params:values?undefined:{filterByTk:id},data:values,skipNotify:true});
+  return r.data?.data ?? r.data;
+}
+function hTransferSection() {
+  return '<div class="hr-sec full" data-transfer-section><div class="hr-sec-t">История изменений<button type="button" class="hr-btn sm" data-transfer-history aria-expanded="false">Показать</button></div><div class="hr-hint">Кадровые события и зафиксированные изменения по сотруднику.</div><div data-transfer-list hidden></div></div>';
+}
+const HR_HISTORY_FIELDS={position:'Должность',department:'Отдел',legal_entity_id:'Основное юрлицо',extra_le_ids:'Дополнительные юрлица',employment_type:'Тип занятости',rate:'Ставка',status:'Статус',hired_on:'Дата приёма',started_on:'Фактический выход',fired_on:'Дата увольнения',contract_until:'Договор до',object_name:'Объект',work_schedule:'График работы',vacation_days:'Дней отпуска в год',sout_id:'Рабочее место (СОУТ)'};
+function hHistoryValue(field,value){
+  if(value===null||value===undefined||value==='')return 'не указано';
+  if(field==='legal_entity_id')return hLe(value)?.name||'Юрлицо №'+value;
+  if(field==='extra_le_ids')return Array.isArray(value)?value.map(x=>hLe(x)?.name||'Юрлицо №'+x).join(', ')||'не указано':'не указано';
+  if(field==='sout_id')return hSout(value)?.workplace||'Рабочее место №'+value;
+  if(field==='employment_type')return HR_EMP_TYPE[value]||String(value);
+  if(field==='status')return HR_EMP_ST[value]||String(value);
+  if(['hired_on','started_on','fired_on','contract_until'].includes(field))return hDate(value)||String(value);
+  return String(value);
+}
+function hTransferHistoryList(data){
+  const rows=Array.isArray(data?.events)?data.events:[],facts=Array.isArray(data?.facts)?data.facts:[];
+  const factHtml=facts.length?'<div style="padding:8px 0;border-bottom:1px solid #eef0f5"><div class="hr-hint" style="font-size:11.5px;margin-bottom:4px">Сведения из текущей карточки (не журнал прошлых изменений)</div>'+facts.map(f=>'<div style="font-size:13px;margin:3px 0"><b>'+hEsc(f.label)+'</b>: '+hEsc(hDate(f.date)||f.date)+'</div>').join('')+'</div>':'';
+  const events=rows.map(row=>{
+    const when=row.recorded_at;const date=when&&!isNaN(Date.parse(when))?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(when))+' МСК':'Дата не указана';
+    const author=row.author_name||(row.actor_id?'Пользователь №'+row.actor_id:'Источник не указан');
+    const title={transfer:'Перевод на новую должность',card_created:'Создана карточка',card_changed:'Изменение карточки',private_changed:'Кадровые реквизиты обновлены',card_deleted:'Удалена карточка'}[row.kind]||'Кадровое событие';
+    const fields=(Array.isArray(row.changes)?row.changes:[]).filter(f=>Object.hasOwn(HR_HISTORY_FIELDS,f.field)).map(f=>'<div style="margin:4px 0"><b>'+hEsc(HR_HISTORY_FIELDS[f.field])+':</b> <span class="hr-hint">'+hEsc(hHistoryValue(f.field,f.before))+'</span> → <b>'+hEsc(hHistoryValue(f.field,f.after))+'</b></div>').join('');
+    return '<div style="padding:8px 0;border-bottom:1px solid #eef0f5;font-size:13px;overflow-wrap:anywhere"><div class="hr-hint" style="font-size:11.5px;margin-bottom:3px">'+hEsc(date)+' · '+hEsc(author)+'</div><b>'+hEsc(title)+'</b>'+(row.kind==='transfer'&&row.effective_on?' <span class="hr-hint">· с '+hEsc(hDate(row.effective_on))+'</span>':'')+fields+(row.comment?'<div style="white-space:pre-wrap;color:#5b6478;font-size:12px;margin-top:3px">'+hEsc(row.comment)+'</div>':'')+'</div>';
+  }).join('');
+  return '<div style="margin-top:8px">'+(events||'<div class="hr-hint" style="padding:6px 0">Новых зафиксированных изменений пока нет</div>')+(data?.truncated?'<div class="hr-hint">Показаны 500 последних событий.</div>':'')+factHtml+'</div>';
+}
+function hTransferRequestId(){
+  if(typeof crypto!=='undefined'&&crypto.randomUUID)return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const a=Math.random()*16|0;return(c==='x'?a:a&3|8).toString(16);});
+}
+function hTransferModal(card,id,opts){
+  const current=opts.currentPosition??'',scopeRole=ctx.api.auth?.role,scopeToken=hToken(),req=hTransferRequestId();
+  const valid=()=>scopeRole===ctx.api.auth?.role&&scopeToken===hToken()&&hTransferCan();
+  const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Перевод на новую должность<small>Только внутри текущего юридического лица</small></div><button type="button" class="hr-x" aria-label="Закрыть">✕</button></div><div class="hr-box-b"><div class="hr-sec"><div class="hr-kv"><div class="k">Юрлицо</div><div class="v">'+hEsc(opts.entityName||'—')+'</div><div class="k">Текущая должность</div><div class="v">'+hEsc(current||'Не указана')+'</div><div class="k">Дата перевода</div><div class="v">Сегодня · применяется сразу (МСК)</div></div></div><form data-transfer-form><div class="hr-form"><div class="hr-f full"><label for="hr-transfer-position">Новая должность *</label><input id="hr-transfer-position" name="position" list="hr-transfer-suggestions" maxlength="160" required autocomplete="off"><datalist id="hr-transfer-suggestions">'+(opts.suggestions||[]).map(x=>'<option value="'+hEsc(x)+'">').join('')+'</datalist></div><div class="hr-f full"><label for="hr-transfer-comment">Комментарий (необязательно)</label><textarea id="hr-transfer-comment" name="comment" rows="3" maxlength="1000" placeholder="Например, номер приказа. Без личных данных."></textarea></div></div><div role="status" class="hr-hint" data-transfer-message>Юрлицо, отдел, ставка, статус и даты трудоустройства не меняются. Запись фиксирует изменение в CRM, кадровые документы оформляются отдельно.</div><div class="hr-actions"><button type="submit" class="hr-btn pri" data-transfer-submit disabled>Перевести</button><button type="button" class="hr-btn" data-transfer-cancel>Отмена</button></div></form></div>');
+  const form=m.querySelector('form'),input=form.querySelector('[name=position]'),note=form.querySelector('[name=comment]'),save=form.querySelector('[data-transfer-submit]'),msg=form.querySelector('[data-transfer-message]'),cancel=m.querySelector('[data-transfer-cancel]'),close=m.querySelector('.hr-x');
+  let busy=false,uncertain=false,stale=false;
+  const refresh=()=>save.disabled=busy||stale||!input.value.trim()||input.value.trim()===current.trim()||!valid();
+  input.oninput=refresh;
+  cancel.onclick=()=>{if(!busy)m.remove();};
+  form.onsubmit=async ev=>{
+    ev.preventDefault();if(busy||save.disabled||!valid())return;
+    busy=true;input.readOnly=true;note.readOnly=true;cancel.disabled=true;close.disabled=true;save.disabled=true;msg.textContent='Сохраняем перевод…';
+    try{await hTransferApi('issue',id,{employeeId:id,entityId:opts.entityId,expectedVersion:opts.version,newPosition:input.value.trim(),comment:note.value.trim(),requestId:req});}
+    catch(err){
+      const status=err?.response?.status;uncertain=!status||status>=500;stale=status===409||status===403;
+      msg.textContent=uncertain?'Ответ не получен. Нажмите повторно для того же запроса: второй перевод не создастся.':status===409?'Карточка изменилась. Закройте форму и откройте заново.':status===403?'Недостаточно действующих прав.':'Не удалось сохранить перевод. Проверьте данные.';
+      busy=false;input.readOnly=uncertain;note.readOnly=uncertain;cancel.disabled=false;close.disabled=false;refresh();return;
+    }
+    m.remove();try{await hReload();if(card.isConnected){card.__transferHistoryOpen=true;hRenderEmp(card,id);}hToast('Перевод зарегистрирован');}catch{hToast('Перевод сохранён. Обновите страницу для нового состояния.');}
+  };input.focus();
+}
+async function hTransferWire(card,box,id){
+  const area=box.querySelector('[data-transfer-section]');if(!area)return;
+  const role=ctx.api.auth?.role,token=hToken();
+  const valid=()=>area.isConnected&&role===ctx.api.auth?.role&&token===hToken()&&hTransferCan();
+  const history=area.querySelector('[data-transfer-history]'),target=area.querySelector('[data-transfer-list]');
+  let loading=false,loaded=false;
+  const show=async()=>{
+    card.__transferHistoryOpen=!target.hidden;history.textContent=target.hidden?'Показать':'Скрыть';history.setAttribute('aria-expanded',String(!target.hidden));
+    if(target.hidden||loading||loaded)return;
+    loading=true;target.textContent='Загрузка…';
+    try{const r=await hTransferApi('history',id);if(!valid())return;target.innerHTML=hTransferHistoryList(r);loaded=true;}
+    catch{if(valid())target.textContent='Не удалось загрузить историю. Закройте и откройте её повторно.';}finally{loading=false;}
+  };
+  history.onclick=()=>{target.hidden=!target.hidden;show();};if(card.__transferHistoryOpen){target.hidden=false;show();}
+  if(card.__edit)return;
+  const action=document.createElement('button');action.type='button';action.className='hr-btn sm';action.textContent='Перевести на новую должность';action.setAttribute('data-transfer-open','');action.disabled=true;
+  const h=box.querySelector('[data-sec="main"] .hr-sec-t');if(!h)return;h.insertBefore(action,h.querySelector('button')||null);
+  const hint=document.createElement('div');hint.className='hr-hint';hint.style.marginTop='6px';h.parentElement.append(hint);
+  try{
+    const opts=await hTransferApi('options',id);if(!valid())return;
+    if(opts?.allowTransfer){action.disabled=false;action.onclick=()=>{if(valid())hTransferModal(card,id,opts);};}
+    else{hint.textContent=opts?.reason||'Перевод недоступен';action.title=hint.textContent;}
+  }catch{if(valid()){hint.textContent='Сервис кадровых переводов недоступен';action.title=hint.textContent;}}
+}
+
 // ---------- карточка сотрудника: всё о человеке в одном окне ----------
 function hOpenEmp(id) {
   if (!hHasHr()) return;
@@ -2283,7 +2365,9 @@ function hRenderEmp(m, id) {
     + (HR_MODE === 'hr' ? sec('lna', 'Ознакомление с документами', null, null, false, lnaView) + sec('ev', 'Мероприятия', null, null, false, evView) : '')
     + (HR_MODE === 'hr' && ownView ? sec('own', 'Учредитель юрлиц', null, null, false, ownView) : '')
     + sec('tasks', 'Задачи', null, null, true, taskView)
+    + (hTransferCan() ? hTransferSection() : '')
     + '</div></div>';
+  if(hTransferCan()) hTransferWire(m,box,id);
   // события карточки
   const back = function() { if (document.body.contains(m)) hRenderEmp(m, id); };
   const ns = box.querySelector('[data-newsick]');

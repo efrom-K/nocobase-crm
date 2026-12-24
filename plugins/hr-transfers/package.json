@@ -1,0 +1,8 @@
+{
+  "name": "@kn-crm/plugin-hr-transfers",
+  "version": "0.1.0",
+  "main": "server.js",
+  "displayName": "HR: кадровые переводы и история",
+  "license": "UNLICENSED",
+  "files": ["server.js", "service.js", "up.sql", "rollback.sql", "dist/client/index.js"]
+}

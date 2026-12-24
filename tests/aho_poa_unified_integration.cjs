@@ -4,7 +4,7 @@ const {setup}=require('./aho_poa_support.cjs'),{service}=require('../plugins/aho
 const makeProfile=(id,name)=>({id,crmName:name,legalName:'ООО «Демонстрационный '+id+'»',sourceRef:'SYNTHETIC',role:'Директор',basis:'Устав',place:'г. Демоград'});
 async function make(t){
  const {pg,db,ctx}=await setup({protectedWord:true});t.after(()=>pg.close());
- await pg.exec("UPDATE crm_legal_entities SET inn='7000000001',ogrn='1234567890123',kpp='770101001',address='Демо, ул. Тестовая, д. 1',director='Демо Директор'; INSERT INTO crm_legal_entities SELECT 10,'Демо М',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1; INSERT INTO crm_legal_entities SELECT 5,'Демо КН',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1;");
+ await pg.exec("ALTER TABLE crm_employees ADD COLUMN IF NOT EXISTS phone text; UPDATE crm_employees SET phone='QA-PHONE-ONLY-SELECTED' WHERE id=8; UPDATE crm_legal_entities SET inn='7000000001',ogrn='1234567890123',kpp='770101001',address='Демо, ул. Тестовая, д. 1',director='Демо Директор'; INSERT INTO crm_legal_entities SELECT 10,'Демо М',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1; INSERT INTO crm_legal_entities SELECT 5,'Демо КН',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1;");
  const profiles=[makeProfile(10,'Демо М'),makeProfile(5,'Демо КН')];
  const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:profiles,layouts:[]}), info=await svc.info(ctx);
  const base=(id=10,y=2026)=>({entityId:id,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===id).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:y+'-12-11T09:00',start:y+'-12-11T09:00',end:(y+1)+'-12-11T09:00'});
@@ -36,7 +36,7 @@ test('private data only in the selected binary, current permissions, rejected/ch
  const made=await svc.issue(ctx,other),file=await svc.attachment(ctx,made.id);assert.equal(made.status,'awaiting_signature');
  for(const [fn,id] of [[svc.document,made.id],[svc.info,null]]){const v=JSON.stringify(await fn(ctx,id));assert.ok(!v.includes('QA-PASSPORT')&&!v.includes(other.scopeText)&&!v.includes(other.phone));}
  await assert.rejects(svc.download(ctx,made.id),{status:409});
- await assert.rejects(svc.attachment({state:{currentUser:{id:5},currentRoles:['admin']}},made.id),{status:403});
+ await assert.rejects(svc.attachment({state:{currentUser:{id:5},currentRoles:['root']}},made.id),{status:403});
  await assert.rejects(svc.attachment({state:{currentUser:{id:6},currentRoles:['aho']}},made.id),{status:404});
  await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2');await assert.rejects(svc.issue(ctx,base()),{status:403});await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null');
  await pg.exec('INSERT INTO crm_readonly_users VALUES(5)');await assert.rejects(svc.issue(ctx,base()),{status:403});await pg.exec('DELETE FROM crm_readonly_users');
@@ -54,21 +54,31 @@ test('official corrections cannot silently bind a different issuer; no home addr
  assert.ok(U.companyForm({...co,inn:'',ogrn:''},[p],[]).public.needs.length);
  t=U.companyForm({...co,inn:'123456789012',ogrn:'123456789012345'},[{...p,individual:true,inn:'123456789012',ogrn:'123456789012345'}],[]);assert.equal(t.company.address,'');assert.equal(t.company.kpp,'');
 });
-test('admin/root manual entry parity, no private employee lookup or cross-owner reprint',async t=>{
+test('admin narrow roster and selected Word, active-role revocation, root manual only, no cross-owner reprint',async t=>{
  const {pg,svc,ctx,base}=await make(t), admin={state:{currentUser:{id:15},currentRoles:['admin']}},root={state:{currentUser:{id:14},currentRoles:['root']}};
- for(const c of [admin,root]){
-  const o=await svc.info(c);assert.equal(o.canIssue,true);assert.equal(o.canUseRosterPassport,false);
-  await assert.rejects(svc.issue(c,base()),{status:403});
- }
- assert.equal((await svc.info(ctx)).canUseRosterPassport,true);
- const v={...base(),employeeId:'',name:'Ручной представитель',position:'Курьер',manualPassport:'Данные введены вручную'};
- const rec=await svc.issue(admin,v);const file=await svc.attachment(admin,rec.id);
+ const readOnly={state:{currentUser:{id:16},currentRoles:['admin']}},other={state:{currentUser:{id:17},currentRoles:['company_director']}},anonymous={state:{}};
+ await pg.exec("INSERT INTO crm_readonly_users VALUES(16); INSERT INTO crm_employees VALUES(10,'Уволенный','','','Должность','staff','fired','QA-FIRED')");
+ assert.equal((await svc.info(root)).canUseRosterPassport,false);assert.equal((await svc.info(admin)).canUseRosterPassport,true);assert.equal((await svc.info(ctx)).canUseRosterPassport,true);
+ const roster=await svc.roster(admin);assert.equal(roster.rows.length,2);
+ for(const e of roster.rows)assert.deepEqual(Object.keys(e).sort(),['employment_type','full_name','id','position']);
+ assert.equal(JSON.stringify(roster).includes('QA-PHONE'),false);assert.equal(JSON.stringify(roster).includes('QA-PASSPORT'),false);
+ assert.deepEqual(await svc.roster(admin,8),{id:8,phone:'QA-PHONE-ONLY-SELECTED'});
+ await assert.rejects(svc.roster(admin,10),{status:404});
+ for(const c of [root,readOnly,other,anonymous]){await assert.rejects(svc.roster(c));await assert.rejects(svc.roster(c,8));await assert.rejects(svc.issue(c,base()));}
+ const selected=await svc.issue(admin,base()),file=await svc.attachment(admin,selected.id);
  const xml=await (await JSZip.loadAsync(Buffer.from(file.base64,'base64'))).file('word/document.xml').async('text');
- assert.ok(xml.includes(v.manualPassport)&&!xml.includes('QA-PASSPORT-ONLY-WORD'));
- await assert.rejects(svc.download(admin,rec.id),{status:409});await assert.rejects(svc.attachment(root,rec.id),{status:404});
- const fromRoster=await svc.issue(ctx,base());await assert.rejects(svc.attachment({state:{currentUser:{id:5},currentRoles:['admin']}},fromRoster.id),{status:403});
- const restricted={state:{currentUser:{id:15},currentRoles:['company_director']}};
- await assert.rejects(svc.issue(restricted,v),{status:403});await assert.rejects(svc.attachment(restricted,rec.id),{status:403});
+ assert.ok(xml.includes('QA-PASSPORT-ONLY-WORD')&&!xml.includes('QA-OTHER-NO-DISCLOSURE'));
+ assert.ok(!JSON.stringify(await svc.document(admin,selected.id)).includes('QA-PASSPORT'));
+ await assert.rejects(svc.download(admin,selected.id),{status:409});
+ await assert.rejects(svc.attachment(ctx,selected.id),{status:404});
+ for(const role of ['root','company_director'])await assert.rejects(svc.attachment({state:{currentUser:{id:15},currentRoles:[role]}},selected.id),{status:403});
+ await pg.exec('INSERT INTO crm_readonly_users VALUES(15)');await assert.rejects(svc.attachment(admin,selected.id),{status:403});await pg.exec('DELETE FROM crm_readonly_users WHERE user_id=15');
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2');await assert.rejects(svc.roster(ctx),{status:403});await assert.rejects(svc.issue(ctx,base()),{status:403});
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null');
+ assert.deepEqual(await svc.attachment(admin,selected.id),file);
+ const v={...base(),employeeId:'',name:'Ручной представитель',position:'Курьер',manualPassport:'Данные введены вручную'};
+ const rec=await svc.issue(root,v);const manual=await svc.attachment(root,rec.id);
+ const manualXml=await (await JSZip.loadAsync(Buffer.from(manual.base64,'base64'))).file('word/document.xml').async('text');assert.ok(manualXml.includes(v.manualPassport)&&!manualXml.includes('QA-PASSPORT-ONLY-WORD'));
  assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,2);
 });
 test('a managing legal entity is an explicit, independently evidenced signing chain, not a fallback director',async t=>{

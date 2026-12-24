@@ -14,15 +14,16 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  await mk('crm_readonly_users',{user_id:'integer'}); // mirror the office read-only guard schema, without real accounts
  await mk('crm_aho_poa',{legal_entity_id:'integer',to_whom:'string',number:'string',purpose:'string',issued_on:'dateOnly',valid_until:'dateOnly',status:'string'});
  await mk('crm_legal_entities',{name:'string',inn:'string',kpp:'string',ogrn:'string',address:'string',director:'string'});
- await mk('crm_employees',{full_name:'string',first_name:'string',last_name:'string',position:'string',employment_type:'string',status:'string'});
+ await mk('crm_employees',{full_name:'string',first_name:'string',last_name:'string',position:'string',employment_type:'string',status:'string',phone:'string'});
  await mk('crm_hr_private',{employee_id:'integer',passport:'string',reg_address:'string'});const employees=[];
  for(const [name,status] of [['QA Person One','active'],['QA Person Two','active'],['QA Inactive','fired'],['QA Incomplete','active'],['QA No Position','active'],['QA No Address','active']]){
-  const row=await api('crm_employees:create',{body:{full_name:name,position:name==='QA No Position'?'':'QA role',status,employment_type:'staff'}});employees.push(row.id);}
+  const row=await api('crm_employees:create',{body:{full_name:name,position:name==='QA No Position'?'':'QA role',status,employment_type:'staff',phone:name==='QA Person One'?'+7 000 000 00 01':''}});employees.push(row.id);}
  fs.writeFileSync('/tmp/qa-poa-employees',JSON.stringify(employees),{mode:384});
  const co=await api('crm_legal_entities:create',{body:{name:'ООО Демо',inn:'0000000000',ogrn:'0000000000000',director:'Учебный Подписант'}});
  await api('roles:create',{body:{name:'aho',title:'QA office',strategy:{actions:[]},default:false,allowConfigure:false}});
  await api('users:create',{body:{username:'qa_aho',email:'qa-poa-aho@example.org',password:pass,nickname:'QA AHO',roles:['aho']}});
  await api('users:create',{body:{username:'qa_aho_other',email:'qa-poa-other@example.org',password:pass,nickname:'QA other AHO',roles:['aho']}});
+ await api('users:create',{body:{username:'qa_admin',email:'qa-poa-admin@example.org',password:pass,nickname:'QA admin',roles:['admin']}});
  fs.writeFileSync('/tmp/aho_qa_co',String(co.id));console.log('PASS: role AHO / representative issuer / empty registry created on synthetic CRM');return;}
  const aho=await login('qa-poa-aho@example.org',pass),other=await login('qa-poa-other@example.org',pass),uid=Number(fs.readFileSync('/tmp/aho_qa_co','utf8'));
  const opts=await api('crmAhoPoa:options',{token:aho,role:'aho'});assert.equal(opts.canApprove,false);
@@ -55,6 +56,15 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  }
  if(mode!=='test')throw Error('usage seed|test|privacy');
  noPrivate(opts);
+ const admin=await login('qa-poa-admin@example.org',pass);
+ for(const [token,role] of [[aho,'aho'],[admin,'admin']]){
+  const payload=await api('crmAhoPoa:roster',{token,role}),roster=Array.isArray(payload)?payload:payload?.rows;assert.ok(Array.isArray(roster),'NocoBase roster response must contain rows');assert.equal(roster.length,5);noPrivate(roster);
+  for(const person of roster){assert.deepEqual(Object.keys(person).sort(),['employment_type','full_name','id','position']);}
+  const phone=await api('crmAhoPoa:roster?filterByTk='+ids[0],{token,role});assert.equal(String(phone.id),String(ids[0]));assert.equal(phone.phone,'+7 000 000 00 01');noPrivate(phone);
+  assert.equal((await request('crmAhoPoa:roster?filterByTk='+ids[2],{token,role})).status,404);
+ }
+ assert.equal((await request('crmAhoPoa:roster',{token:root,role:'root'})).status,403);
+ assert.ok([401,403].includes((await request('crmAhoPoa:roster')).status));
  assert.ok([401,403].includes((await request('crmAhoPoa:options')).status));
  for(const action of ['crm_hr_private:list','crm_hr_private:get?filterByTk=8801','crm_hr_private:count']){const denied=await request(action,{token:aho,role:'aho'});assert.ok(denied.status>=400);noPrivate(denied);}
  assert.equal((await list()).length,0);

@@ -70,8 +70,15 @@ function poaPicker(host,rows,selected,onchange,label,searchable=false){
  host.onfocusout=e=>{if(e.relatedTarget&&!host.contains(e.relatedTarget))close();};
  host.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close();b.focus();}if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const opts=Array.from(l.children).filter(o=>!o.hidden);if(!opts.length)return;l.hidden=false;b.setAttribute('aria-expanded','true');const i=opts.indexOf(document.activeElement);opts[(i+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length]?.focus();}};
 }
-// Ask the normal role-scoped HR resource for each page, not a separate admin directory.
-async function poaEmployees() {
+// The modern module exposes a narrow issuer roster. No generic HR resource or private fields.
+async function poaEmployees(narrow=false) {
+ if(narrow){
+  const payload=await poaApi('roster'),rows=Array.isArray(payload)?payload:payload?.rows;
+  if(!Array.isArray(rows))throw Error('Список сотрудников недоступен');
+  return rows.map(e=>({id:e.id,full_name:e.full_name,position:e.position,employment_type:e.employment_type}));
+ }
+ // Compatibility with an older installed plugin; retain its existing pagination.
+
  const rows=[],seen=new Set(),size=50;
  for(let page=1;;page++){
   const res=await ctx.api.request({url:'crm_employees:list',params:{page,pageSize:size,filter:{status:{$ne:'fired'}},sort:['last_name','first_name','id'],fields:['id','full_name','last_name','first_name','position','employment_type']},skipNotify:true});
@@ -87,9 +94,9 @@ async function poaEmployees() {
 async function aPoaWizard(){
  aPoaStyle();const options=await aPoaInit();
  if(!options||options.canIssue===false||aDirectorView())return hToast('Нет доступа к формированию');
- const formRole=ctx.api.auth?.role,formToken=hToken(),rosterAllowed=options.canUseRosterPassport!==false;
+ const formRole=ctx.api.auth?.role,formToken=hToken(),rosterAllowed=options.canUseRosterPassport!==false,narrowRoster=options.templates?.some(t=>t.unified);
  const formCurrent=()=>formRole===ctx.api.auth?.role&&formToken===hToken();
- let directory=[],directoryError=false;if(rosterAllowed)try{directory=await poaEmployees();}catch{directoryError=true;}
+ let directory=[],directoryError=false;if(rosterAllowed)try{directory=await poaEmployees(narrowRoster);}catch{directoryError=true;}
  if(!formCurrent())return hToast('Роль изменилась. Откройте форму заново.');
  const token=poaUuid(),now=new Date(Date.now()+10800000).toISOString().slice(0,16);
  const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Сформировать доверенность<small>Выберите компанию, человека и скачайте Word для подписи.</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b poa-sheet"><div class="hr-form"></div><p role="status" class="poa-hint"></p><div class="poa-footer"><button type="button" class="hr-btn pri" data-issue>Скачать Word</button></div></div>');
@@ -135,8 +142,7 @@ async function aPoaWizard(){
   const revision=++phoneRevision;manual=id==='manual';employeeId=manual?'':id;fields.name.value='';fields.position.value='';fields.manualPassport.value='';fields.phone.value='';
   phonePending=!!employeeId&&!!t?.unified;status();
   if(!rosterAllowed||!employeeId||!t?.unified||!formCurrent())return;
-  try{const r=await ctx.api.request({url:'crm_employees:get',params:{filterByTk:employeeId,fields:['id','phone']},skipNotify:true});
-   const e=r?.data?.data??r?.data;if(formCurrent()&&revision===phoneRevision&&!fields.phone.value&&String(e?.id)===String(id)&&typeof e?.phone==='string')fields.phone.value=e.phone.slice(0,64);
+  try{const e=narrowRoster?await poaApi('roster',undefined,employeeId):null;if(formCurrent()&&revision===phoneRevision&&!fields.phone.value&&String(e?.id)===String(id)&&typeof e?.phone==='string')fields.phone.value=e.phone.slice(0,64);
   }catch{/* Existing ACL denial or absent record: use a manually entered contact. */}
   finally{if(revision===phoneRevision){phonePending=false;status();}}
  }
@@ -144,7 +150,7 @@ async function aPoaWizard(){
  function templates(){const ts=(options.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);status();}
  const emps=directory.map(e=>[String(e.id),e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')]);
  poaPicker(fields.person,[...emps,['manual','Нет в справочнике · ввести вручную']],manual?'manual':'',fill,'Кому выдать',rosterAllowed);
- if(!rosterAllowed){fields.person.querySelector('button').disabled=true;const note=document.createElement('small');note.className='hr-hint';note.textContent='Для автозаполнения кадровых данных переключитесь на доступную роль АХО. Сейчас можно ввести представителя вручную.';holders.person.append(note);}
+ if(!rosterAllowed){fields.person.querySelector('button').disabled=true;const note=document.createElement('small');note.className='hr-hint';note.textContent='Для автозаполнения кадровых данных используйте доступную роль АХО или администратора. Сейчас можно ввести представителя вручную.';holders.person.append(note);}
  if(directoryError){const note=document.createElement('small');note.className='hr-hint';note.textContent='Не удалось загрузить справочник.';holders.person.append(note);}
  poaPicker(fields.issuer,ah.d.les.map(e=>[String(e.id),e.name]),entityId,id=>{entityId=id;templates();},'Компания');templates();
  save.onclick=async()=>{

@@ -18,10 +18,11 @@ try{
   operations.push(url);let out=[];
   if(url==='crmAhoPoa:options')out=await svc.info(ctx);
   else if(url==='crm_legal_entities:list')out=(await pg.query('select id,name from crm_legal_entities order by id')).rows;
-  else if(url==='crm_employees:list'){if(params.page){poaRosterRequests.push(params.page);assert.ok(!params.fields.includes('phone'));assert.ok(!params.fields.includes('passport'));}out=(await pg.query('select id,full_name,position,employment_type from crm_employees order by id')).rows;}
-  else if(url==='crm_employees:get'){
-   assert.deepEqual(params.fields,['id','phone']);phoneGets.push(params.filterByTk);
-   out=(await pg.query('select id,phone from crm_employees where id=$1',[Number(params.filterByTk)])).rows[0];
+  else if(url==='crm_employees:list'){assert.ok(!params.page,'wizard must not use generic HR');out=(await pg.query('select id,full_name,position,employment_type from crm_employees order by id')).rows;}
+  else if(url==='crm_employees:get')throw Error('wizard must not use generic HR get');
+  else if(url==='crmAhoPoa:roster'){
+   if(params?.filterByTk){phoneGets.push(params.filterByTk);out=await svc.roster(ctx,params.filterByTk);assert.deepEqual(Object.keys(out).sort(),['id','phone']);}
+   else{poaRosterRequests.push(1);out=await svc.roster(ctx);for(const row of Array.isArray(out)?out:out.rows){assert.deepEqual(Object.keys(row).sort(),['employment_type','full_name','id','position']);}}
   }
   else if(url==='crm_aho_poa:list')out=(await pg.query('select p.*,d.starts_at poa_starts_at,d.ends_at poa_ends_at,true poa_can_print from crm_aho_poa p left join kn_poa_documents d on d.registry_id=p.id')).rows;
   else if(url==='crmAhoPoa:issue'){issued.push(data);out=await svc.issue(ctx,data);}
@@ -35,8 +36,8 @@ try{
  const action=page.getByRole('button',{name:'Сформировать доверенность',exact:true});assert.equal(await action.count(),1);await action.click();
  const select=async(label,name)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('button',{name,exact:true}).click();};
  const save=page.locator('[data-issue]'),phone=page.locator('[name=phone]'),scope=page.locator('[name=scopeText]');
- if(activeRole!=='aho'){
-  await page.getByText('Для автозаполнения кадровых данных переключитесь на доступную роль АХО. Сейчас можно ввести представителя вручную.').waitFor();
+ if(activeRole==='root'){
+  await page.getByText('Для автозаполнения кадровых данных используйте доступную роль АХО или администратора. Сейчас можно ввести представителя вручную.').waitFor();
   assert.ok(await page.locator('[name=name]').isVisible());assert.ok(await page.getByRole('button',{name:'Кому выдать',exact:true}).isDisabled());
   await select('Компания','ООО Учебная компания');await select('Полномочия','Получение корреспонденции');
   await page.locator('[name=name]').fill('Учебный внешний представитель');await page.locator('[name=position]').fill('Представитель');await page.locator('[name=manualPassport]').fill('QA-MANUAL');await phone.fill('+7 900 000 00 04');assert.ok(await save.isEnabled());
@@ -47,7 +48,7 @@ try{
  }
  await select('Компания','ООО Учебная компания');await select('Кому выдать','Учебный Сотрудник');
  await phone.waitFor();await page.waitForFunction(()=>document.querySelector('[name=phone]').value==='+7 900 000 00 01');
- assert.deepEqual(phoneGets,['8']);assert.ok(await save.isDisabled());assert.ok(await page.locator('[name=manualPassport]').isHidden());
+ assert.deepEqual(poaRosterRequests,[1]);assert.deepEqual(phoneGets,['8']);assert.ok(await save.isDisabled());assert.ok(await page.locator('[name=manualPassport]').isHidden());
  await phone.fill('+7 900 000 00 02');await select('Полномочия','Получение корреспонденции');assert.ok(await scope.isHidden());assert.ok(await save.isEnabled());
  assert.ok(await page.getByRole('button',{name:'7 дней',exact:true}).isEnabled());
  await page.getByText('Изменить даты и время · МСК').click();await page.locator('[name=issued]').fill('2026-12-24T11:00');await page.locator('[name=start]').fill('2026-12-24T11:00');

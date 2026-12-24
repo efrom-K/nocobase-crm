@@ -17,12 +17,12 @@ try{
  const sample={direct:true,unified:true,key:'issuer-fixture',version:'1',entityId:1,title:'Доверенность',scopeChoices:choices,passport:true,position:true};
  await page.exposeFunction('entry',async({url,data,params})=>{
   operations.push(url);let out=[];
-  if(url==='crmAhoPoa:options')out={ready:true,templates:[sample,{...sample,entityId:2,needs:['ИНН','ОГРН']}]};
+  if(url==='crmAhoPoa:options')out={ready:true,canUseRosterPassport:true,templates:[sample,{...sample,entityId:2,needs:['ИНН','ОГРН']}]};
   else if(url==='crm_legal_entities:list')out=co;
-  else if(url==='crm_employees:list'){if(params.page){assert.ok(!params.fields.includes('phone'));assert.ok(!params.fields.includes('passport'));}out=employees;}
-  else if(url==='crm_employees:get'){
-   assert.deepEqual(params.fields,['id','phone']);phoneGets.push(params.filterByTk);
-   const id=Number(params.filterByTk);out={id,phone:id===8?'+7 900 000 00 01':''};
+  else if(url==='crm_employees:list'){assert.ok(!params.page);out=employees;}
+  else if(url==='crm_employees:get')throw Error('unexpected generic HR request');
+  else if(url==='crmAhoPoa:roster'){
+   if(params?.filterByTk){phoneGets.push(params.filterByTk);const id=Number(params.filterByTk);out={id,phone:id===8?'+7 900 000 00 01':''};}else out=employees;
   }
   else if(url==='crm_aho_poa:list')out=registry;
   else if(url==='crmAhoPoa:issue'){issued.push(data);const id=issued.length,number='АХО-Д/2026/'+id;

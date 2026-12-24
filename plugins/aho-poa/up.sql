@@ -37,3 +37,23 @@ CREATE OR REPLACE FUNCTION kn_poa_approval_immutable() RETURNS trigger LANGUAGE 
 BEGIN RAISE EXCEPTION 'Template approvals are immutable; create a new version'; END $$;
 DROP TRIGGER IF EXISTS kn_poa_approval_lock ON kn_poa_template_versions;
 CREATE TRIGGER kn_poa_approval_lock BEFORE UPDATE OR DELETE ON kn_poa_template_versions FOR EACH ROW EXECUTE FUNCTION kn_poa_approval_immutable();
+
+-- 0.2: additive per-principal civil-year counters; none of the historical numbers is rewritten.
+CREATE TABLE IF NOT EXISTS kn_poa_issue_counters (
+ issuer_id bigint NOT NULL, issue_year integer NOT NULL CHECK(issue_year BETWEEN 1900 AND 2099),
+ prefix text NOT NULL, last_no bigint NOT NULL CHECK(last_no>0),
+ PRIMARY KEY(issuer_id,issue_year), UNIQUE(prefix,issue_year)
+);
+-- Also serialize collisions with other/manual writers, without a unique index scanning or rewriting old rows.
+CREATE TABLE IF NOT EXISTS kn_poa_new_numbers (number text PRIMARY KEY, registry_id bigint NOT NULL);
+REVOKE ALL ON kn_poa_issue_counters, kn_poa_new_numbers FROM PUBLIC;
+CREATE OR REPLACE FUNCTION kn_poa_new_number_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.number IS NULL OR NEW.number !~ '^[А-ЯЁ]{1,6}/[0-9]{2}/[0-9]{2,}$' THEN RETURN NEW; END IF;
+ IF TG_OP='UPDATE' AND NEW.number IS NOT DISTINCT FROM OLD.number THEN RETURN NEW; END IF;
+ IF EXISTS (SELECT 1 FROM crm_aho_poa WHERE number=NEW.number AND id<>NEW.id) THEN RAISE EXCEPTION 'Document number is already registered'; END IF;
+ INSERT INTO kn_poa_new_numbers(number,registry_id) VALUES(NEW.number,NEW.id);
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS kn_poa_new_number_lock ON crm_aho_poa;
+CREATE TRIGGER kn_poa_new_number_lock BEFORE INSERT OR UPDATE OF number ON crm_aho_poa FOR EACH ROW EXECUTE FUNCTION kn_poa_new_number_guard();

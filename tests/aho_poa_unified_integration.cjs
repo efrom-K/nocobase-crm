@@ -1,0 +1,55 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict'), crypto=require('node:crypto'), JSZip=require('jszip');
+const {setup}=require('./aho_poa_support.cjs'),{service}=require('../plugins/aho-poa/service'),U=require('../plugins/aho-poa/unified');
+const makeProfile=(id,name)=>({id,crmName:name,legalName:'ООО «Демонстрационный '+id+'»',sourceRef:'SYNTHETIC',role:'Директор',basis:'Устав',place:'г. Демоград'});
+async function make(t){
+ const {pg,db,ctx}=await setup({protectedWord:true});t.after(()=>pg.close());
+ await pg.exec("UPDATE crm_legal_entities SET inn='7000000001',ogrn='1234567890123',kpp='770101001',address='Демо, ул. Тестовая, д. 1',director='Демо Директор'; INSERT INTO crm_legal_entities SELECT 10,'Демо М',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1; INSERT INTO crm_legal_entities SELECT 5,'Демо КН',inn,kpp,ogrn,address,director FROM crm_legal_entities WHERE id=1;");
+ const profiles=[makeProfile(10,'Демо М'),makeProfile(5,'Демо КН')];
+ const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:profiles,layouts:[]}), info=await svc.info(ctx);
+ const base=(id=10,y=2026)=>({entityId:id,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===id).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:y+'-12-11T09:00',start:y+'-12-11T09:00',end:(y+1)+'-12-11T09:00'});
+ return {ctx,pg,svc,info,base};
+}
+test('per-issuer/year serial, no overwrite of historical records, >99, idempotent retry, rollback and identity',async t=>{
+ const {ctx,pg,svc,info,base}=await make(t);
+ assert.deepEqual(info.templates.find(x=>x.entityId===10).scopeChoices.map(c=>c.id),['goods','mail','representation','other']);
+ // The historic entry predates this release; new reservation must not renumber it.
+ await pg.exec("INSERT INTO crm_aho_poa(number) VALUES('М/26/99'),('СТАРЫЙ № 1')");
+ const a=base(),b=base(5),c=base(10,2027);const [one,retry]=await Promise.all([svc.issue(ctx,a),svc.issue(ctx,a)]);
+ assert.deepEqual(one,retry);assert.equal(one.number,'М/26/100');assert.equal((await svc.issue(ctx,b)).number,'КН/26/01');assert.equal((await svc.issue(ctx,c)).number,'М/27/01');
+ await assert.rejects(svc.issue(ctx,{...a,phone:'12345'}),{status:409});
+ const [first,second]=await Promise.all([svc.issue(ctx,base()),svc.issue(ctx,base())]);assert.deepEqual([first.number,second.number].sort(),['М/26/101','М/26/102']);
+ await assert.rejects(pg.exec("INSERT INTO crm_aho_poa(number) VALUES('М/26/100')"));
+ const before=(await pg.query('select count(*) n from crm_aho_poa')).rows[0].n;
+ await pg.exec("CREATE FUNCTION fail_snap() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$; CREATE TRIGGER fail_copy BEFORE INSERT ON kn_poa_documents FOR EACH ROW EXECUTE FUNCTION fail_snap()");
+ await assert.rejects(svc.issue(ctx,base()));await pg.exec('DROP TRIGGER fail_copy ON kn_poa_documents');
+ assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,before);assert.equal((await svc.issue(ctx,base())).number,'М/26/103');
+ await pg.exec("UPDATE crm_legal_entities SET director='Позднейшее изменение' WHERE id=10; UPDATE crm_employees SET full_name='Иное имя';");
+ assert.deepEqual(await svc.issue(ctx,a),one);const f=await svc.attachment(ctx,one.id);const xml=await (await JSZip.loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('text');
+ assert.ok(xml.includes('М/26/100')&&!xml.includes('Позднейшее изменение')&&xml.includes('QA-PASSPORT-ONLY-WORD'));
+ assert.equal((await pg.query("SELECT count(*) n FROM crm_aho_poa WHERE number IN('М/26/99','СТАРЫЙ № 1')")).rows[0].n,2);
+});
+test('private data only in the selected binary, current permissions, rejected/changed inputs do not issue',async t=>{
+ const {ctx,pg,svc,base}=await make(t);const v=base();
+ for(const patch of [{templateVersion:'stale'},{scopeId:'goods'},{scopeId:'representation',scopeTarget:'Демо организация'},{scopeId:'other'},{employeeId:931},{manualPassport:'wrong'},{issued:''},{phone:'Неверно'}])await assert.rejects(svc.issue(ctx,{...v,...patch}));
+ const other={...v,scopeId:'other',scopeText:'Получить конкретный тестовый акт.'};
+ const made=await svc.issue(ctx,other),file=await svc.attachment(ctx,made.id);assert.equal(made.status,'awaiting_signature');
+ for(const [fn,id] of [[svc.document,made.id],[svc.info,null]]){const v=JSON.stringify(await fn(ctx,id));assert.ok(!v.includes('QA-PASSPORT')&&!v.includes(other.scopeText)&&!v.includes(other.phone));}
+ await assert.rejects(svc.download(ctx,made.id),{status:409});
+ await assert.rejects(svc.attachment({state:{currentUser:{id:5},currentRoles:['admin']}},made.id),{status:403});
+ await assert.rejects(svc.attachment({state:{currentUser:{id:6},currentRoles:['aho']}},made.id),{status:404});
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2');await assert.rejects(svc.issue(ctx,base()),{status:403});await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null');
+ await pg.exec('INSERT INTO crm_readonly_users VALUES(5)');await assert.rejects(svc.issue(ctx,base()),{status:403});await pg.exec('DELETE FROM crm_readonly_users');
+ const ext={...base(),employeeId:'',name:'Демо Подрядчик',position:'Курьер',manualPassport:'QA-MANUAL-A',scopeId:'goods',scopeTarget:'Поставщик Демо',scopeSubject:'Заказ Т-1'};
+ const m=await svc.issue(ctx,ext),x=await svc.attachment(ctx,m.id);
+ const xml=await (await JSZip.loadAsync(Buffer.from(x.base64,'base64'))).file('word/document.xml').async('text');assert.ok(xml.includes('QA-MANUAL-A')&&xml.includes('Поставщик Демо')&&!xml.includes('QA-PASSPORT-ONLY-WORD'));
+ assert.ok(!JSON.stringify((await pg.query('select * from kn_poa_documents')).rows).includes('QA-MANUAL-A'));
+ assert.deepEqual(await svc.attachment(ctx,made.id),file);await svc.revoke(ctx,made.id);await assert.rejects(svc.attachment(ctx,made.id),{status:409});
+});
+test('official corrections cannot silently bind a different issuer; no home address of an individual',()=>{
+ const co={id:5,name:'Демо',inn:'1234567890',ogrn:'1234567890123',kpp:'770101001',director:'Старый директор',address:'Старый адрес'},p={...makeProfile(5,'Демо'),authoritative:true,inn:co.inn,ogrn:co.ogrn,kpp:'770101002',director:'Новый директор',address:'Новый адрес'};
+ let t=U.companyForm(co,[p],[]);assert.equal(t.company.kpp,p.kpp);assert.equal(t.company.address,p.address);assert.equal(t.company.director,p.director);assert.deepEqual(t.public.needs,[]);
+ assert.ok(U.companyForm(co,[{...p,inn:'0000000000'}],[]).public.needs.length);
+ assert.ok(U.companyForm({...co,inn:'',ogrn:''},[p],[]).public.needs.length);
+ t=U.companyForm({...co,inn:'123456789012',ogrn:'123456789012345'},[{...p,individual:true,inn:'123456789012',ogrn:'123456789012345'}],[]);assert.equal(t.company.address,'');assert.equal(t.company.kpp,'');
+});

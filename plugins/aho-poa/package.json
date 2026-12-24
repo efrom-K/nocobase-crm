@@ -1,6 +1,6 @@
 {
   "name": "@kn-crm/plugin-aho-poa",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "main": "server.js",
   "displayName": "АХО: подготовка доверенностей",
   "dependencies": {
@@ -18,7 +18,10 @@
     "synthetic-layout.json",
     "up.sql",
     "rollback.sql",
-    "dist/client/index.js"
+    "dist/client/index.js",
+    "unified.js",
+    "unified-service.js",
+    "letterhead.js"
   ],
   "bundledDependencies": [
     "docx"

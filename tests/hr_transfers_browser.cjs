@@ -5,7 +5,7 @@ const root=path.join(__dirname,'..');function expand(file){return fs.readFileSyn
  const db={sequelize:{query:async(q,{bind,transaction})=>[(await (transaction||pg).query(q,bind)).rows],transaction:fn=>pg.transaction(fn)}};const svc=service({db});
  try{
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
- for(const [role,id,employeeId,expected] of [['admin',102,1,true],['hr',101,6,true],['hr',101,3,false],['hr',101,4,false],['root',104,1,false]]){
+ for(const [role,id,employeeId,expected] of [['admin',102,1,true],['hr',101,6,true],['hr',101,3,true],['hr',101,4,true],['root',104,1,false]]){
   const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});const errors=[],ops=[];const auth={state:{currentUser:{id},currentRoles:[role]}};
   page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/*',r=>r.request().url().startsWith('http://hr.test')?r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><main id="mount"></main>'}):r.abort());
@@ -27,10 +27,10 @@ const root=path.join(__dirname,'..');function expand(file){return fs.readFileSyn
   if(role==='root'){assert.equal(await page.locator('[data-transfer-section]').count(),0);assert.ok(!ops.some(x=>x.startsWith('crmHrTransfer:')));}
   else{
    const action=page.getByRole('button',{name:'Перевести на новую должность',exact:true});await action.waitFor();
-   if(expected){await page.waitForFunction(()=>!document.querySelector('[data-transfer-open]').disabled);await action.click();const form=page.locator('[data-transfer-form]');await form.waitFor();assert.ok(await page.getByText('Юрлицо, отдел, ставка, статус и даты трудоустройства не меняются.',{exact:false}).isVisible());assert.match(await page.locator('.hr-modal').last().innerText(),/QA company A/);
+   if(expected){await page.waitForFunction(()=>!document.querySelector('[data-transfer-open]').disabled);await action.click();const form=page.locator('[data-transfer-form]');await form.waitFor();assert.ok(await page.getByText('Юрлицо, отдел, ставка, статус и даты трудоустройства не меняются.',{exact:false}).isVisible());assert.match(await page.locator('.hr-modal').last().innerText(),employeeId===3?/Меняется общая должность/:employeeId===4?/Юрлицо не указано; привязка не создаётся/:/QA company A/);
     await form.locator('[name=position]').fill('QA new '+role);await form.locator('[name=comment]').fill('QA order '+role);await form.getByRole('button',{name:'Перевести',exact:true}).click();
     await page.getByText('Перевод зарегистрирован',{exact:true}).waitFor();await page.locator('[data-transfer-list]').getByText('QA new '+role,{exact:true}).waitFor();assert.ok((await page.locator('[data-transfer-list]').innerText()).includes(role==='admin'?'QA Admin':'QA HR'));assert.equal((await pg.query('SELECT count(*)::int AS n FROM kn_hr_employee_history WHERE employee_id=$1 AND kind=\'transfer\'',[employeeId])).rows[0].n,1);
-   }else{await page.getByText(employeeId===3?'Карточка относится к нескольким юрлицам: общую должность нельзя изменить только для одного из них':'Сначала укажите основное юридическое лицо в карточке',{exact:true}).waitFor();assert.ok(await action.isDisabled());}
+   }else{await page.getByText('Перевод доступен только действующему сотруднику',{exact:true}).waitFor();assert.ok(await action.isDisabled());}
   }
   assert.deepEqual(errors,[]);await page.close();console.log('PASS browser '+role+' employee '+employeeId);
  }

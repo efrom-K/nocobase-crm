@@ -2,17 +2,18 @@
 const crypto=require('node:crypto'),U=require('./unified'),D=require('./domain');
 // Shares the existing row-level registry, unique numbering, sealed Word storage and ACLs.
 // No HR record is read during list, preview or reprint. Only the selected representative is resolved.
-function unifiedService({sql,db,guard,key,profiles,fixed,budget,rosterAllowed}){
+function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPassport}){
  const rowSql='SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities';
  const options=async()=> (await sql(rowSql+' ORDER BY id')).map(co=>U.companyForm(co,profiles,fixed).public);
  async function issue(ctx,v){
   const uid=await guard(ctx);if(!key)throw new D.Problem(503,'Хранилище документов не настроено');
   const p=U.checked(v);
-  if(p.employeeId&&!ctx.state.currentRoles?.includes('aho'))throw new D.Problem(403,'Для заполнения данных из кадровой карточки нужна активная роль АХО');
+
   // Fingerprint the submitted record, not today's employee/issuer row: retries remain idempotent.
   const finger=crypto.createHmac('sha256',key).update(JSON.stringify(p)).digest('hex');
   return db.sequelize.transaction(async tx=>{
    await sql('SELECT pg_advisory_xact_lock(hashtext($1))',[String(uid)+':'+p.requestId],tx);
+   if(p.employeeId&&!await canUseRosterPassport(ctx,tx))throw new D.Problem(403,'Нет действующего права на данные выбранного сотрудника');
    const [old]=await sql('SELECT d.registry_id,d.document_no,d.fingerprint,p.status FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id WHERE d.owner_id=$1 AND d.request_id=$2',[uid,p.requestId],tx);
    if(old){if(old.fingerprint!==finger)throw new D.Problem(409,'Повторный запрос с изменёнными данными');return {id:String(old.registry_id),number:old.document_no,status:old.status};}
    const [co]=await sql(rowSql+' WHERE id=$1 FOR SHARE',[p.entityId],tx);
@@ -22,7 +23,7 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,rosterAllowed}){
    if(f.company.management&&p.display.issued.slice(0,10)<f.company.management.effectiveOn)throw new D.Problem(422,'Дата выдачи раньше начала полномочий управляющей организации по ЕГРЮЛ');
    const g=U.grant(f,p);if(g.addressRequired&&!p.employeeId)throw new D.Problem(422,'Для этого вида доверенности необходим адрес регистрации из карточки выбранного сотрудника');
    await budget(uid,tx);let employee=null,passport=p.manualPassport,regaddress='';
-   if(p.employeeId){if(!await rosterAllowed(tx))throw new D.Problem(403,'Нет доступа к справочнику сотрудников');
+   if(p.employeeId){
     const es=await sql("SELECT full_name,first_name,last_name,position,employment_type FROM crm_employees WHERE id=$1 AND status='active' FOR SHARE",[p.employeeId],tx);
     if(es.length!==1)throw new D.Problem(409,'Сотрудник недоступен. Обновите список');employee=es[0];
     const priv=await sql("SELECT passport"+(g.addressRequired?',reg_address':'')+" FROM crm_hr_private WHERE employee_id=$1 LIMIT 2",[p.employeeId],tx);

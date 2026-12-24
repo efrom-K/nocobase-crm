@@ -7,8 +7,8 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,rosterAllowed}){
  const options=async()=> (await sql(rowSql+' ORDER BY id')).map(co=>U.companyForm(co,profiles,fixed).public);
  async function issue(ctx,v){
   const uid=await guard(ctx);if(!key)throw new D.Problem(503,'Хранилище документов не настроено');
-  if(!ctx.state.currentRoles?.includes('aho'))throw new D.Problem(403,'Для этой операции нужна роль АХО');
   const p=U.checked(v);
+  if(p.employeeId&&!ctx.state.currentRoles?.includes('aho'))throw new D.Problem(403,'Для заполнения данных из кадровой карточки нужна активная роль АХО');
   // Fingerprint the submitted record, not today's employee/issuer row: retries remain idempotent.
   const finger=crypto.createHmac('sha256',key).update(JSON.stringify(p)).digest('hex');
   return db.sequelize.transaction(async tx=>{
@@ -43,7 +43,7 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,rosterAllowed}){
    const number=head+String(counter.last_no).padStart(2,'0');
    await registry.update({filterByTk:created.id,values:{number},transaction:tx,context:ctx});
    const file=await require('./letterhead').renderLetterhead({company:f.company,place:f.place,name:rep,position:employee?.position||p.position,passport,regaddress,phone:p.phone,scope:g.text,redelegation:g.redelegation||'Без права передоверия.',...p.display,number});
-   const sealed=D.seal(key,{result:{title,number,lines:[]},safeMetadata:true,selectedPrivateWord:true,wordOnly:true,word64:file.toString('base64')},uid+':'+rid);
+   const sealed=D.seal(key,{result:{title,number,lines:[]},safeMetadata:true,selectedPrivateWord:!!p.employeeId,wordOnly:true,word64:file.toString('base64')},uid+':'+rid);
    await sql('INSERT INTO kn_poa_documents(registry_id,owner_id,request_id,document_no,issued_at,starts_at,ends_at,template_key,template_version,fingerprint,sealed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[rid,uid,p.requestId,number,p.issued,p.start,p.end,'letterhead',f.public.version,finger,sealed],tx);
    return {id:rid,number,status};
   });

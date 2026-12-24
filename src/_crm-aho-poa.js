@@ -1,5 +1,5 @@
 // The new sheet uses the existing АХО modal/form/button vocabulary. No PII in URL, storage, notifications or registry lists.
-let poaOptions=null, poaAlarm=0;
+let poaOptions=null, poaAlarm=0, poaOptionsRevision=0;
 // Non-secret per-form idempotency ID, not an access credential. The CRM sandbox may omit WebCrypto.
 function poaUuid(){let a;try{a=crypto.getRandomValues(new Uint8Array(16));}catch(_){a=Array.from({length:16},()=>Math.floor(Math.random()*256));}
 a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;const h=Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
@@ -7,7 +7,13 @@ async function poaApi(action,data,id){
  const r=await ctx.api.request({url:'crmAhoPoa:'+action,method:data?'POST':'GET',params:id?{filterByTk:id}:undefined,data,skipNotify:true});
  return r.data?.data??r.data;
 }
-async function aPoaInit(){try{poaOptions=await poaApi('options');}catch{poaOptions=null;}}
+async function aPoaInit(){
+ const revision=++poaOptionsRevision,role=ctx.api.auth?.role,token=hToken();
+ poaOptions=null;
+ try{const options=await poaApi('options');if(revision===poaOptionsRevision&&role===ctx.api.auth?.role&&token===hToken())poaOptions=options;}
+ catch{/* Access denied, session changed or temporarily unavailable. */}
+ return revision===poaOptionsRevision&&role===ctx.api.auth?.role&&token===hToken()?poaOptions:null;
+}
 function aPoaCreateBtn(){return poaOptions&&poaOptions.canIssue!==false&&!aDirectorView()?'<button type="button" class="hr-new" data-act="newpoa">Сформировать доверенность</button>':'';}
 function aPoaCalendar(p,now=Date.now()){
  if(p.status==='revoked')return 'revoked';
@@ -79,12 +85,16 @@ async function poaEmployees() {
  return rows;
 }
 async function aPoaWizard(){
- aPoaStyle();await aPoaInit();if(!poaOptions)return hToast('Нет доступа к формированию');
- let directory=[],directoryError=false;try{directory=await poaEmployees();}catch{directoryError=true;}
+ aPoaStyle();const options=await aPoaInit();
+ if(!options||options.canIssue===false||aDirectorView())return hToast('Нет доступа к формированию');
+ const formRole=ctx.api.auth?.role,formToken=hToken(),rosterAllowed=options.canUseRosterPassport!==false;
+ const formCurrent=()=>formRole===ctx.api.auth?.role&&formToken===hToken();
+ let directory=[],directoryError=false;if(rosterAllowed)try{directory=await poaEmployees();}catch{directoryError=true;}
+ if(!formCurrent())return hToast('Роль изменилась. Откройте форму заново.');
  const token=poaUuid(),now=new Date(Date.now()+10800000).toISOString().slice(0,16);
  const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Сформировать доверенность<small>Выберите компанию, человека и скачайте Word для подписи.</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b poa-sheet"><div class="hr-form"></div><p role="status" class="poa-hint"></p><div class="poa-footer"><button type="button" class="hr-btn pri" data-issue>Скачать Word</button></div></div>');
  const box=m.querySelector('.poa-sheet'),form=box.querySelector('.hr-form'),msg=box.querySelector('[role=status]'),save=box.querySelector('[data-issue]');
- const fields={},holders={}; let entityId=ah.poaLe||'',employeeId='',manual=false,t=null,busy=false,uncertain=false,period=7,scopeId='',phoneRevision=0,phonePending=false;
+ const fields={},holders={}; let entityId=ah.poaLe||'',employeeId='',manual=!rosterAllowed,t=null,busy=false,uncertain=false,period=7,scopeId='',phoneRevision=0,phonePending=false;
  function field(k,title,picker=false,type='text'){const el=document.createElement('div');el.className='hr-f';const label=document.createElement('label');label.textContent=title;el.append(label);const node=document.createElement(picker?'div':type==='textarea'?'textarea':'input');if(picker){node.className='poa-picker';}else{if(type!=='textarea')node.type=type;node.id='poa-'+token+'-'+k;node.autocomplete='off';label.htmlFor=node.id;node.name=k;}el.append(node);form.append(el);fields[k]=node;holders[k]=el;}
  field('issuer','Компания',true);field('person','Кому выдать',true);field('tpl','Тип доверенности',true);holders.tpl.classList.add('full');field('name','ФИО');field('position','Должность (если есть)');
  field('manualPassport','Паспортные данные представителя',false,'textarea');holders.manualPassport.classList.add('full');fields.manualPassport.maxLength=600;fields.manualPassport.placeholder='Серия, номер, кем и когда выдан';
@@ -115,28 +125,31 @@ async function aPoaWizard(){
  holders.name.hidden=!manual;holders.position.hidden=!manual||!t?.position;
  holders.manualPassport.hidden=!manualPass;holders.phone.hidden=holders.scope.hidden=!unified;holders.scopeText.hidden=!customScope();holders.scopeTarget.hidden=!scopeChoice()?.requiresTarget;holders.scopeSubject.hidden=!scopeChoice()?.requiresSubject;scopeHint.textContent=scopeChoice()?.description||'';
  const needsScope=unified&&(!scopeChoice()||customScope()&&!fields.scopeText.value.trim()||scopeChoice()?.requiresTarget&&!fields.scopeTarget.value.trim()||scopeChoice()?.requiresSubject&&!fields.scopeSubject.value.trim()),needsPass=manualPass&&!fields.manualPassport.value.trim(),needsPhone=unified&&!fields.phone.value.trim(),issuerMissing=unified&&Array.isArray(t.needs)&&t.needs.length>0;
- save.disabled=busy||!entityId||!t||!poaOptions.ready||(!employeeId&&(!manual||!fields.name.value.trim()))||needsScope||needsPass||needsPhone||issuerMissing||(unified&&(phonePending||mismatch()));
+ save.disabled=busy||!entityId||!t||!options.ready||(!employeeId&&(!manual||!fields.name.value.trim()))||needsScope||needsPass||needsPhone||issuerMissing||(unified&&(phonePending||mismatch()));
  if(uncertain)return;
  if(issuerMissing){msg.textContent='В карточке компании не хватает реквизитов: '+t.needs.join(', ')+'.';return;}
  if(unified&&mismatch()){msg.textContent='Для выбранных полномочий установлен срок в один календарный месяц с даты выдачи.';return;}
- msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!poaOptions.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
+ msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!options.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
  fields.phone.oninput=()=>{phoneRevision++;phonePending=false;status();};fields.scopeTarget.oninput=fields.scopeSubject.oninput=fields.scopeText.oninput=fields.manualPassport.oninput=status;
  async function fill(id){
   const revision=++phoneRevision;manual=id==='manual';employeeId=manual?'':id;fields.name.value='';fields.position.value='';fields.manualPassport.value='';fields.phone.value='';
   phonePending=!!employeeId&&!!t?.unified;status();
-  if(!employeeId||!t?.unified)return;
+  if(!rosterAllowed||!employeeId||!t?.unified||!formCurrent())return;
   try{const r=await ctx.api.request({url:'crm_employees:get',params:{filterByTk:employeeId,fields:['id','phone']},skipNotify:true});
-   const e=r?.data?.data??r?.data;if(revision===phoneRevision&&!fields.phone.value&&String(e?.id)===String(id)&&typeof e?.phone==='string')fields.phone.value=e.phone.slice(0,64);
+   const e=r?.data?.data??r?.data;if(formCurrent()&&revision===phoneRevision&&!fields.phone.value&&String(e?.id)===String(id)&&typeof e?.phone==='string')fields.phone.value=e.phone.slice(0,64);
   }catch{/* Existing ACL denial or absent record: use a manually entered contact. */}
   finally{if(revision===phoneRevision){phonePending=false;status();}}
  }
  function scopes(){scopeId='';fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';const choices=t?.scopeChoices||[];poaPicker(fields.scope,choices.map(c=>[c.id,c.title]),'',id=>{scopeId=id;fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';if(strictMonth())defaultTerm();else if(period==='month')defaultTerm();else {periods.querySelector('[data-preset="month"]').hidden=true;updatePeriod();}status();},'Полномочия');}
- function templates(){const ts=(poaOptions.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);status();}
+ function templates(){const ts=(options.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);status();}
  const emps=directory.map(e=>[String(e.id),e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')]);
- poaPicker(fields.person,[...emps,['manual','Нет в справочнике · ввести вручную']],'',fill,'Кому выдать',true);if(directoryError){const note=document.createElement('small');note.className='hr-hint';note.textContent='Не удалось загрузить справочник.';holders.person.append(note);}
+ poaPicker(fields.person,[...emps,['manual','Нет в справочнике · ввести вручную']],manual?'manual':'',fill,'Кому выдать',rosterAllowed);
+ if(!rosterAllowed){fields.person.querySelector('button').disabled=true;const note=document.createElement('small');note.className='hr-hint';note.textContent='Для автозаполнения кадровых данных переключитесь на доступную роль АХО. Сейчас можно ввести представителя вручную.';holders.person.append(note);}
+ if(directoryError){const note=document.createElement('small');note.className='hr-hint';note.textContent='Не удалось загрузить справочник.';holders.person.append(note);}
  poaPicker(fields.issuer,ah.d.les.map(e=>[String(e.id),e.name]),entityId,id=>{entityId=id;templates();},'Компания');templates();
  save.onclick=async()=>{
  if(busy||!t||save.disabled)return;
+ if(!formCurrent()){save.disabled=true;msg.textContent='Роль изменилась. Откройте форму заново.';return;}
  const e=directory.find(x=>String(x.id)===String(employeeId)),v={requestId:token,entityId,employeeId,kind:e?.employment_type||(manual&&t.unified?'external':'staff'),templateKey:t.key,templateVersion:t.version,issued:fields.issued.value,start:fields.start.value,end:fields.end.value};
  if(manual){v.name=fields.name.value.trim();if(t.position)v.position=fields.position.value.trim();}
  if(t.unified){v.scopeId=scopeId;if(customScope())v.scopeText=fields.scopeText.value.trim();if(scopeChoice()?.requiresTarget)v.scopeTarget=fields.scopeTarget.value.trim();if(scopeChoice()?.requiresSubject)v.scopeSubject=fields.scopeSubject.value.trim();if(fields.phone.value.trim())v.phone=fields.phone.value.trim();if(manual&&t.passport)v.manualPassport=fields.manualPassport.value.trim();}

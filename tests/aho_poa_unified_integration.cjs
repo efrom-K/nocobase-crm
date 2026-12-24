@@ -50,6 +50,7 @@ test('official corrections cannot silently bind a different issuer; no home addr
  const co={id:5,name:'Демо',inn:'1234567890',ogrn:'1234567890123',kpp:'770101001',director:'Старый директор',address:'Старый адрес'},p={...makeProfile(5,'Демо'),authoritative:true,inn:co.inn,ogrn:co.ogrn,kpp:'770101002',director:'Новый директор',address:'Новый адрес'};
  let t=U.companyForm(co,[p],[]);assert.equal(t.company.kpp,p.kpp);assert.equal(t.company.address,p.address);assert.equal(t.company.director,p.director);assert.deepEqual(t.public.needs,[]);
  assert.ok(U.companyForm(co,[{...p,inn:'0000000000'}],[]).public.needs.length);
+ assert.ok(U.companyForm(co,[{...p,managerOrganization:'Условная УК',blockedReason:'authority unsourced'}],[]).public.needs.some(n=>n.includes('управляющей организации')));
  assert.ok(U.companyForm({...co,inn:'',ogrn:''},[p],[]).public.needs.length);
  t=U.companyForm({...co,inn:'123456789012',ogrn:'123456789012345'},[{...p,individual:true,inn:'123456789012',ogrn:'123456789012345'}],[]);assert.equal(t.company.address,'');assert.equal(t.company.kpp,'');
 });

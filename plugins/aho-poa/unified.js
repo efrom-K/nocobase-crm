@@ -21,6 +21,9 @@ function companyForm(co,profiles,fixed){
  let place='', source=null;
  if(p&&norm(p.crmName)===norm(co.name)){
   source=p;company.name=compact(p.legalName);company.individual=p.individual===true;
+  // A managing company is not a natural person. Do not silently use the former director
+  // or infer the human signatory from another company's registry profile.
+  if(p.blockedReason||p.managerOrganization)needs.push('Подтвердить основание и конкретного подписанта управляющей организации');
   // INN and OGRN establish identity; exact official data may supersede stale *details*,
   // but no different entity is substituted. For cards with no IDs require independent binding.
   const official=p.authoritative===true, liveId=!!(company.inn||company.ogrn);

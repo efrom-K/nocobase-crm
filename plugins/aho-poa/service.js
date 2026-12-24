@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'), crypto=require('node:crypto'), D=require('./domain');
 const {Problem}=D;
+const {validateProfiles}=require('./unified'),{unifiedService}=require('./unified-service');
 const {word,mime}=require('./word'),Direct=require('./direct');
 const {catalog,published,sandboxLayouts}=require('./catalog');
 const path=require('node:path');
@@ -18,9 +19,10 @@ function config(env=process.env) {
  const keys=new Set(); for(const t of templates){D.validateForm(t);
   if(!t.lines.some(l=>l.includes('{{scope}}')))throw new Error('Production template must declare a reviewed scope');D.text(t.approvedBy,'Ответственный за бланк');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(t.approvedOn||'')) throw new Error('Template requires approval date');const id=t.entityId+':'+t.key;if(keys.has(id))throw new Error('Duplicate template per issuer');keys.add(id);}
- return {layouts,templates,key:KEY.test(key)?Buffer.from(key,'base64'):null};
+ const profiles=protectedFile('issuer-profiles.json',true);
+ return {layouts,templates,issuerProfiles:profiles===null?null:validateProfiles(profiles),key:KEY.test(key)?Buffer.from(key,'base64'):null};
 }
-function service({db,templates,key,layouts}) {
+function service({db,templates,key,layouts,issuerProfiles=null}) {
  const sql=async(q,b=[],tx)=> (await db.sequelize.query(q,{bind:b,transaction:tx,logging:false}))[0];
  const approvals=catalog({sql,key,layouts});
  const fixed=(layouts||[]).map(Direct.derive).filter(Boolean);
@@ -64,7 +66,7 @@ function service({db,templates,key,layouts}) {
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:!!ctx.state.currentRoles?.includes('aho'),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
  const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
@@ -84,7 +86,9 @@ function service({db,templates,key,layouts}) {
   if(row.length!==1||typeof row[0].passport!=='string'||!row[0].passport.trim()||row[0].passport.length>600||needsAddress&&(typeof row[0].reg_address!=='string'||!row[0].reg_address.trim()||row[0].reg_address.length>600)){if(t.direct)return null;throw new Problem(422,'Для выбранного сотрудника нет пригодных реквизитов для этого бланка. Обратитесь в кадры');}
   return {passport:row[0].passport.trim(),address:needsAddress?row[0].reg_address.trim():null};
  };
+ const unified=issuerProfiles===null?null:unifiedService({db,sql,guard,key,profiles:validateProfiles(issuerProfiles),fixed,budget,rosterAllowed});
  const issue=async(ctx,v)=>{
+  if(unified){if(v?.templateKey!=='letterhead'){await guard(ctx);throw new Problem(409,'Форма обновлена. Откройте её заново');}return unified.issue(ctx,v);}
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   const t=await template(v);
   return db.sequelize.transaction(async tx=>{

@@ -4,6 +4,10 @@ on:
     paths:
       - 'plugins/aho-poa/**'
       - 'tests/aho_stage/**'
+      - 'tests/aho_poa_*.cjs'
+      - 'tests/aho_letterhead.cjs'
+      - 'src/_crm-aho-poa.js'
+      - 'scripts/package_aho_word.sh'
       - '.github/workflows/aho-word.yml'
 permissions:
   contents: read
@@ -16,3 +20,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/aho_stage/word-only-ci.sh
+
+      - name: Synthetic per-issuer issuance, ACL, stored-byte reprint and real dashboard UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          npm ci --ignore-scripts --prefix plugins/aho-poa
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$tmp" @electric-sql/pglite@0.3.15 playwright-core@1.58.2
+          export NODE_PATH="$tmp/node_modules:$PWD/plugins/aho-poa/node_modules"
+          export CHROME="$(command -v google-chrome)"
+          node --test tests/aho_letterhead.cjs tests/aho_poa_integration.cjs tests/aho_poa_approval.cjs tests/aho_poa_unified_integration.cjs
+          node tests/aho_poa_unified_browser.cjs
+          node tests/aho_poa_unified_e2e.cjs

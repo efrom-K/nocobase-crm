@@ -47,7 +47,7 @@ async function middleware(plugin, fixtures) {
     module: mod,
     require(name) {
       if (name === '@nocobase/server') return {Plugin};
-      if (name === './filters' || name === './guard') return require(path.resolve(path.dirname(filename), name));
+      if (name === './filters' || name === './guard' || name === './director-operations') return require(path.resolve(path.dirname(filename), name));
       throw new Error('Unexpected fixture dependency');
     },
   }, {filename});

@@ -37,8 +37,12 @@ jobs:
           # необязательно: регулярное выражение с приватными для вас словами (названия объектов, имена, домен) —
           # хранится в Settings → Secrets → Actions, в публичный репозиторий не попадает
           CI_DENYLIST_REGEX: ${{ secrets.CI_DENYLIST_REGEX }}
+      - name: User access plugin package (AMD entrypoint)
+        run: |
+          tmp=$(mktemp -d)
+          scripts/package_user_access.sh "$tmp"
       - name: CRM access-mode rules
-        run: node --test plugins/user-access/guard.test.js plugins/accountant-scope/filters.test.js tests/crm_role_policies.test.js tests/object_manager_requests.test.js
+        run: node --test plugins/user-access/guard.test.js plugins/user-access/director-operations.test.js plugins/accountant-scope/filters.test.js tests/crm_role_policies.test.js tests/object_manager_requests.test.js
       - name: Price logic tests (card JS vs nightly Python vs expected values)
         run: python3 tests/price_logic_test.py
       - name: Dashboard accrual tests
@@ -73,6 +77,7 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/ceo_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/aho_skud_availability_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_aho_special_browser.py
       - name: Director ordinary operating ACL (isolated temporary tables)
         run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
         env:

@@ -14,7 +14,7 @@ async function aPoaInit(){
  catch{/* Access denied, session changed or temporarily unavailable. */}
  return revision===poaOptionsRevision&&role===ctx.api.auth?.role&&token===hToken()?poaOptions:null;
 }
-function aPoaCreateBtn(){return poaOptions&&poaOptions.canIssue!==false&&!aDirectorView()?'<button type="button" class="hr-new" data-act="newpoa">Сформировать доверенность</button>':'';}
+function aPoaCreateBtn(){return poaOptions&&poaOptions.canIssue!==false&&(!aDirectorView()||aDirectorPoa())?'<button type="button" class="hr-new" data-act="newpoa">Сформировать доверенность</button>':'';}
 function aPoaCalendar(p,now=Date.now()){
  if(p.status==='revoked')return 'revoked';
  if(p.poa_ends_at){if(Date.parse(p.poa_ends_at)<=now)return 'expired';if(Date.parse(p.poa_starts_at)>now)return 'future';return 'active';}
@@ -51,9 +51,10 @@ async function aPoaDownload(id,number){
 }
 async function aPoaOpenGenerated(p){aPoaStyle();if(!p.poa_can_print)return hToast('Word доступен сотруднику, сформировавшему доверенность');
  const revoked=p.status==='revoked',state=aPoaStatus(p),signed=!!p.poa_signed_at,role=ctx.api.auth?.role,token=hToken();
- const canSign=poaOptions?.canSign===true&&p.status==='awaiting_signature'&&state!=='expired'&&!signed;
+ const canModify=!aDirectorView()||aDirectorPoa();
+ const canSign=canModify&&poaOptions?.canSign===true&&p.status==='awaiting_signature'&&state!=='expired'&&!signed;
  const note=revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':signed?'Подпись отмечена '+new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_signed_at))+' МСК. '+(state==='active'?'Действует.':state==='future'?'Срок ещё не начался.':'Срок истёк.'):state==='expired'?'Срок истёк.':'Ожидает подписи уполномоченного лица.';
- const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+hEsc(note)+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(canSign?'<button type="button" class="hr-btn pri" data-sign>Отметить подписанной</button>':'')+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div><p class="hr-hint" data-sign-note role="status"></p></div>');
+ const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+hEsc(note)+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(canSign?'<button type="button" class="hr-btn pri" data-sign>Отметить подписанной</button>':'')+(!revoked&&canModify?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div><p class="hr-hint" data-sign-note role="status"></p></div>');
  const sign=m.querySelector('[data-sign]'),hint=m.querySelector('[data-sign-note]');
  if(sign)sign.onclick=()=>{hint.textContent='Подтвердите, что бумажный документ уже подписан уполномоченным лицом. Это только отметка в реестре, не электронная подпись.';sign.textContent='Подтвердить фактическую подпись';sign.onclick=async()=>{
   if(role!==ctx.api.auth?.role||token!==hToken()){sign.disabled=true;hint.textContent='Роль изменилась. Откройте карточку заново.';return;}
@@ -104,7 +105,7 @@ async function poaEmployees(narrow=false) {
 }
 async function aPoaWizard(){
  aPoaStyle();const options=await aPoaInit();
- if(!options||options.canIssue===false||aDirectorView())return hToast('Нет доступа к формированию');
+ if(!options||options.canIssue===false||(aDirectorView()&&!aDirectorPoa()))return hToast('Нет доступа к формированию');
  const formRole=ctx.api.auth?.role,formToken=hToken(),rosterAllowed=options.canUseRosterPassport!==false,narrowRoster=options.templates?.some(t=>t.unified);
  const formCurrent=()=>formRole===ctx.api.auth?.role&&formToken===hToken();
  let directory=[],directoryError=false;if(rosterAllowed)try{directory=await poaEmployees(narrowRoster);}catch{directoryError=true;}

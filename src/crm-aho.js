@@ -49,6 +49,8 @@ if (!document.getElementById('crm-aho-style')) {
     .aho-director-view.aho-dir-newroutine [data-act="newroutine"], .aho-director-view.aho-dir-done [data-act="done"],
     .aho-director-view.aho-dir-newfire [data-act="newfire"], .aho-director-view.aho-dir-newmail [data-act="newmail"],
     .aho-director-view.aho-dir-newcar [data-act="newcar"] { display:inline-flex !important; }
+    .aho-director-view.aho-dir-skud :is(button[data-act="attmark"],[data-mark-time],[data-mark-cmt],[data-mark-exc],[data-mark-rem]),
+    .aho-director-view.aho-dir-newpoa [data-act="newpoa"] { display:inline-flex !important; }
     .hr-new:hover { background:#2f4a8a; }
     .hr-bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
     .hr select, .hr input[type=text], .hr input[type=date], .hr input[type=number], .hr textarea,
@@ -369,8 +371,19 @@ const A_DIRECTOR_BUTTONS = {
   newroutine:['crm_aho_routines','create'], done:['crm_aho_routines','update'],
   newfire:['crm_aho_fire','create'], newmail:['crm_aho_mail','create'], newcar:['crm_aho_cars','create']
 };
-let aWorkScope = null, aDirectorGrants = {};
+let aWorkScope = null, aDirectorGrants = {}, aSpecialOptions = null;
 function aWorkCurrent() { return !!aWorkScope && aWorkScope.token === hToken() && aWorkScope.role === ctx.api.auth?.role; }
+function aDirectorWritableSession() {
+  const roles=aActiveRoles();
+  return aWorkCurrent() && ah.me?.crmReadOnly === false && roles.length===1 && roles[0]==='company_director';
+}
+function aDirectorExpense() { return aDirectorWritableSession() && aSpecialOptions?.expenseWorkflow===true; }
+function aDirectorSkud() { return aDirectorWritableSession() && aSpecialOptions?.skudCorrection===true; }
+function aDirectorPoa() { return aDirectorWritableSession() && poaOptions?.canIssue===true; }
+async function aSpecialApi(action,data) {
+  const r=await ctx.api.request({url:'crmDirectorAho:'+action,method:data?'POST':'GET',data,skipNotify:true});
+  return r.data?.data??r.data;
+}
 function aDirectorCanWrite(coll, action) {
   const roles = aActiveRoles();
   return aWorkCurrent() && ah.me?.crmReadOnly === false && roles.includes('company_director')
@@ -379,7 +392,7 @@ function aDirectorCanWrite(coll, action) {
 }
 async function aInitDirectorWork() {
   aWorkScope = {token:hToken(), role:ctx.api.auth?.role};
-  aDirectorGrants = {};
+  aDirectorGrants = {}; aSpecialOptions = null;
   const scope = aWorkScope;
   if (aDirectorView() && ah.me?.crmReadOnly === false && aActiveRoles().includes('company_director')) {
     // Fail closed on missing ACL metadata, even though read-only optional
@@ -393,11 +406,16 @@ async function aInitDirectorWork() {
       });
     }
   }
+  if (aDirectorWritableSession()) {
+    const options=await aSpecialApi('options').catch(function(){return null;});
+    if(scope===aWorkScope && aWorkCurrent()) aSpecialOptions=options;
+  }
+  aRoot().classList.toggle('aho-dir-skud', aDirectorSkud());
   Object.keys(A_DIRECTOR_BUTTONS).forEach(function(name) {
     aRoot().classList.toggle('aho-dir-' + name, aDirectorCanWrite.apply(null, A_DIRECTOR_BUTTONS[name]));
   });
 }
-function aIsApprover() { return !!(ah.me && ah.approver && Number(ah.me.id) === Number(ah.approver)); }
+function aIsApprover() { return aDirectorView() ? aDirectorExpense() && aSpecialOptions.canApprove===true : !!(ah.me && ah.approver && Number(ah.me.id) === Number(ah.approver)); }
 async function aMe() {
   const res = await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + hToken() } });
   return ((await res.json()) || {}).data || null;
@@ -542,8 +560,9 @@ function aEdit(o) {
     + '<div class="hr-actions"><button class="hr-btn pri" data-save>Сохранить</button><button class="hr-btn hr-x">Отмена</button>'
     + (!restricted && rec && rec.id ? '<button class="hr-btn warn" data-del>Удалить</button>' : '') + '</div></div>', o.wide);
   if (!editable) {
-    m.querySelectorAll('input, select, textarea').forEach(function(field) { field.disabled = true; });
-    m.querySelectorAll('button:not(.hr-x), [data-fkind], label:has([data-fup])').forEach(function(control) { control.hidden = true; });
+    const directorExpense = o.coll==='crm_aho_expenses' && aDirectorExpense();
+    m.querySelectorAll('input, select, textarea').forEach(function(field) { if (!directorExpense || !field.hasAttribute('data-reason')) field.disabled = true; });
+    m.querySelectorAll('button:not(.hr-x), [data-fkind], label:has([data-fup])').forEach(function(control) { if (!directorExpense || !control.hasAttribute('data-step')) control.hidden = true; });
     return m;
   }
   if (files) aWireFiles(m, files, function() { return rec && rec.id; });
@@ -674,6 +693,7 @@ async function aStart() {
     aRoot().classList.toggle('aho-director-view', aDirectorView());
     await aInitDirectorWork();
     await aPoaInit();
+    aRoot().classList.toggle('aho-dir-newpoa', aDirectorPoa());
     await aLoad();
     const sc = A_OWN_URL && location.search.match(/[?&]sec=(\w+)/), op = A_OWN_URL && location.search.match(/[?&]open=(\w+):(\d+)/);
     if (sc && A_SECTIONS[sc[1]]) ah.tab = sc[1];
@@ -918,12 +938,12 @@ function kbFit() {
 
 // кнопки шага в карточке счёта: кто что может сделать сейчас
 function aExpSteps(x) {
-  if (!x || !x.id || aDirectorView()) return '';
+  if (!x || !x.id || (aDirectorView() && !aDirectorExpense())) return '';
   const s = x.status || 'new', b = [];
   if (s === 'new' || s === 'rejected') b.push(['send', 'Отправить на согласование →', 'pri']);
   if (s === 'approval' && aIsApprover()) { b.push(['approve', '✓ Согласовать', 'pri']); b.push(['reject', 'Отклонить', '']); }
   if (s === 'approval' && !aIsApprover()) b.push(['', 'Ждёт согласования' + (ah.approver ? '' : ' (согласующий не назначен — app_settings aho_approver_user_id)'), 'wait']);
-  if (s === 'approved') b.push(['paid', 'Оплачен', 'pri']);
+  if (s === 'approved') b.push(['paid', aDirectorExpense() ? 'Отметить оплату (без платежа)' : 'Оплачен', 'pri']);
   if (s === 'paid') b.push(['docs', 'Закрывающие получены', 'pri']);
   if (s === 'docs') b.push(['handed', 'Передан в бухгалтерию', 'pri']);
   const idx = A_FLOW.indexOf(s === 'rejected' ? 'approval' : s);
@@ -944,6 +964,14 @@ function aOpenExp(x, preset) {
 }
 // шаг счёта без интерфейса — его зовут кнопки карточки и доска. Ошибка → текст; успех → null; сбой сети → исключение.
 async function aExpDo(x, step, reason, hasFile) {
+  if (!aWorkCurrent()) return 'Сессия изменилась. Обновите страницу';
+  if (aDirectorView()) {
+    if (!aDirectorExpense()) return 'Нет прав на изменение статуса';
+    // Server rechecks current state, the assigned approver and invoice metadata.
+    // Paid only records an already completed payment; the endpoint never pays.
+    try { await aSpecialApi('expenseStep',{id:x.id,step,reason,expectedStatus:x.status||'new'}); return null; }
+    catch (e) { return e.response?.status===403?'Недостаточно прав для этого перехода':e.response?.status===409?'Переход недоступен. Проверьте текущий статус, назначение согласующего и наличие счёта PDF.':'Не удалось сохранить изменение'; }
+  }
   const t = hToday(), v = {};
   if (step === 'send') { if (!hasFile) return 'Прикрепите счёт (PDF) — согласующему нужно его видеть'; Object.assign(v, { status: 'approval', sent_on: t, decision_note: null }); }
   if (step === 'approve') { if (!aIsApprover()) return 'Согласовать может только согласующий'; Object.assign(v, { status: 'approved', approved_on: t, approved_by: (ah.me && (ah.me.nickname || ah.me.username)) || '' }); }
@@ -1339,6 +1367,7 @@ function aOpenAttMark(empId, day) {
     + '<label style="display:block;margin:4px 0 6px;color:#5b6478;">Причина / комментарий</label><textarea data-c rows="3" style="width:100%;box-sizing:border-box;" placeholder="' + (c.st === 'late' ? A_NO_REASON : 'почему…') + '">' + hEsc(mk.comment || '') + '</textarea>'
     + '<div class="hr-actions" style="margin-top:12px;"><button class="hr-btn pri" data-save>Сохранить</button><button class="hr-btn hr-x">Отмена</button></div></div>');
   const q = function(s) { return m.querySelector(s); };
+  if (aDirectorView()) { q('[data-s]').disabled=true; q('[data-s]').title='График работы недоступен в этом режиме'; }
   q('[data-r]').addEventListener('change', function(e) { q('[data-t]').disabled = e.target.checked; });
   q('[data-c]').focus();
   q('[data-save]').addEventListener('click', async function() {
@@ -1351,7 +1380,7 @@ function aOpenAttMark(empId, day) {
     const s = q('[data-s]').value;
     m.remove();
     if (Object.keys(vals).length) await aSaveMark(empId, vals, day);
-    if (s && s !== c.start) await aSaveStart(empId, s);
+    if (!aDirectorView() && s && s !== c.start) await aSaveStart(empId, s);
     aRenderAtt();
   });
 }
@@ -1496,9 +1525,14 @@ function aArrCell(p, s) {
 }
 // отметка за день (ah.att.day): одна запись на сотрудника и день — создаём или правим
 async function aSaveMark(empId, vals, day) {
+  if (!aWorkCurrent() || (aDirectorView() && !aDirectorSkud())) return;
   day = day || ah.att.day; const m = aMark(empId, day);
   try {
-    if (m) { await ctx.api.resource('crm_skud_marks').update({ filterByTk: m.id, values: vals }); Object.assign(m, vals); }
+    if (aDirectorView()) {
+      const saved=await aSpecialApi('skudMark',{employeeId:empId,day,changes:vals});
+      aPutMarks([saved]);
+    }
+    else if (m) { await ctx.api.resource('crm_skud_marks').update({ filterByTk: m.id, values: vals }); Object.assign(m, vals); }
     else { const res = await ctx.api.resource('crm_skud_marks').create({ values: Object.assign({ employee_id: empId, day: day }, vals) }); aPutMarks(hRows(res)); }
     hToast('Сохранено'); if (Object.keys(vals).join() !== 'comment') aRenderAtt();   // комментарий статус не меняет — не перерисовываем, чтобы Tab шёл к следующему полю
   } catch (err) { hToast('Не удалось сохранить отметку'); aRenderAtt(); }
@@ -1541,7 +1575,7 @@ aRoot().addEventListener('click', function(e) {
     const id = Number(act.getAttribute('data-id'));
     if (aDirectorView() && (/^new/.test(a) || ['done','subpaid','atthide','attmark'].includes(a))) {
       const grant = A_DIRECTOR_BUTTONS[a];
-      if (!grant || !aDirectorCanWrite.apply(null, grant)) return;
+      if (!(a==='newpoa' && aDirectorPoa()) && !(a==='attmark' && aDirectorSkud()) && (!grant || !aDirectorCanWrite.apply(null, grant))) return;
     }
     if (a === 'done') return aDone(id);
     if (a === 'ahoxlsx') { try { aExportXlsx(); } catch (err) { console.error(err); } return; }
@@ -1595,7 +1629,16 @@ aRoot().addEventListener('change', function(e) {
   if (f === 'mObj') { ah.mObj = e.target.value; return aRenderMailing(); }
   if (f === 'attDay') { if (Date.now() - aDayKey < 1500) { clearTimeout(aDayT); aDayT = setTimeout(function() { aAttDayApply(e.target.value); }, 800); } else aAttDayApply(e.target.value); return; }
   if (f === 'cardsFree') { ah.att.cardsOnlyFree = e.target.checked; return aRenderAtt(); }
-  if (aDirectorView()) return;
+  if (aDirectorView()) {
+    if (!aDirectorSkud()) return;
+    const mt=e.target.getAttribute('data-mark-time'),mc=e.target.getAttribute('data-mark-cmt'),mx=e.target.getAttribute('data-mark-exc'),mr=e.target.getAttribute('data-mark-rem');
+    const day=e.target.getAttribute('data-mark-day')||undefined;
+    if(mt)return aSaveMark(Number(mt),{time:e.target.value||null},day);
+    if(mc)return aSaveMark(Number(mc),{comment:e.target.value.trim()||null},day);
+    if(mx)return aSaveMark(Number(mx),{excused:e.target.checked},day);
+    if(mr)return aSaveMark(Number(mr),{remote:e.target.checked},day);
+    return;
+  }
   const ce = e.target.getAttribute('data-card-emp'), ci = e.target.getAttribute('data-card-ign');
   if (ce) return aSaveCard(Number(ce), { employee_id: e.target.value ? Number(e.target.value) : null, manual: true });
   if (ci) return aSaveCard(Number(ci), { ignore: e.target.checked });

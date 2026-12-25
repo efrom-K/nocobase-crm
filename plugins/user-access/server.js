@@ -2,6 +2,7 @@
 
 const { Plugin } = require('@nocobase/server');
 const { isProtectedWrite } = require('./guard');
+const { createDirectorOperations, isDirectorSession, OperationError } = require('./director-operations');
 
 module.exports = class UserAccess extends Plugin {
   async load() {
@@ -52,5 +53,20 @@ module.exports = class UserAccess extends Plugin {
     });
     this.app.acl.allow('crmUserAccess', ['get', 'update'], ctx =>
       ctx.state.currentRoles?.some(role => role === 'admin' || role === 'root'));
+
+    const director = createDirectorOperations(db);
+    const runDirector = action => async ctx => {
+      try { ctx.body = await director[action](ctx.state, ctx.action.params.values); }
+      catch (err) {
+        if (err instanceof OperationError) ctx.throw(err.status, err.message);
+        ctx.throw(500, 'Не удалось сохранить изменение');
+      } finally {
+        ctx.action.params={}; if(ctx.request){ctx.request.body=undefined;delete ctx.request.rawBody;}
+      }
+    };
+    this.app.resourceManager.define({name:'crmDirectorAho', actions:{
+      options:runDirector('options'), expenseStep:runDirector('expenseStep'), skudMark:runDirector('skudMark'),
+    }});
+    this.app.acl.allow('crmDirectorAho', ['options','expenseStep','skudMark'], ctx => isDirectorSession(ctx.state));
   }
 };

@@ -1,6 +1,7 @@
 {
   "name": "@kn-crm/plugin-user-access",
   "main": "server.js",
-  "version": "1.0.1",
-  "displayName": "CRM user access"
+  "version": "1.0.2",
+  "displayName": "CRM user access",
+  "files": ["server.js", "guard.js", "director-operations.js", "client.js", "dist/client/index.js"]
 }

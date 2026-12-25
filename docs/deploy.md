@@ -97,9 +97,7 @@ NB_NOTIFY_USER_IDS=2 python3 nb_deploy.py init   # считаем текущее
 и транзакционного применения SQL установите серверный плагин
 `plugins/user-access` из того же коммита штатными командами NocoBase
 `pm add <архив плагина>` и `pm enable @kn-crm/plugin-user-access`.
-Архив содержит каталог `package/` с `package.json`, `server.js` и `guard.js`.
-Файл `client.js` положите в архив как `package/dist/client/index.js` — это
-точка входа для загрузчика NocoBase.
+Соберите проверенный архив из чистой копии: `scripts/package_user_access.sh /абсолютная/папка/выхода`. Скрипт включает только `package.json`, `server.js`, `guard.js` и клиентский AMD-файл из `client.js` как `package/dist/client/index.js`; проверяет наличие, читаемость и точное совпадение AMD с исходником. Не используйте голый `npm pack` из каталога плагина: он не включает этот обязательный entrypoint.
 После установки проверьте поле `crmReadOnly` в ответе `auth:check` и доступ
 администратора к `crmUserAccess:get`. Переключатель находится в управлении
 учёткой сотрудника. Мутирующие действия реестра, объектов и дашбордов получают

@@ -24,6 +24,7 @@ function aPoaCalendar(p,now=Date.now()){
 function aPoaStatus(p,now=Date.now()){
  if(p.status==='revoked')return 'revoked';
  if(p.status==='draft_incomplete')return 'draft_incomplete';
+ if(p.status==='active'&&p.poa_signed_at)return aPoaCalendar(p,now);
  if(p.poa_ends_at&&Date.parse(p.poa_ends_at)<=now)return 'expired';
  if(p.status==='awaiting_signature'||p.poa_ends_at)return 'awaiting_signature';
  return aPoaCalendar(p,now);
@@ -39,8 +40,8 @@ function aPoaChip(p){const status=aPoaStatus(p),caption={expired:'Истекла
   return '<span class="hr-chip '+(status==='expired'?'red':status==='future'?'orange':'grey')+'">'+caption[status]+(status==='expired'?' '+hEsc(hDate(p.valid_until)):'')+'</span>';
  }
  const stamp=p.poa_ends_at?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_ends_at))+' МСК':hDate(p.valid_until);
- const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется проверка':status==='expired'?'Истекла':'Ожидает подписи';
- return '<span class="hr-chip '+(status==='revoked'?'grey':cal==='expired'?'red':'orange')+'">'+label+'</span><br><small class="hr-hint">'+(cal==='expired'?'Срок истёк · ':cal==='future'?'Срок ещё не начался · ':'До ')+hEsc(stamp)+'</small>';}
+ const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется проверка':status==='expired'?'Истекла':status==='active'?'Действует':status==='future'?'Ещё не действует':'Ожидает подписи';
+ return '<span class="hr-chip '+(status==='revoked'?'grey':cal==='expired'?'red':status==='active'?'green':'orange')+'">'+label+'</span><br><small class="hr-hint">'+(cal==='expired'?'Срок истёк · ':cal==='future'?'Срок ещё не начался · ':'До ')+hEsc(stamp)+'</small>';}
 // Document previews are no longer part of the ordinary issue workflow.
 async function aPoaDownload(id,number){
  const r=await ctx.api.request({url:'crmAhoPoa:word',params:{filterByTk:id},responseType:'blob',skipNotify:true});
@@ -49,7 +50,17 @@ async function aPoaDownload(id,number){
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Доверенность-'+String(number||id).replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 async function aPoaOpenGenerated(p){aPoaStyle();if(!p.poa_can_print)return hToast('Word доступен сотруднику, сформировавшему доверенность');
- const revoked=p.status==='revoked',m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+ (revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':'Ожидает подписи уполномоченного лица.')+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div></div>');
+ const revoked=p.status==='revoked',state=aPoaStatus(p),signed=!!p.poa_signed_at,role=ctx.api.auth?.role,token=hToken();
+ const canSign=poaOptions?.canSign===true&&p.status==='awaiting_signature'&&state!=='expired'&&!signed;
+ const note=revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':signed?'Подпись отмечена '+new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_signed_at))+' МСК. '+(state==='active'?'Действует.':state==='future'?'Срок ещё не начался.':'Срок истёк.'):state==='expired'?'Срок истёк.':'Ожидает подписи уполномоченного лица.';
+ const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+hEsc(note)+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(canSign?'<button type="button" class="hr-btn pri" data-sign>Отметить подписанной</button>':'')+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div><p class="hr-hint" data-sign-note role="status"></p></div>');
+ const sign=m.querySelector('[data-sign]'),hint=m.querySelector('[data-sign-note]');
+ if(sign)sign.onclick=()=>{hint.textContent='Подтвердите, что бумажный документ уже подписан уполномоченным лицом. Это только отметка в реестре, не электронная подпись.';sign.textContent='Подтвердить фактическую подпись';sign.onclick=async()=>{
+  if(role!==ctx.api.auth?.role||token!==hToken()){sign.disabled=true;hint.textContent='Роль изменилась. Откройте карточку заново.';return;}
+  sign.disabled=true;
+  try{await poaApi('sign',{id:p.id,confirmed:true});m.remove();await aReload();hToast('Подпись отмечена в реестре');}
+  catch(e){hint.textContent=e.response?.status===409?'Доверенность уже не ожидает подписи или срок истёк. Обновите реестр.':e.response?.status===403?'Недостаточно действующих прав для отметки подписи.':'Не удалось проверить результат. Повторите в этой карточке или обновите реестр.';sign.disabled=false;}
+ };};
  const word=m.querySelector('[data-word]');word.onclick=async()=>{word.disabled=true;try{await aPoaDownload(p.id,p.number);}catch{hToast('Не удалось скачать Word');}finally{word.disabled=false;}};
  const revoke=m.querySelector('[data-revoke]');if(revoke)revoke.onclick=()=>{revoke.textContent='Подтвердить отметку об отзыве';revoke.onclick=async()=>{revoke.disabled=true;try{await poaApi('revoke',{id:p.id});m.remove();await aReload();hToast('Отзыв отмечен в реестре');}catch{hToast('Не удалось отметить отзыв');revoke.disabled=false;}};};}
 function aPoaStyle(){

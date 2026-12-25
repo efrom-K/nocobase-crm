@@ -126,3 +126,40 @@ test('source-attested powers stay exclusive and preserve all special constraints
  assert.throws(()=>U.grant(f,{display,scopes:[{id:'goods'},{id:'mail'}]}),{status:422});
  const g=U.grant(f,{display,scopes:[{id:'goods'}]});assert.equal(g.addressRequired,true);assert.equal(g.termMonths,1);assert.equal(g.redelegation,'Учебное условие');
 });
+
+test('manual paper-signature mark is owner/role constrained, immutable, auditable and idempotent',async t=>{
+ const {ctx,pg,svc,base}=await make(t),clock=Date.now(),msk=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ const active={...base(),issued:msk(clock-day),start:msk(clock-day),end:msk(clock+day)};
+ const future={...base(),issued:msk(clock-day),start:msk(clock+day),end:msk(clock+2*day)};
+ const expired={...base(),issued:msk(clock-3*day),start:msk(clock-2*day),end:msk(clock-day)};
+ const draft={...active,requestId:crypto.randomUUID(),scopeId:'representationExtended',scopeTarget:'Демо организация',scopeSubject:'Учебный вопрос'};
+ const a=await svc.issue(ctx,active),f=await svc.issue(ctx,future),e=await svc.issue(ctx,expired),d=await svc.issue(ctx,draft);
+ const admin={state:{currentUser:{id:5},currentRoles:['admin']}},root={state:{currentUser:{id:5},currentRoles:['root']}},other={state:{currentUser:{id:6},currentRoles:['aho']}};
+ const orig=await svc.attachment(ctx,a.id),req={id:a.id,confirmed:true};
+ await assert.rejects(svc.sign(ctx,{id:a.id}),{status:422});
+ await assert.rejects(svc.sign(ctx,{...req,signedBy:99}),{status:422});
+ await assert.rejects(svc.sign(root,req),{status:403});
+ await assert.rejects(svc.sign(other,req),{status:404});
+ await pg.exec("INSERT INTO crm_readonly_users VALUES(5)");await assert.rejects(svc.sign(ctx,req),{status:403});await pg.exec("DELETE FROM crm_readonly_users");
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2');await assert.rejects(svc.sign(ctx,req),{status:403});await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null');
+ await assert.rejects(svc.sign(ctx,{id:e.id,confirmed:true}),{status:409});
+ await assert.rejects(svc.sign(ctx,{id:d.id,confirmed:true}),{status:409});
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET status='active' WHERE id="+a.id));
+ await assert.rejects(pg.exec("INSERT INTO kn_poa_signature_marks(registry_id,signed_by) VALUES("+a.id+",5)"));
+ const [one,retry]=await Promise.all([svc.sign(ctx,req),svc.sign(admin,req)]);assert.deepEqual(one,retry);assert.equal(one.status,'active');
+ assert.equal(Number(one.signedBy),5);assert.ok(Date.parse(one.signedAt)>clock-10000);
+ assert.deepEqual(await svc.attachment(ctx,a.id),orig);assert.equal((await svc.document(ctx,a.id)).status,'active');
+ const fu=await svc.sign(ctx,{id:f.id,confirmed:true});assert.equal(fu.status,'future');
+ assert.equal((await svc.document(ctx,f.id)).status,'future');
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ await assert.rejects(pg.exec("UPDATE kn_poa_signature_marks SET signed_by=6 WHERE registry_id="+a.id));
+ await assert.rejects(pg.exec("DELETE FROM kn_poa_signature_marks WHERE registry_id="+a.id));
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET purpose='altered' WHERE id="+a.id));
+ await svc.revoke(ctx,a.id);await assert.rejects(svc.sign(ctx,req),{status:409});
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET status='active' WHERE id="+a.id));
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ // Idempotent migration does not erase the audit or change pre-existing documents.
+ const dir=require('node:path').join(__dirname,'../plugins/aho-poa'),fs=require('node:fs');const sql=fs.readFileSync(dir+'/signature-up.sql','utf8');assert.ok(fs.readFileSync(dir+'/up.sql','utf8').includes(sql.split('-- Existing kn_poa_registry_lock')[0]));await pg.exec(sql);
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ assert.equal((await pg.query('select status from crm_aho_poa where id='+d.id)).rows[0].status,'draft_incomplete');
+});

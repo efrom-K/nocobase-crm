@@ -17,6 +17,7 @@
     "word.js",
     "synthetic-layout.json",
     "up.sql",
+    "signature-up.sql",
     "rollback.sql",
     "dist/client/index.js",
     "unified.js",

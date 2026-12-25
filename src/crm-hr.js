@@ -578,15 +578,37 @@ async function hMe() {
   const res = await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + hToken() } });
   return ((await res.json()) || {}).data || null;
 }
+// Director views never request private fields, attachments or write actions.
+const HR_DIRECTOR_FIELDS = Object.freeze({
+  crm_employees: ['id','full_name','first_name','last_name','middle_name','position','department','legal_entity_id','extra_le_ids','object_name','status','work_schedule'],
+  crm_departments: ['id','name','parent_name','head_employee_id','sort'],
+  crm_legal_entities: ['id','name','director','egrul_checked_on','sort'],
+  crm_vacations: ['id','employee_id','kind','start_date','end_date','days','status','in_schedule'],
+  crm_safety: ['id','employee_id','area','kind','done_on','next_on'],
+  crm_sout: ['id','workplace','legal_entity_id','assessed_on','next_on'],
+  crm_hr_events: ['id','title','kind','event_date','place'],
+  crm_vacancies: ['id','title','legal_entity_id','department','object_name','status','opened_on','due_on','closed_on']
+});
 async function hLoad() {
   const director = hDirectorDashboard();
-  const directorOverview = ['crm_employees', 'crm_departments', 'crm_legal_entities',
-    'crm_vacations', 'crm_safety', 'crm_hr_events', 'crm_vacancies'];
+  if (director) hr.directorAvailability = {};
   const L = async function(c, p) {
-    if ((director && !directorOverview.includes(c)) || !(await crmCanRequest(c, 'list'))) {
+    if (director && !Object.prototype.hasOwnProperty.call(HR_DIRECTOR_FIELDS, c)) return c === 'crm_hr_private' || c === 'crm_sick_leaves' ? null : [];
+    if (!(await crmCanRequest(c, 'list'))) {
+      if (director) hr.directorAvailability[c] = 'restricted';
       return c === 'crm_hr_private' || c === 'crm_sick_leaves' ? null : [];
     }
-    return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows);
+    const params = Object.assign({ paginate: false }, p || {});
+    if (director) { params.fields = HR_DIRECTOR_FIELDS[c]; delete params.appends; }
+    try {
+      const rows = await ctx.api.request({ url: c + ':list', params: params, skipNotify: true }).then(hRows);
+      if (director) hr.directorAvailability[c] = 'ok';
+      return rows;
+    } catch (e) {
+      if (!director) throw e;
+      hr.directorAvailability[c] = 'error';
+      return [];
+    }
   };
   const r = await Promise.all([
     L('crm_employees', { sort: ['last_name', 'first_name'] }), L('crm_departments', { sort: ['sort', 'name'] }), L('crm_legal_entities', { sort: ['sort', 'name'] }),
@@ -1042,7 +1064,11 @@ async function hStart() {
   try {
     hr.me = await hMe();
     await hLoad();
-    if (hDirectorDashboard()) { hRenderDirectorOverview(); return; }
+    if (hDirectorDashboard()) {
+      hr.dirTab = 'home';
+      hRenderDirectorOverview();
+      return;
+    }
     if (HR_MODE === 'hr' && !hHasHr()) { hRoot().innerHTML = '<div class="hr-empty"><b>Дашборд HR доступен HR-службе и администратору</b>Справочник сотрудников — в разделе «Сотрудники».</div>'; return; }
     hr.tab = HR_MODE === 'hr' ? 'home' : 'staff';
     if (HR_MODE === 'hr') hr.staffView = 'table';
@@ -1066,6 +1092,7 @@ async function hReload() { await hLoad(); hRender(); hLive(); }
 hRoot().addEventListener('click', hOnClick);
 hRoot().addEventListener('change', hOnChange);
 hRoot().addEventListener('input', function(e) {
+  if (hDirectorDashboard()) return;
   const f = e.target.getAttribute('data-f');
   if (f === 'q') { hr.q = e.target.value; hRenderStaffList(); }
   if (f === 'oq') { hr.orgQ = e.target.value; hRenderOrg(); }
@@ -1090,6 +1117,7 @@ function hWirePdf(report, meta, selectors) {
   });
 }
 function hRender() {
+  if (hDirectorDashboard()) { hRenderDirectorOverview(); return; }
   let head;
   if (HR_MODE === 'staff') {   // общий раздел: три вкладки
     const t = [['staff', 'Список', '<b>' + hActive().length + '</b>'], ['org', 'Структура', ''], ['vac', 'Отпуска', '']];
@@ -1121,6 +1149,7 @@ function hGo(go) {
   hRender();
 }
 function hOnChange(e) {
+  if (hDirectorDashboard()) return;
   const f = e.target.getAttribute('data-f');
   if (f === 'le' || f === 'type' || f === 'dept') { hr[f] = e.target.value; hRenderStaffList(); }
   if (f === 'fired') { hr.fired = e.target.checked; hRenderStaffList(); }
@@ -1607,6 +1636,7 @@ function hXlsSpec(o, leIds) {
   };
 }
 function hOnClick(e) {
+  if (hDirectorDashboard()) return;
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   if (c('a[href^="tel:"], a[href^="mailto:"], a[target], a[data-hrfile], a.hr-cb')) return;
   if (c('[data-att-jump]')) { e.preventDefault(); const target = hRoot().querySelector('#hr-attention'); if (target) target.scrollIntoView(); return; }
@@ -1682,32 +1712,68 @@ function hOnClick(e) {
 }
 
 // ---------- главный экран дашборда HR: плитки разделов + лента «Требует внимания» ----------
-function hRenderDirectorOverview() {
-  const today = hToday(), staff = hActive(), d = hr.d;
-  const line = function(title, detail) { return '<div><span>' + hEsc(title) + '</span><span class="hr-hint">' + hEsc(detail) + '</span></div>'; };
-  const group = function(title, rows) {
-    return '<section class="hr-card"><h3 class="hr-card-t">' + hEsc(title) + '</h3><div class="hr-lines">'
-      + (rows.length ? rows.join('') : '<div class="hr-hint">Записей нет</div>') + '</div></section>';
+// A full read-only workspace: the same visual components as HR, with only
+// director-allowed collection/field projections and no editable record dialogs.
+function hDirectorViews() {
+  const d = hr.d, today = hToday(), date = v => hDate(v) || '—';
+  const employeeDataReady = (hr.directorAvailability || {}).crm_employees === 'ok';
+  const employee = id => (hEmp(id) || {}).full_name || '—';
+  const le = id => (hLe(id) || {}).name || '—';
+  const status = (dict, v) => dict[v] || v || '—';
+  const due = v => !v ? '—' : hD(v) < today ? 'Просрочено' : hDays(today, v) <= 30 ? 'Скоро' : 'Актуально';
+  const tab = (title, collection, values, headers, row) => ({title, collection, values, headers, row});
+  return {
+    staff: [tab('Сотрудники', 'crm_employees', d.emps, ['ФИО','Должность','Отдел','Юрлица','Объект','График','Статус'], e => [e.full_name || [e.last_name,e.first_name,e.middle_name].filter(Boolean).join(' '),e.position,e.department,hLes(e).map(le).join(', '),e.object_name,e.work_schedule,status(HR_EMP_ST,e.status)])],
+    org: [tab('Подразделения', 'crm_departments', d.depts, ['Отдел','В составе','Руководитель','Сотрудников'], x => [x.name,x.parent_name,employee(x.head_employee_id),employeeDataReady ? d.emps.filter(e => e.department === x.name && e.status !== 'fired').length : '—'])],
+    entities: [tab('Юрлица', 'crm_legal_entities', d.les, ['Юрлицо','Руководитель','Проверка ЕГРЮЛ','Сотрудников'], x => [x.name,x.director,date(x.egrul_checked_on),employeeDataReady ? hActive().filter(e => hInLe(e,x.id)).length : '—'])],
+    vac: [tab('Отпуска', 'crm_vacations', d.vacs, ['Сотрудник','Вид','Начало','Окончание','Дней','Статус','График'], x => [employee(x.employee_id),status(HR_VAC_KINDS,x.kind),date(x.start_date),date(x.end_date),x.days,status(HR_VAC_ST,x.status),x.in_schedule == null ? '—' : x.in_schedule === true || x.in_schedule === 'yes' ? 'По графику' : 'Вне графика'])],
+    safety: [tab('Охрана труда и пожарная безопасность', 'crm_safety', d.safety, ['Сотрудник','Раздел','Вид','Проведено','Следующая дата','Срок'], x => [employee(x.employee_id),x.area,x.kind,date(x.done_on),date(x.next_on),due(x.next_on)]),
+      tab('СОУТ по рабочим местам','crm_sout',d.sout,['Рабочее место','Юрлицо','Проведено','Следующая дата','Срок'],x => [x.workplace,le(x.legal_entity_id),date(x.assessed_on),date(x.next_on),due(x.next_on)])],
+    hire: [tab('Вакансии', 'crm_vacancies', d.vacancies, ['Вакансия','Юрлицо','Отдел','Объект','Открыта','Закрыть до','Закрыта','Статус'], x => [x.title,le(x.legal_entity_id),x.department,x.object_name,date(x.opened_on),date(x.due_on),date(x.closed_on),status(HR_VACANCY_ST,x.status)])],
+    events: [tab('Мероприятия', 'crm_hr_events', d.events, ['Название','Вид','Дата','Место'], x => [x.title,status(HR_EVENT_KINDS,x.kind),date(x.event_date),x.place])]
   };
-  const vacations = d.vacs.filter(function(v) {
-    return v.status !== 'cancelled' && hD(v.end_date) >= today && hDays(today, v.start_date) <= 30 && hEmp(v.employee_id);
-  });
-  const overdue = d.safety.filter(function(r) {
-    return r.next_on && hDue(r.next_on) === 'late' && hSafetyLast(r.employee_id, r.kind)?.id === r.id;
-  });
-  hRoot().innerHTML = '<div class="hr-head"><h2 class="hr-title">Кадры</h2><button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button><a class="hr-btn" href="' + HR_STAFF_PAGE
-    + '">Справочник сотрудников · ' + staff.length + '</a></div><div class="hr-cols"><div>'
-    + group('Отпуска на ближайший месяц', vacations.map(function(v) {
-      return line(hEmp(v.employee_id).full_name, hDate(v.start_date) + ' – ' + hDate(v.end_date));
-    }))
-    + group('Охрана труда: просрочено', overdue.map(function(r) {
-      const employee = hEmp(r.employee_id);
-      return line((employee?.full_name || r.area || r.kind), hDate(r.next_on));
-    })) + '</div><div>'
-    + group('Открытые вакансии', d.vacancies.filter(function(v) { return v.status === 'open'; }).map(function(v) { return line(v.title, hDate(v.due_on)); }))
-    + group('Ближайшие мероприятия', d.events.filter(function(r) { return hD(r.event_date) >= today; }).map(function(r) { return line(r.title, hDate(r.event_date)); }))
-    + '</div></div>';
-  hWirePdf(hRoot().querySelector('.hr-cols'), ['На дату: ' + hDate(today), 'Отпуска: ближайшие 30 дней'], '.hr-card');
+}
+function hDirectorTable(view, query, activeOnly) {
+  const availability = (hr.directorAvailability || {})[view.collection];
+  const header = '<div class="hr-card-t">' + hEsc(view.title) + '</div>';
+  if (availability !== 'ok') return '<section class="hr-card">' + header + '<div class="hr-hint">' + (availability === 'restricted' ? 'Недоступно для текущей роли.' : 'Не удалось загрузить данные. Обновите страницу.') + '</div></section>';
+  const rows = view.values.filter(x => !activeOnly || view.collection !== 'crm_employees' || x.status !== 'fired').map(view.row).filter(row => !query || row.some(value => String(value ?? '').toLocaleLowerCase('ru').includes(query)));
+  return '<section class="hr-card" tabindex="0" role="region" aria-label="' + hEsc(view.title) + '" style="overflow-x:auto;">' + header + '<div class="hr-hint">Записей: ' + rows.length + '</div>' + (rows.length ? '<table><thead><tr>' + view.headers.map(x => '<th>' + hEsc(x) + '</th>').join('') + '</tr></thead><tbody>' + rows.map(row => '<tr>' + row.map(value => '<td>' + hEsc(value == null || value === '' ? '—' : String(value)) + '</td>').join('') + '</tr>').join('') + '</tbody></table>' : '<div class="hr-hint">' + (query ? 'По запросу ничего не найдено.' : 'Записей нет.') + '</div>') + '</section>';
+}
+function hRenderDirectorOverview() {
+  const d = hr.d, today = hToday(), staff = hActive(), views = hDirectorViews();
+  const tabs = [['home','Обзор'],['staff','Сотрудники'],['org','Структура'],['entities','Юрлица'],['vac','Отпуска'],['safety','Охрана труда и СОУТ'],['hire','Вакансии'],['events','Мероприятия']];
+  const section = tabs.some(x => x[0] === hr.dirTab) ? hr.dirTab : 'home';
+  const state = hr.directorAvailability || {};
+  const isReady = c => state[c] === 'ok';
+  const count = (c,n) => isReady(c) ? n : '—';
+  const sub = (c, text) => isReady(c) ? text : state[c] === 'restricted' ? 'Недоступно для текущей роли' : 'Не удалось загрузить';
+  const line = (title, detail) => '<div><span>' + hEsc(title) + '</span><span class="hr-hint">' + hEsc(detail) + '</span></div>';
+  const group = (title,c,rows) => '<section class="hr-card"><h3 class="hr-card-t">' + hEsc(title) + '</h3><div class="hr-lines">' + (!isReady(c) ? '<div class="hr-hint">' + sub(c,'') + '</div>' : rows.length ? rows.join('') : '<div class="hr-hint">Записей нет</div>') + '</div></section>';
+  const vacations = d.vacs.filter(v => v.status !== 'cancelled' && hD(v.end_date) >= today && hDays(today,v.start_date) <= 30 && hEmp(v.employee_id));
+  const overdue = d.safety.filter(r => r.next_on && hDue(r.next_on) === 'late' && hSafetyLast(r.employee_id,r.kind)?.id === r.id);
+  const open = d.vacancies.filter(v => v.status === 'open');
+  const nextEvents = d.events.filter(r => hD(r.event_date) >= today);
+  const tiles = [['staff','crm_employees',staff.length,'действующие сотрудники'],['org','crm_departments',d.depts.length,'подразделения'],['entities','crm_legal_entities',d.les.length,'юрлица'],['vac','crm_vacations',vacations.length,'отпуска на 30 дней'],['safety','crm_safety',overdue.length,'просрочено'],['hire','crm_vacancies',open.length,'открытые вакансии'],['events','crm_hr_events',nextEvents.length,'ближайшие мероприятия']];
+  const button = (key, title, css, body) => '<button type="button" class="' + css + '" data-dir-tab="' + key + '"' + (section === key ? ' aria-current="page"' : '') + '>' + (body || hEsc(title)) + '</button>';
+  hRoot().innerHTML = '<div class="hr-head"><h2 class="hr-title">Кадры</h2><button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button><button type="button" class="hr-btn" data-dir-refresh>Обновить</button><span class="hr-hint">Просмотр · без изменения записей</span></div>'
+    + '<nav class="hr-tabs" aria-label="Разделы кадров">' + tabs.map(x => button(x[0],x[1],'hr-tab' + (section === x[0] ? ' on' : ''))).join('') + '</nav>'
+    + (section === 'home' ? '<div data-dir-content><div class="hr-tiles">' + tiles.map(x => button(x[0],'','hr-tile hr-sect','<span class="hr-tile-l">' + hEsc(tabs.find(t => t[0] === x[0])[1]) + '</span><span class="hr-tile-v">' + count(x[1],x[2]) + '</span><span class="hr-tile-n">' + hEsc(sub(x[1],x[3])) + '</span><span class="hr-tile-go">Открыть →</span>')).join('') + '</div><div class="hr-cols"><div>'
+      + group('Отпуска на ближайший месяц','crm_vacations',vacations.map(v => line(hEmp(v.employee_id).full_name,hDate(v.start_date) + ' – ' + hDate(v.end_date))))
+      + group('Охрана труда: просрочено','crm_safety',overdue.map(r => line(hEmp(r.employee_id)?.full_name || r.area || r.kind,hDate(r.next_on)))) + '</div><div>'
+      + group('Открытые вакансии','crm_vacancies',open.map(v => line(v.title,hDate(v.due_on))))
+      + group('Ближайшие мероприятия','crm_hr_events',nextEvents.map(r => line(r.title,hDate(r.event_date)))) + '</div></div></div>'
+      : '<div class="hr-bar"><input type="text" data-dir-search aria-label="Поиск по разделу" placeholder="Поиск по разделу" value="' + hEsc(hr.dirQuery || '') + '">' + (section === 'staff' ? '<label class="hr-hint"><input type="checkbox" data-dir-inactive' + (hr.dirInactive ? ' checked' : '') + '> Показывать уволенных</label>' : '') + '</div><div data-dir-content></div>');
+  const content = hRoot().querySelector('[data-dir-content]');
+  if (section !== 'home') {
+    const renderRows = () => { content.innerHTML = views[section].map(view => hDirectorTable(view,String(hr.dirQuery || '').trim().toLocaleLowerCase('ru'),!hr.dirInactive)).join(''); };
+    renderRows();
+    hRoot().querySelector('[data-dir-search]').addEventListener('input',e => { hr.dirQuery = e.target.value; renderRows(); });
+    hRoot().querySelector('[data-dir-inactive]')?.addEventListener('change',e => { hr.dirInactive = e.target.checked; renderRows(); });
+  }
+  hRoot().querySelector('[data-dir-refresh]').addEventListener('click',async e => { e.target.disabled = true; try { await hReload(); } catch (_) { e.target.disabled = false; hToast('Не удалось обновить данные'); } });
+  hRoot().querySelectorAll('[data-dir-tab]').forEach(node => node.addEventListener('click',() => { hr.dirTab = node.dataset.dirTab; hr.dirQuery = ''; hRenderDirectorOverview(); }));
+  hWirePdf(content,['На дату: ' + hDate(today),tabs.find(x => x[0] === section)[1]],'.hr-card, .hr-tile');
 }
 function hRenderHome() {
   const d = hr.d, act = hActive(), t = hToday(), al = hAlerts();

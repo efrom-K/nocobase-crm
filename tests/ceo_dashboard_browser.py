@@ -39,6 +39,10 @@ FIXTURE=r"""
     crm_skud_cards:[{card:'fixture-card',employee_id:1}],crm_skud_events:[{card:'fixture-card'}],
     contract_price_periods:[{id:3,contract_type:'active',contract_ref_id:42,date_from:days(1),date_to:null,rent_on:true,rent_value:140,rent_basis:'fixed'}]
   };
+  if(mode==='missing-employment-type') {
+    delete rows.crm_employees[0].employment_type;
+    rows.crm_employees.push({...rows.crm_employees[0],id:2,full_name:'Synthetic External',employment_type:'external'});
+  }
   if(mode==='no-names') rows.object_requests[0].responsible_id=null;
   if(mode==='empty') for(const key of Object.keys(rows)) rows[key]=[];
   if(mode==='long-labels') {
@@ -64,7 +68,7 @@ FIXTURE=r"""
   }
   localStorage.setItem('NOCOBASE_TOKEN','synthetic');
   const conf={'new':{l:'Новая',c:'#333'},waiting:{l:'Ожидает',c:'#333'},done:{l:'Готово',c:'#333'}};
-  window.cfg=()=>conf;
+  window.cfg=key=>key==='hr.empType'?{staff:'Штатный',external:'Внештатный',self:'Самозанятый'}:conf;
   window.crmSettingsGear=()=> '';
   window.fixture={calls:[],loaded:[],max:0,inflight:0,bytes:0,role};
   window.crmCanRequest=async key=> !(mode==='denied' && key==='crm_skud_events' || mode==='denied-work' && key==='object_requests');
@@ -146,6 +150,16 @@ def test(browser,current,baseline):
         assert page.locator('.c-grid .c-card').all_text_contents()==old_cards, "final card values/design content changed"
         assert page.locator('.c-alerts').all_text_contents()==old_alerts, "final alert counts changed"
         old.close()
+    assert not errors,errors
+    page.close()
+
+    page,errors=page_for(browser,current,'missing-employment-type')
+    done(page)
+    employee_tile=page.locator('.c-tile').filter(has=page.get_by_text('Работают',exact=True))
+    assert tile(page,'Работают').text_content()=='2'
+    assert 'тип занятости не указан: 1' in employee_tile.inner_text()
+    assert 'внештатный: 1' in employee_tile.inner_text()
+    assert 'штатный: 1' not in employee_tile.inner_text().replace('внештатный: 1','')
     assert not errors,errors
     page.close()
 

@@ -274,7 +274,7 @@ function ceoCalc(d, planned) {
   d.emps.forEach(function(e) { empName[e.id] = e.full_name; });
   c.emps = emps;
   c.byType = {};
-  emps.forEach(function(e) { const k = e.employment_type || 'staff'; c.byType[k] = (c.byType[k] || 0) + 1; });
+  emps.forEach(function(e) { const k = e.employment_type || 'unknown'; c.byType[k] = (c.byType[k] || 0) + 1; });
   const in30 = function(v) { const n = cDays(v); return n !== null && n >= -30 && n <= 0; };
   c.hired30 = d.emps.filter(function(e) { return in30(e.hired_on); }).length;
   c.fired30 = d.emps.filter(function(e) { return in30(e.fired_on); }).length;
@@ -409,7 +409,7 @@ function ceoRender(run) {
   // люди
   const types = cfg('hr.empType');
   const people = cCard('Люди', CEO_URL.hr,
-    '<div class="c-tiles">' + cTile('Работают', ceoValue(run, ['emps'], () => c.emps.length), Object.keys(c.byType).map(function(k) { return (types[k] || k).toLowerCase() + ': ' + c.byType[k]; }).join('<br>'), '', CEO_URL.staff)
+    '<div class="c-tiles">' + cTile('Работают', ceoValue(run, ['emps'], () => c.emps.length), Object.keys(c.byType).map(function(k) { return (k === 'unknown' ? 'тип занятости не указан' : cEsc((types[k] || k).toLowerCase())) + ': ' + c.byType[k]; }).join('<br>'), '', CEO_URL.staff)
     + cTile('Пришли сегодня', ceoValue(run, ['emps','cards','skud'], () => c.withCard ? c.cameN + ' из ' + c.withCard : '—'), 'по пропускам СКУД', '', CEO_URL.aho + '?sec=att')
     + cTile('В отпуске', ceoValue(run, ['emps','vacations'], () => c.onVac.length), 'сейчас', c.onVac.length ? '' : 'zero', CEO_URL.hr + '?sec=vac')
     + cTile('За 30 дней', ceoValue(run, ['emps'], () => '+' + c.hired30 + ' / −' + c.fired30), 'принято / уволено', '', CEO_URL.staff)

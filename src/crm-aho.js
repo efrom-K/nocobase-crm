@@ -365,10 +365,12 @@ async function aMe() {
 }
 async function aLoad() {
   const L = function(c, p) { return ctx.api.request({ url: c + ':list', params: Object.assign({ paginate: false }, p || {}), skipNotify: true }).then(hRows); };
-  const optional = async function(c, params) {
-    if (!(await crmCanRequest(c, 'list'))) return [];
-    return L(c, params).catch(function() { return []; });
+  const optionalResult = async function(c, params) {
+    if (!(await crmCanRequest(c, 'list'))) return { available: false, rows: [] };
+    try { return { available: true, rows: await L(c, params) }; }
+    catch (e) { return { available: false, rows: [] }; }
   };
+  const optional = async function(c, params) { return (await optionalResult(c, params)).rows; };
   const r = await Promise.all([
     L('crm_aho_routines', { sort: ['next_on'] }), L('crm_aho_articles', { sort: ['sort', 'name'] }), L('crm_aho_subs', { sort: ['next_pay_on'] }),
     L('crm_aho_expenses', { sort: ['-id'] }), L('crm_aho_poa', { sort: ['valid_until'] }), L('crm_aho_fire', { sort: ['-issued_on'] }),
@@ -380,7 +382,7 @@ async function aLoad() {
     L('crm_skud_cards', { sort: ['skud_name'] }).catch(function() { return []; }),
     L('crm_employees', { filter: { status: { $ne: 'fired' } }, sort: ['last_name', 'first_name'], fields: ['id', 'full_name', 'last_name', 'first_name', 'position', 'department', 'work_schedule', 'employment_type'] }).catch(function() { return []; }),
     L('crm_vacations', { filter: { end_date: { $gte: (new Date().getFullYear() - 1) + '-01-01' } }, fields: ['employee_id', 'kind', 'start_date', 'end_date'] }).catch(function() { return []; }),
-    optional('app_settings', { filter: { name: { $in: ['skud_work_start', 'skud_grace_min', 'skud_synced_at', 'skud_last_event', 'skud_hidden_emps'] } } }),
+    optionalResult('app_settings', { filter: { name: { $in: ['skud_work_start', 'skud_grace_min', 'skud_synced_at', 'skud_last_event', 'skud_hidden_emps'] } } }),
     L('crm_skud_events', { filter: { day: hToday(), kind: 'card' }, fields: ['day', 'time', 'card'] }).catch(function() { return []; }),
     L('crm_skud_marks', { filter: { day: hToday() } }).catch(function() { return []; }),
     optional('crm_sick_leaves', { fields: ['employee_id', 'start_date', 'end_date'] })
@@ -388,7 +390,8 @@ async function aLoad() {
   ah.d = { routines: r[0], arts: r[1], subs: r[2], exps: r[3], poa: r[4], fire: r[5], mail: r[6], cars: r[7], fines: r[8], files: r[9], les: r[10], objects: r[11] };
   ah.approver = r[12][0] && r[12][0].value ? Number(r[12][0].value) : null;
   ah.d.cards = r[13]; ah.d.emps = r[14]; ah.d.vacs = r[15]; ah.d.evToday = r[17]; ah.d.sick = r[19];
-  ah.d.skud = {}; r[16].forEach(function(s) { ah.d.skud[s.name] = s.value; });
+  ah.d.skudMetaAvailable = r[16].available;
+  ah.d.skud = {}; r[16].rows.forEach(function(s) { ah.d.skud[s.name] = s.value; });
   ah.d.marks = {}; aPutMarks(r[18]);
   ah.att.month = null;
 }
@@ -601,7 +604,7 @@ function aAlerts() {
   });
   sec = 'att';
   const wd = new Date().getDay(), hr = new Date().getHours();
-  if (wd >= 1 && wd <= 5 && hr >= 9 && hr < 20 && (ah.d.cards || []).length) {
+  if (ah.d.skudMetaAvailable && wd >= 1 && wd <= 5 && hr >= 9 && hr < 20 && (ah.d.cards || []).length) {
     const syn = ah.d.skud.skud_synced_at, lastEv = ah.d.skud.skud_last_event;
     if (!syn || (Date.now() - new Date(syn).getTime()) > 40 * 60000) add(0, 'Нет связи с компьютером СКУД', 'последняя загрузка ' + (syn ? hDate(syn) + ' ' + String(syn).slice(11, 16) : 'не было') + ' — компьютер выключен или нет сети', { tab: 'att' });
     else if (hr >= 10 && (!lastEv || hD(lastEv) < t || (Date.now() - new Date(String(lastEv).replace(' ', 'T')).getTime()) > 3 * 3600000)) add(1, 'Проходы не поступают — проверьте, открыта ли программа Guard Light', 'последний проход ' + (lastEv ? hDate(lastEv) + ' ' + String(lastEv).slice(11, 16) : '—'), { tab: 'att' });
@@ -1129,6 +1132,7 @@ function aEmp(id) { return (ah.d.emps || []).find(function(e) { return e.id === 
 function aOnVac(empId, day) { return (ah.d.vacs || []).find(function(v) { return Number(v.employee_id) === Number(empId) && hD(v.start_date) <= day && hD(v.end_date) >= day; }) || null; }
 function aMin(hm) { const p = String(hm || '').split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); }
 function aSkudAge() {
+  if (!ah.d.skudMetaAvailable) return 'метрика недоступна';
   const s = ah.d.skud && ah.d.skud.skud_synced_at;
   if (!s) return 'не загружались';
   const m = Math.round((Date.now() - new Date(s).getTime()) / 60000);

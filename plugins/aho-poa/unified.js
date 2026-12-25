@@ -3,7 +3,7 @@
 const crypto = require('node:crypto'), D = require('./domain'), Direct=require('./direct');
 // Assigned once per immutable issuer PK; short names and historical stamps can change.
 const prefixes=Object.freeze({1:'А',2:'БК',3:'ВШ',4:'ИБ',5:'КН',6:'КНИ',7:'КИ',8:'КНД',9:'МТ',10:'М',11:'НИ',12:'ТМ',13:'УКИ',14:'УКП'});
-const choices = Object.freeze({goods:'Получение товара', mail:'Получение корреспонденции', representation:'Представление интересов', mailSource:'Почта · по прежнему бланку', other:'Другое'});
+const choices = Object.freeze({goods:'Получение товара', mail:'Получение корреспонденции', representation:'Представление интересов', representationExtended:'Представление интересов компании (расширенное)', mailSource:'Почта · по прежнему бланку', other:'Другое'});
 const norm = v=>String(v||'').trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[^а-яa-z0-9]/g,'');
 const compact = v=>typeof v==='string'?v.trim():'';
 function validateProfiles(profiles) {
@@ -77,21 +77,38 @@ function companyForm(co,profiles,fixed){
  const scopeChoices=Object.entries(choices).filter(([id])=>id!=='mailSource'||grants[id]).map(([id,title])=>{
   const generic=!grants[id],details=generic?standards[id]:null;
   return {id,title,available:id!=='other',description:generic?(details?.description||'Укажите точные действия и ограничения своим текстом.'):grants[id].text,
-   requiresTarget:!!details?.context,requiresSubject:!!details?.context,...(grants[id]?.termMonths?{termMonths:grants[id].termMonths}:{})};});
- const version=crypto.createHash('sha256').update(JSON.stringify(['letterhead/2',id,company,place,grants])).digest('hex');
- return {public:{entityId:id,key:'letterhead',version,title:'Доверенность',unified:true,direct:true,position:true,passport:true,needs:[...new Set(needs)],scopeChoices},company,place,grants};
+   requiresTarget:!!details?.context,requiresSubject:!!details?.context,...(id==='representationExtended'?{reviewRequired:true}:{}),...(grants[id]?.termMonths?{termMonths:grants[id].termMonths}:{}),...(grants[id]&&(grants[id].termMonths||grants[id].addressRequired||grants[id].redelegation||grants[id].sourceRef)?{exclusive:true}:{})};});
+ const version=crypto.createHash('sha256').update(JSON.stringify(['letterhead/3',id,company,place,grants])).digest('hex');
+ return {public:{entityId:id,key:'letterhead',version,title:'Доверенность',unified:true,direct:true,position:true,passport:true,needs:[...new Set(needs)],multiScope:true,scopeChoices},company,place,grants};
 }
-const fields=['requestId','employeeId','entityId','kind','name','position','manualPassport','scopeId','scopeText','scopeTarget','scopeSubject','phone','issued','start','end','templateVersion','templateKey'];
+const fields=['requestId','employeeId','entityId','kind','name','position','manualPassport','scopeId','scopeText','scopeTarget','scopeSubject','scopes','phone','issued','start','end','templateVersion','templateKey'];
 function checked(v){
  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!fields.includes(k)))throw new D.Problem(422,'Проверьте поля формы доверенности');
  const text=(x,label,n)=>x?D.text(x,label,n):'';
  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v.requestId||''))throw new D.Problem(422,'Откройте форму заново');
  const id=D.id(v.entityId),employee=v.employeeId?D.id(v.employeeId):null;
  if(employee&&(v.name||v.position||v.manualPassport))throw new D.Problem(422,'Данные выбранного сотрудника нельзя заменять');
- if(!Object.hasOwn(choices,v.scopeId)||v.templateKey!=='letterhead')throw new D.Problem(422,'Выберите категорию полномочий');
+ if(v.templateKey!=='letterhead')throw new D.Problem(422,'Выберите категорию полномочий');
+ const multi=Object.hasOwn(v,'scopes');
+ if(multi&&['scopeId','scopeText','scopeTarget','scopeSubject'].some(k=>Object.hasOwn(v,k)))throw new D.Problem(422,'Нельзя смешивать форматы выбора полномочий');
+ if(!multi&&!Object.hasOwn(choices,v.scopeId))throw new D.Problem(422,'Выберите категорию полномочий');
  const start=D.msk(v.start),end=D.msk(v.end),issued=D.msk(v.issued);if(start<issued||end<=start)throw new D.Problem(422,'Проверьте срок действия');
  const phone=D.text(v.phone,'Контактный телефон',64);if(!/^[+0-9() .\-добextх#]+$/iu.test(phone)||phone.replace(/\D/g,'').length<5||phone.replace(/\D/g,'').length>24)throw new D.Problem(422,'Укажите контактный телефон с кодом города или оператора');
- return {entityId:id,requestId:v.requestId,employeeId:employee,name:employee?'':D.text(v.name,'ФИО представителя'),position:text(v.position,'Должность',200),kind:employee?'staff':'external',manualPassport:employee?'':D.text(v.manualPassport,'Данные документа представителя',600),phone,scopeId:v.scopeId,scopeText:text(v.scopeText,'Полномочия',3000),scopeTarget:text(v.scopeTarget,'Организация',240),scopeSubject:text(v.scopeSubject,'Вопрос или поставка',350),templateVersion:D.text(v.templateVersion,'Версия',100),issued,start,end,display:{issued:v.issued,start:v.start,end:v.end}};
+ return {entityId:id,requestId:v.requestId,employeeId:employee,name:employee?'':D.text(v.name,'ФИО представителя'),position:text(v.position,'Должность',200),kind:employee?'staff':'external',manualPassport:employee?'':D.text(v.manualPassport,'Данные документа представителя',600),phone,...(multi?{scopes:checkedScopes(v.scopes)}:{scopeId:v.scopeId,scopeText:text(v.scopeText,'Полномочия',3000),scopeTarget:text(v.scopeTarget,'Организация',240),scopeSubject:text(v.scopeSubject,'Вопрос или поставка',350)}),templateVersion:D.text(v.templateVersion,'Версия',100),issued,start,end,display:{issued:v.issued,start:v.start,end:v.end}};
+}
+// Keep legacy fields byte-compatible for retry fingerprints.
+function checkedScopes(scopes){
+ if(!Array.isArray(scopes)||!scopes.length||scopes.length>Object.keys(choices).length)throw new D.Problem(422,'Выберите хотя бы одно полномочие');
+ const seen=new Set(),out=[];
+ for(const a of scopes){
+  if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).some(k=>!['id','target','subject','text'].includes(k))||typeof a.id!=='string'||!Object.hasOwn(choices,a.id)||seen.has(a.id))throw new D.Problem(422,'Проверьте выбранные полномочия');
+  seen.add(a.id);const c={id:a.id};
+  for(const [k,label,max] of [['target','Организация',240],['subject','Вопрос или поставка',350],['text','Полномочия',3000]])if(Object.hasOwn(a,k))c[k]=D.text(a[k],label,max);
+  out.push(c);
+ }
+ if(seen.has('mailSource')&&seen.size>1)throw new D.Problem(422,'Почту по прежнему бланку оформляют отдельной доверенностью');
+ if(seen.has('representation')&&seen.has('representationExtended'))throw new D.Problem(422,'Выберите один вариант представления интересов');
+ return out.sort((a,b)=>Object.keys(choices).indexOf(a.id)-Object.keys(choices).indexOf(b.id));
 }
 const standards={
  goods:{context:true,description:'Получить конкретную поставку, расписаться только в подтверждение фактического получения. Без заключения договоров, оплаты и распоряжения средствами.',
@@ -99,9 +116,11 @@ const standards={
  mail:{context:false,description:'Получать адресованную доверителю письменную корреспонденцию и расписываться за её получение. Без денежных переводов и ценных отправлений.',
  text:()=>'Получать в отделениях почтовой связи адресованную доверителю письменную корреспонденцию и расписываться за её получение. Получение денежных переводов, отправлений с объявленной ценностью и отправлений с наложенным платежом не поручается.'},
  representation:{context:true,description:'В указанной организации и по одному вопросу: подать документы, принять ответы и получить отметку о приёме. Без права заключать договоры, представлять в суде или распоряжаться деньгами.',
- text:(t,s)=>'Представлять интересы доверителя в указанной организации по указанному вопросу исключительно для подачи подписанных доверителем документов, получения письменных ответов и подтверждений их приёма. Организация: '+t+'. Вопрос: '+s+'. Представитель не уполномочен подписывать заявления от имени доверителя, заключать или изменять договоры, распоряжаться имуществом и денежными средствами либо представлять доверителя в суде.'}
+ text:(t,s)=>'Представлять интересы доверителя в указанной организации по указанному вопросу исключительно для подачи подписанных доверителем документов, получения письменных ответов и подтверждений их приёма. Организация: '+t+'. Вопрос: '+s+'. Представитель не уполномочен подписывать заявления от имени доверителя, заключать или изменять договоры, распоряжаться имуществом и денежными средствами либо представлять доверителя в суде.'},
+ representationExtended:{context:true,description:'Расширенное взаимодействие с указанными организациями и контрагентами, переговоры и документооборот по указанным вопросам. Без сделок, финансов, суда и передоверия. Word будет черновиком для проверки юристом.',
+ text:(t,s)=>'Представлять интересы доверителя при взаимодействии с указанными организациями и контрагентами по указанным вопросам; вести переговоры без принятия обязательств от имени доверителя, подавать подписанные доверителем документы, получать документы, письменные ответы и подтверждения их приёма. Организации и контрагенты: '+t+'. Вопросы: '+s+'. Настоящее полномочие не включает заключение, изменение или расторжение договоров и иных сделок, подписание заявлений от имени доверителя, принятие денежных обязательств, распоряжение имуществом и денежными средствами, получение денежных средств, представительство в суде или передоверие.'}
 };
-function grant(f,p){
+function singleGrant(f,p){
  const g=f.grants[p.scopeId];
  if(g){if(p.scopeText)throw new D.Problem(422,'Чтобы задать свой текст, выберите «Другое»');
   if(g.termMonths&&(p.display.start!==p.display.issued||Direct.monthEnd(p.display.start,g.termMonths)!==p.display.end))throw new D.Problem(422,'Срок выбранного бланка: '+g.termMonths+' мес. с момента выдачи');return g;}
@@ -114,5 +133,24 @@ function grant(f,p){
  if(p.scopeId!=='other')throw new D.Problem(422,'Эта категория недоступна для доверителя');
  if(!p.scopeText)throw new D.Problem(422,'Введите точную формулировку полномочий');return {text:p.scopeText};
 
+}
+function grant(f,p){
+ const selections=p.scopes||[{id:p.scopeId,target:p.scopeTarget,subject:p.scopeSubject,text:p.scopeText}];
+ const active=selections.map(s=>{
+  if(p.scopes){
+   const c=f.public.scopeChoices.find(c=>c.id===s.id);
+   if(!c)throw new D.Problem(422,'Эта категория недоступна для доверителя');
+   if((s.target&&!c.requiresTarget)||(s.subject&&!c.requiresSubject)||(s.text&&s.id!=='other'))throw new D.Problem(422,'Проверьте поля выбранного полномочия');
+  }
+  return singleGrant(f,{...p,scopeId:s.id,scopeTarget:s.target||'',scopeSubject:s.subject||'',scopeText:s.text||''});
+ });
+ if(active.length>1&&active.some(g=>g.termMonths||g.addressRequired||g.redelegation||g.sourceRef))throw new D.Problem(422,'Полномочие по отдельному бланку нельзя объединять с другими');
+ const title=selections.map(s=>choices[s.id]).join('; ');
+ const parts=active.map((g,i)=>active.length>1?String(i+1)+'. '+choices[selections[i].id]+'.\n'+g.text:g.text);
+ const scope=D.text(parts.join('\n'),'Полномочия представителя',5000);
+ const draftReason=[];
+ if(selections.some(s=>s.id==='representationExtended'))draftReason.push('Проверка расширенного представительства и конкретных полномочий юристом до подписи.');
+ if(selections.length>1&&selections.some(s=>s.id==='other'))draftReason.push('Проверка непротиворечивости ручной формулировки и выбранных полномочий юристом до подписи.');
+ return {...(active.length===1?active[0]:{}),title,text:scope,draftReason};
 }
 module.exports={prefixes,choices,validateProfiles,companyForm,checked,grant};

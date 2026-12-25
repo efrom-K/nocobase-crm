@@ -30,7 +30,7 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPass
     if(priv.length!==1||!priv[0].passport?.trim()||g.addressRequired&&!priv[0].reg_address?.trim())throw new D.Problem(422,'В карточке представителя не хватает данных для выбранной доверенности. Уточните их у кадровой службы');
     passport=D.text(priv[0].passport,'Документ представителя',600);if(g.addressRequired)regaddress=D.text(priv[0].reg_address,'Адрес регистрации',600);}
    const rep=employee?D.text(employee.full_name||[employee.last_name,employee.first_name].filter(Boolean).join(' '),'ФИО'):p.name;
-   const title=U.choices[p.scopeId],registry=db.getRepository('crm_aho_poa'),status='awaiting_signature';
+   const title=g.title,registry=db.getRepository('crm_aho_poa'),status=g.draftReason.length?'draft_incomplete':'awaiting_signature';
    const created=await registry.create({values:{legal_entity_id:p.entityId,to_whom:rep,purpose:title,issued_on:p.display.issued.slice(0,10),valid_until:p.display.end.slice(0,10),status},transaction:tx,context:ctx});
    const rid=String(created.id),year=Number(p.display.issued.slice(0,4)),prefix=U.prefixes[p.entityId],head=prefix+'/'+String(year).slice(-2)+'/';
    // Guard against historical/manual numbers already occupying the range. Keep increments transactional:
@@ -44,7 +44,7 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPass
    if(!counter)throw new D.Problem(409,'Изменён закреплённый префикс юрлица');
    const number=head+String(counter.last_no).padStart(2,'0');
    await registry.update({filterByTk:created.id,values:{number},transaction:tx,context:ctx});
-   const file=await require('./letterhead').renderLetterhead({company:f.company,place:f.place,name:rep,position:employee?.position||p.position,passport,regaddress,phone:p.phone,scope:g.text,redelegation:g.redelegation||'Без права передоверия.',...p.display,number});
+   const file=await require('./letterhead').renderLetterhead({company:f.company,place:f.place,name:rep,position:employee?.position||p.position,passport,regaddress,phone:p.phone,scope:g.text,draftReason:g.draftReason,redelegation:g.redelegation||'Без права передоверия.',...p.display,number});
    const sealed=D.seal(key,{result:{title,number,lines:[]},safeMetadata:true,selectedPrivateWord:!!p.employeeId,wordOnly:true,word64:file.toString('base64')},uid+':'+rid);
    await sql('INSERT INTO kn_poa_documents(registry_id,owner_id,request_id,document_no,issued_at,starts_at,ends_at,template_key,template_version,fingerprint,sealed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[rid,uid,p.requestId,number,p.issued,p.start,p.end,'letterhead',f.public.version,finger,sealed],tx);
    return {id:rid,number,status};

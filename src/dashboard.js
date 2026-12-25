@@ -264,9 +264,10 @@ async function loadDashData(read) {
     dashList('rental_contracts', { fields: DASH_ACTIVE_FIELDS }, read),
     dashList('forming_contracts', { fields: ['id', 'object_name', 'object_kind', 'is_quick', 'current_stage'] }, read),
     dashList('completed_contracts', { fields: ['id', 'object_name', 'object_kind'] }, read),
-    dashList('contract_objects', { fields: ['id', 'name', 'total_area'] }, read).catch(function() { return []; })
+    dashList('contract_objects', { fields: ['id', 'name', 'total_area'] }, read).catch(function() { return []; }),
+    Promise.all([ctx.api.request({ url: 'auth:check', skipNotify: true }), crmCanRequest('contract_objects', 'update')]).then(function(r) { return r[0]?.data?.data?.crmReadOnly === false && r[1]; }).catch(function() { return false; })
   ]);
-  return { active: all[0], forming: all[1], completed: all[2], objects: all[3] };
+  return { active: all[0], forming: all[1], completed: all[2], objects: all[3], canEditArea: all[4] };
 }
 function dashIds(records) {
   return Array.from(new Set(records.map(function(r) { return Number(r.id); })
@@ -688,7 +689,7 @@ function renderObject(name, periods, members) {
       }).join('') + '</tbody></table></div>' : '<div class="dash-empty">Действующих договоров нет</div>';
 
   ensureDashPanel().innerHTML = headHtml(name, { before: '<button class="dash-link" data-act="all">← Все объекты</button>', after: sel + '<button class="dash-link" data-act="contracts">Договоры в реестре →</button>' })
-    + '<div class="dash-tiles">' + areaTile(s, 0, objRec ? objRec.id : null) + moneyTile(s) + contractsTile(active.length, forming.length, completedN) + depositTile(s) + '</div>'
+    + '<div class="dash-tiles">' + areaTile(s, 0, objRec && d.canEditArea ? objRec.id : null) + moneyTile(s) + contractsTile(active.length, forming.length, completedN) + depositTile(s) + '</div>'
     + '<div class="dash-grid">'
     + '<div class="dash-card"><div class="dash-card-title">Статусы договоров<span>' + dContracts(active.length) + '</span></div>' + statusBody + '</div>'
     + '<div class="dash-card"><div class="dash-card-title">Оформление новых договоров<span>' + forming.length + ' в работе</span></div>' + stepsBody + '</div>'
@@ -881,6 +882,7 @@ function dashSetObject(name) { dashState.obj = name || ''; renderDashboard(); tr
 // общая площадь объекта — правка прямо в плитке (Enter/уход с поля — сохранить, Esc — отмена)
 function dashEditArea(el) {
   const read = dashState.read;
+  if (!dashReadLive(read) || !dashState.data?.canEditArea) return;
   const id = el.getAttribute('data-edit-area');
   const o = (dashState.data.objects || []).find(function(x) { return String(x.id) === id; });
   if (!o) return;

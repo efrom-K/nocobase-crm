@@ -72,6 +72,13 @@ jobs:
         run: |
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/ceo_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/aho_skud_availability_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
+      - name: Director ordinary operating ACL (isolated temporary tables)
+        run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: CRM tab unread title (synthetic browser)
         run: CHROME_BIN="$(command -v google-chrome)" python3 tests/crm_tab_notice_browser.py
       - name: Mobile notification read-all (synthetic browser)

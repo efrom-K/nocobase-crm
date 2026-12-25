@@ -45,7 +45,10 @@ if (!document.getElementById('crm-aho-style')) {
     .hr-tab b { font-weight:600; color:#5b6478; margin-left:4px; font-size:12.5px; }
     .hr-tab b.red { color:#c23b3b; }
     .hr-new { margin-left:auto; border:none; background:#1c2d58; color:#fff; border-radius:8px; padding:9px 18px; font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
-    .aho-director-view :is(.hr-new,[data-act="done"],[data-act="subpaid"],[data-act="atthide"],button[data-act="attmark"],[data-card-emp],[data-card-ign],[data-mark-time],[data-mark-cmt],[data-mark-exc],[data-mark-rem],[data-start-emp]) { display:none !important; }
+    .aho-director-view :is(.hr-new,[data-act^="new"],[data-act="done"],[data-act="subpaid"],[data-act="atthide"],button[data-act="attmark"],[data-card-emp],[data-card-ign],[data-mark-time],[data-mark-cmt],[data-mark-exc],[data-mark-rem],[data-start-emp]) { display:none !important; }
+    .aho-director-view.aho-dir-newroutine [data-act="newroutine"], .aho-director-view.aho-dir-done [data-act="done"],
+    .aho-director-view.aho-dir-newfire [data-act="newfire"], .aho-director-view.aho-dir-newmail [data-act="newmail"],
+    .aho-director-view.aho-dir-newcar [data-act="newcar"] { display:inline-flex !important; }
     .hr-new:hover { background:#2f4a8a; }
     .hr-bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
     .hr select, .hr input[type=text], .hr input[type=date], .hr input[type=number], .hr textarea,
@@ -352,11 +355,47 @@ function aLe(id) { return ah.d.les.find(function(x) { return x.id === Number(id)
 function aLeName(id) { const l = aLe(id); return l ? l.name : ''; }
 function aArt(id) { return ah.d.arts.find(function(x) { return x.id === Number(id); }) || null; }
 function aCar(id) { return ah.d.cars.find(function(x) { return x.id === Number(id); }) || null; }
-function aDirectorView() {
+function aActiveRoles() {
   const role = ctx.api.auth && ctx.api.auth.role;
-  const roles = (ah.me?.roles || []).map(function(r) { return r.name; });
-  return role === 'company_director' || ((!role || role === '__union__') && roles.includes('company_director')
-    && !roles.some(function(r) { return ['admin', 'root', 'aho'].includes(r); }));
+  return role && role !== '__union__' ? [role] : (ah.me?.roles || []).map(function(r) { return r.name; });
+}
+function aDirectorView() {
+  const roles = aActiveRoles();
+  return ah.me?.crmReadOnly === true || roles.some(function(r) { return ['crm_readonly','company_director_readonly'].includes(r); })
+    || (roles.includes('company_director') && !roles.some(function(r) { return ['admin','root','aho'].includes(r); }));
+}
+const A_DIRECTOR_WRITES = ['crm_aho_routines','crm_aho_fire','crm_aho_mail','crm_aho_cars'];
+const A_DIRECTOR_BUTTONS = {
+  newroutine:['crm_aho_routines','create'], done:['crm_aho_routines','update'],
+  newfire:['crm_aho_fire','create'], newmail:['crm_aho_mail','create'], newcar:['crm_aho_cars','create']
+};
+let aWorkScope = null, aDirectorGrants = {};
+function aWorkCurrent() { return !!aWorkScope && aWorkScope.token === hToken() && aWorkScope.role === ctx.api.auth?.role; }
+function aDirectorCanWrite(coll, action) {
+  const roles = aActiveRoles();
+  return aWorkCurrent() && ah.me?.crmReadOnly === false && roles.includes('company_director')
+    && !roles.some(function(r) { return ['crm_readonly','company_director_readonly'].includes(r); })
+    && A_DIRECTOR_WRITES.includes(coll) && aDirectorGrants[coll + ':' + action] === true;
+}
+async function aInitDirectorWork() {
+  aWorkScope = {token:hToken(), role:ctx.api.auth?.role};
+  aDirectorGrants = {};
+  const scope = aWorkScope;
+  if (aDirectorView() && ah.me?.crmReadOnly === false && aActiveRoles().includes('company_director')) {
+    // Fail closed on missing ACL metadata, even though read-only optional
+    // requests may fall back on the API after roles:check is unavailable.
+    const result = await ctx.api.request({url:'roles:check',skipNotify:true}).then(function(r) { return r.data?.data; }).catch(function() { return null; });
+    if (result && result.actions && scope === aWorkScope && aWorkCurrent()) {
+      A_DIRECTOR_WRITES.forEach(function(coll) {
+        ['create','update'].forEach(function(action) {
+          aDirectorGrants[coll + ':' + action] = Object.prototype.hasOwnProperty.call(result.actions, coll + ':' + (result.actionAlias?.[action] || action));
+        });
+      });
+    }
+  }
+  Object.keys(A_DIRECTOR_BUTTONS).forEach(function(name) {
+    aRoot().classList.toggle('aho-dir-' + name, aDirectorCanWrite.apply(null, A_DIRECTOR_BUTTONS[name]));
+  });
 }
 function aIsApprover() { return !!(ah.me && ah.approver && Number(ah.me.id) === Number(ah.approver)); }
 async function aMe() {
@@ -494,20 +533,24 @@ function aWireFiles(m, entity, getId) {
 
 // окно создания/правки записи. o: { coll, rec, preset, spec, title, files, extra(rec) → html, wire(m, rec), prepare(vals, rec) → vals | 'ошибка', after(saved) }
 function aEdit(o) {
-  const rec = o.rec || null;
+  const rec = o.rec || null, restricted = aDirectorView();
+  const action = rec && rec.id ? 'update' : 'create';
+  const editable = !restricted || aDirectorCanWrite(o.coll, action);
+  const files = restricted ? null : o.files;
   const m = hModal('<div class="hr-box-h"><div class="hr-box-t">' + hEsc(o.title) + '</div><button class="hr-x">✕</button></div><div class="hr-box-b">'
-    + (o.top ? o.top(rec) : '') + hForm(o.spec, rec || o.preset) + (o.extra ? o.extra(rec) : '') + (o.files ? aFilesBox(o.files, rec && rec.id) : '')
+    + (o.top ? o.top(rec) : '') + hForm(o.spec, rec || o.preset) + (o.extra ? o.extra(rec) : '') + (files ? aFilesBox(files, rec && rec.id) : '')
     + '<div class="hr-actions"><button class="hr-btn pri" data-save>Сохранить</button><button class="hr-btn hr-x">Отмена</button>'
-    + (rec && rec.id ? '<button class="hr-btn warn" data-del>Удалить</button>' : '') + '</div></div>', o.wide);
-  if (aDirectorView()) {
+    + (!restricted && rec && rec.id ? '<button class="hr-btn warn" data-del>Удалить</button>' : '') + '</div></div>', o.wide);
+  if (!editable) {
     m.querySelectorAll('input, select, textarea').forEach(function(field) { field.disabled = true; });
     m.querySelectorAll('button:not(.hr-x), [data-fkind], label:has([data-fup])').forEach(function(control) { control.hidden = true; });
     return m;
   }
-  if (o.files) aWireFiles(m, o.files, function() { return rec && rec.id; });
-  if (o.wire) o.wire(m, rec);
+  if (files) aWireFiles(m, files, function() { return rec && rec.id; });
+  if (!restricted && o.wire) o.wire(m, rec);
   const sv = m.querySelector('[data-save]');
   sv.addEventListener('click', async function() {
+    if (!aWorkCurrent() || (aDirectorView() && !aDirectorCanWrite(o.coll, action))) return;
     let vals = hRead(m, o.spec);
     if (typeof vals === 'string') { hToast(vals); return; }
     if (o.prepare) { vals = o.prepare(vals, rec); if (typeof vals === 'string') { hToast(vals); return; } }
@@ -526,6 +569,7 @@ function aEdit(o) {
   });
   const del = m.querySelector('[data-del]');
   if (del) del.addEventListener('click', async function() {
+    if (!aWorkCurrent() || aDirectorView()) return;
     if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Точно удалить?'; return; }
     try { await ctx.api.resource(o.coll).destroy({ filterByTk: rec.id }); m.remove(); await aReload(); hToast('Удалено'); }
     catch (e) { hToast('Не удалось удалить'); }
@@ -628,6 +672,7 @@ async function aStart() {
   try {
     ah.me = await aMe();
     aRoot().classList.toggle('aho-director-view', aDirectorView());
+    await aInitDirectorWork();
     await aPoaInit();
     await aLoad();
     const sc = A_OWN_URL && location.search.match(/[?&]sec=(\w+)/), op = A_OWN_URL && location.search.match(/[?&]open=(\w+):(\d+)/);
@@ -746,6 +791,7 @@ function aOpenRoutine(r) {
     prepare: function(v, rec) { if (!v.next_on) v.next_on = aNext(v, rec && rec.last_done_on ? rec.last_done_on : hIso(new Date(Date.now() - 86400000))); return v; } });
 }
 async function aDone(id) {
+  if (!aWorkCurrent() || (aDirectorView() && !aDirectorCanWrite('crm_aho_routines','update'))) return;
   const r = aFind(ah.d.routines, id); if (!r) return;
   const t = hToday();
   try { await ctx.api.resource('crm_aho_routines').update({ filterByTk: r.id, values: { last_done_on: t, next_on: aNext(r, t > hD(r.next_on || t) ? t : r.next_on) } }); await aReload(); hToast('Отмечено. Следующий раз — ' + hDate(aFind(ah.d.routines, id).next_on)); }
@@ -1483,6 +1529,7 @@ aRoot().addEventListener('focusout', function(e) { if (e.target.getAttribute && 
 
 // ---------- события ----------
 aRoot().addEventListener('click', function(e) {
+  if (!aWorkCurrent()) return;
   const c = function(s) { return e.target.closest ? e.target.closest(s) : null; };
   if (c('[data-att-jump]')) { e.preventDefault(); const target = aRoot().querySelector('#aho-attention'); if (target) target.scrollIntoView(); return; }
   if (c('a[href], a[data-ahfile]') && !c('[data-act]')) return;
@@ -1492,7 +1539,10 @@ aRoot().addEventListener('click', function(e) {
   if (a) {
     e.stopPropagation();
     const id = Number(act.getAttribute('data-id'));
-    if (aDirectorView() && (/^new/.test(a) || ['done','subpaid','atthide','attmark'].includes(a))) return;
+    if (aDirectorView() && (/^new/.test(a) || ['done','subpaid','atthide','attmark'].includes(a))) {
+      const grant = A_DIRECTOR_BUTTONS[a];
+      if (!grant || !aDirectorCanWrite.apply(null, grant)) return;
+    }
     if (a === 'done') return aDone(id);
     if (a === 'ahoxlsx') { try { aExportXlsx(); } catch (err) { console.error(err); } return; }
     if (a === 'subpaid') return aSubPaid(id);
@@ -1538,6 +1588,7 @@ aRoot().addEventListener('click', function(e) {
   }
 });
 aRoot().addEventListener('change', function(e) {
+  if (!aWorkCurrent()) return;
   const f = e.target.getAttribute('data-f');
   if (f === 'poaLe') { ah.poaLe = e.target.value; return aRenderPoa(); }
   if (f === 'fireObj') { ah.fireObj = e.target.value; return aRenderFire(); }

@@ -174,7 +174,7 @@ function exportJournal() {
 }
 
 function edit(item = {}) {
-  if (!canEdit) return;
+  if (!canEdit || !crmPdfScopeMatches(itReportScope, crmPdfScope())) return;
   error.textContent = '';
   editor.innerHTML = `<form class="it-card">
     <h3>${item.id ? 'Редактирование работы' : 'Новая работа'}</h3>
@@ -196,6 +196,7 @@ function edit(item = {}) {
   form.elements.title.focus();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!canEdit || !crmPdfScopeMatches(itReportScope, crmPdfScope())) return;
     const values = {};
     for (const key of ['title', 'kind', 'status', 'work_on', 'affected', 'summary']) {
       values[key] = form.elements[key].value.trim();
@@ -243,7 +244,7 @@ async function start() {
   const response = await ctx.api.request({ url: 'auth:check' });
   const user = response.data.data;
   const roles = role && role !== '__union__' ? [role] : (user.roles || []).map((r) => r.name);
-  canEdit = user.crmReadOnly !== true && roles.some((name) => ['admin','root','it_staff'].includes(name));
+  canEdit = user.crmReadOnly !== true && roles.some((name) => ['admin','root','it_staff','company_director'].includes(name));
   add.hidden = !canEdit;
   await load();
 }

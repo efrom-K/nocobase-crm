@@ -13,6 +13,9 @@ async function setup({protectedWord=false}={}){const pg=new PGlite(), ctx={state
  update:async({filterByTk:id,values,transaction:t})=>t.query('UPDATE crm_aho_poa SET '+(values.number?'number':'status')+'=$1 WHERE id=$2',[values.number||values.status,id])})};
  if(protectedWord){
   await pg.exec(`CREATE TABLE crm_hr_private(employee_id int,passport text);INSERT INTO crm_hr_private VALUES (8,'QA-PASSPORT-ONLY-WORD'),(9,'QA-OTHER-NO-DISCLOSURE');
+  CREATE TABLE roles(name text,strategy jsonb);CREATE TABLE "rolesUsers"("roleName" text,"userId" int);CREATE TABLE "dataSourcesRoles"("dataSourceKey" text,"roleName" text,strategy jsonb);
+  INSERT INTO roles VALUES('hr','{"actions":["view","create","update","destroy"]}');
+  INSERT INTO "rolesUsers" VALUES('hr',5);INSERT INTO "dataSourcesRoles" VALUES('main','hr','{"actions":["view","create","update","destroy"]}');
   CREATE TABLE "dataSourcesRolesResources"(id int,"dataSourceKey" text,"roleName" text,name text,"usingActionsConfig" boolean);
   CREATE TABLE "dataSourcesRolesResourcesActions"("rolesResourceId" int,name text,"scopeId" int,fields jsonb);
   INSERT INTO "dataSourcesRolesResources" VALUES(1,'main','aho','crm_employees',true);INSERT INTO "dataSourcesRolesResourcesActions" VALUES(1,'view',null,'["id"]')`);

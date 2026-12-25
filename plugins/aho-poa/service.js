@@ -27,17 +27,28 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  const approvals=catalog({sql,key,layouts});
  const fixed=(layouts||[]).map(Direct.derive).filter(Boolean);
  const forms=async()=>fixed.length?fixed:[...templates,...await published(sql)];
+ const hrAssigned=async(uid,tx)=>(await sql("SELECT 1 FROM roles r JOIN \"rolesUsers\" ru ON ru.\"roleName\"=r.name WHERE r.name='hr' AND ru.\"userId\"=$1 LIMIT 1",[uid],tx)).length>0;
  const guard=async ctx=>{
   const uid=ctx.state?.currentUser?.id;if(!uid)throw new Problem(401,'Войдите в CRM');
-  if(!D.supports(ctx.state.currentRoles))throw new Problem(403,'Недостаточно прав');
+  if(!D.supports(ctx.state.currentRoles)||(!unified&&!ctx.state.currentRoles.some(r=>['root','admin','aho'].includes(r))))throw new Problem(403,'Недостаточно прав');
+  if(ctx.state.currentRoles.includes('hr')&&!ctx.state.currentRoles.some(r=>['root','admin','aho'].includes(r))&&!await hrAssigned(uid))throw new Problem(403,'Недостаточно действующих прав');
   if((await sql('SELECT 1 FROM crm_readonly_users WHERE user_id=$1',[uid])).length)throw new Problem(403,'Доступ только для просмотра');
   return D.id(uid);
  };
  const rosterAllowed=async tx=>(await sql(`SELECT 1 FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=r.id WHERE r."dataSourceKey"='main' AND r."roleName"='aho' AND r.name='crm_employees' AND r."usingActionsConfig" AND a.name='view' AND a."scopeId" IS NULL AND (a.fields IS NULL OR a.fields::jsonb ? 'id')`,[],tx)).length>0;
+ // HR already has a global roster VIEW strategy. Verify its live membership
+ // and both strategy sources; a new resource-level field/scope override fails
+ // closed rather than treating a global strategy as an override of the native ACL.
+ const hrRosterAllowed=async(ctx,tx)=>(await sql(`SELECT 1 FROM roles r JOIN "rolesUsers" ru ON ru."roleName"=r.name
+  JOIN "dataSourcesRoles" ds ON ds."roleName"=r.name AND ds."dataSourceKey"='main'
+  WHERE r.name='hr' AND ru."userId"=$1 AND coalesce(r.strategy::jsonb->'actions','[]'::jsonb) ? 'view'
+   AND coalesce(ds.strategy::jsonb->'actions','[]'::jsonb) ? 'view'
+   AND NOT EXISTS (SELECT 1 FROM "dataSourcesRolesResources" z WHERE z."dataSourceKey"='main' AND z."roleName"='hr' AND z.name IN ('crm_employees','crm_hr_private') AND z."usingActionsConfig" IS TRUE)
+  LIMIT 1`,[D.id(ctx.state.currentUser.id)],tx)).length>0;
  // Admin permission is local to this module and still subject to the ordinary
  // guard (authenticated active role, not a read-only user). No HR resource ACL
- // is widened. AHO retains its explicit view grant on the roster.
- const canUseRosterPassport=async(ctx,tx)=>ctx.state.currentRoles?.includes('admin')||!!(ctx.state.currentRoles?.includes('aho')&&await rosterAllowed(tx));
+ // is widened. AHO retains its explicit roster view; HR uses its existing verified global VIEW.
+ const canUseRosterPassport=async(ctx,tx)=>ctx.state.currentRoles?.includes('admin')||!!(ctx.state.currentRoles?.includes('aho')&&await rosterAllowed(tx))||!!(unified&&ctx.state.currentRoles?.includes('hr')&&await hrRosterAllowed(ctx,tx));
  const roster=async(ctx,employeeId)=>{
   await guard(ctx);
   if(!await canUseRosterPassport(ctx))throw new Problem(403,'Недостаточно прав на справочник доверенностей');
@@ -83,7 +94,7 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,missingEmployeeData:true,canSign:ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)),canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,canSign:ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)),layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,missingEmployeeData:true,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)),canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)),layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
  const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
@@ -145,7 +156,7 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  };
  const sign=async(ctx,v)=>{
   const uid=await guard(ctx);
-  if(!ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)))throw new Problem(403,'Недостаточно прав для отметки подписи');
+  if(!ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)))throw new Problem(403,'Недостаточно прав для отметки подписи');
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['id','confirmed'].includes(k))||v.confirmed!==true)throw new Problem(422,'Подтвердите фактическое подписание бумажного документа');
   const rid=D.id(v.id);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   return db.sequelize.transaction(async tx=>{

@@ -213,3 +213,34 @@ test('signature migration upgrades the actual previous registry guard without al
  await pg.exec(migration);assert.deepEqual((await pg.query('select * from crm_aho_poa order by id')).rows,historic);assert.deepEqual(await svc.attachment(ctx,a.id),before);
  assert.equal((await svc.sign(ctx,{id:a.id,confirmed:true})).status,'active');assert.deepEqual(await svc.attachment(ctx,a.id),before);
 });
+
+test('HR uses current own global roster strategy; scoped/readonly/unassigned and other owner denied',async t=>{
+ const {pg,svc,base}=await make(t),hr={state:{currentUser:{id:5},currentRoles:['hr']}},stranger={state:{currentUser:{id:6},currentRoles:['hr']}},other={state:{currentUser:{id:5},currentRoles:['company_director']}};
+ await pg.exec('ALTER TABLE crm_hr_private ADD COLUMN reg_address text');
+ assert.equal((await svc.info(hr)).canUseRosterPassport,true);assert.equal((await svc.info(hr)).canSign,true);
+ assert.deepEqual(await svc.requirements(hr,8),{id:8,passportMissing:false,addressMissing:true});
+ const roster=await svc.roster(hr);assert.doesNotMatch(JSON.stringify(roster),/QA-PASSPORT|QA-OTHER-NO-DISCLOSURE/);
+ const rec=await svc.issue(hr,base(10,2098)),initial=await svc.attachment(hr,rec.id);
+ const xml=await (await JSZip.loadAsync(Buffer.from(initial.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-PASSPORT-ONLY-WORD/);assert.doesNotMatch(xml,/QA-OTHER-NO-DISCLOSURE/);
+ await assert.rejects(svc.info(stranger),{status:403});await assert.rejects(svc.info(other),{status:403});
+ await pg.exec('INSERT INTO "rolesUsers" VALUES (\'hr\',6)');
+ await assert.rejects(svc.attachment(stranger,rec.id),{status:404});await assert.rejects(svc.sign(stranger,{id:rec.id,confirmed:true}),{status:404});await assert.rejects(svc.revoke(stranger,rec.id),{status:404});
+ await pg.exec('INSERT INTO crm_readonly_users VALUES(5)');
+ await assert.rejects(svc.info(hr),{status:403});await assert.rejects(svc.sign(hr,{id:rec.id,confirmed:true}),{status:403});await assert.rejects(svc.revoke(hr,rec.id),{status:403});
+ await pg.exec('DELETE FROM crm_readonly_users WHERE user_id=5');
+ // Even though the AHO grant is still present, active HR alone cannot borrow it.
+ for(const resource of ['crm_employees','crm_hr_private']){
+  await pg.query('INSERT INTO "dataSourcesRolesResources" VALUES(2,\'main\',\'hr\',$1,true)',[resource]);
+  await pg.exec('INSERT INTO "dataSourcesRolesResourcesActions" VALUES(2,\'view\',2,\'["id"]\')');
+  assert.equal((await svc.info(hr)).canUseRosterPassport,false);await assert.rejects(svc.roster(hr),{status:403});await assert.rejects(svc.requirements(hr,8),{status:403});await assert.rejects(svc.issue(hr,base()),{status:403});await assert.rejects(svc.attachment(hr,rec.id),{status:403});await assert.rejects(svc.sign(hr,{id:rec.id,confirmed:true}),{status:403});
+  await pg.exec('DELETE FROM "dataSourcesRolesResourcesActions" WHERE "rolesResourceId"=2; DELETE FROM "dataSourcesRolesResources" WHERE id=2');
+ }
+ await pg.exec('UPDATE "dataSourcesRoles" SET strategy=\'{"actions":["create"]}\' WHERE "roleName"=\'hr\'');
+ assert.equal((await svc.info(hr)).canUseRosterPassport,false);await assert.rejects(svc.issue(hr,base()),{status:403});
+ await pg.exec('UPDATE "dataSourcesRoles" SET strategy=\'{"actions":["view"]}\' WHERE "roleName"=\'hr\'');
+ const marked=await svc.sign(hr,{id:rec.id,confirmed:true});assert.equal(marked.status,'future');assert.deepEqual(await svc.attachment(hr,rec.id),initial);
+ await svc.revoke(hr,rec.id);await assert.rejects(svc.attachment(hr,rec.id),{status:409});
+ await pg.exec('DELETE FROM "rolesUsers" WHERE "userId"=5');
+ await assert.rejects(svc.info(hr),{status:403});await assert.rejects(svc.issue(hr,base()),{status:403});
+});

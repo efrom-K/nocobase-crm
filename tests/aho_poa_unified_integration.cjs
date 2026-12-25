@@ -12,7 +12,7 @@ async function make(t){
 }
 test('per-issuer/year serial, no overwrite of historical records, >99, idempotent retry, rollback and identity',async t=>{
  const {ctx,pg,svc,info,base}=await make(t);
- assert.deepEqual(info.templates.find(x=>x.entityId===10).scopeChoices.map(c=>c.id),['goods','mail','representation','other']);
+ assert.deepEqual(info.templates.find(x=>x.entityId===10).scopeChoices.map(c=>c.id),['goods','mail','representation','representationExtended','other']);
  // The historic entry predates this release; new reservation must not renumber it.
  await pg.exec("INSERT INTO crm_aho_poa(number) VALUES('М/26/99'),('СТАРЫЙ № 1')");
  const a=base(),b=base(5),c=base(10,2027);const [one,retry]=await Promise.all([svc.issue(ctx,a),svc.issue(ctx,a)]);
@@ -99,4 +99,30 @@ test('a managing legal entity is an explicit, independently evidenced signing ch
  assert.ok(xml.includes('Статьи 40, 42')&&xml.includes(manager.inn)&&xml.includes(manager.ogrn));
  assert.ok(!xml.includes('Бывший Директор')&&!xml.includes('ОБРАЗЕЦ')&&!xml.includes('договор управления №'));
  assert.deepEqual(await s.attachment(ctx,x.id),file);assert.equal((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n,1);
+});
+
+test('explicit multiple scope selection, canonical retry, selective Word, expanded draft and exact reprint',async t=>{
+ const {ctx,pg,svc,base}=await make(t);
+ const {scopeId,...v}=base(), goods={id:'goods',target:'Поставщик Демо',subject:'Заказ Т-1'},mail={id:'mail'},extended={id:'representationExtended',target:'Организация Демо',subject:'Учебный вопрос'};
+ for(const patch of [{scopes:[]},{scopes:[mail,mail]},{scopes:[{id:'unknown'}]},{scopeId:'mail',scopes:[mail]},{scopes:[{id:'goods',target:'x'}]},{scopes:[{...mail,target:'x'}]},{scopes:[{id:'other'}]},{scopes:[mail,{id:'mailSource'}]},{scopes:[{id:'representation',target:'x',subject:'y'},extended]}])await assert.rejects(svc.issue(ctx,{...v,...patch}),{status:422});
+ assert.equal(Number((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n),0);
+ const m=await svc.issue(ctx,{...v,scopes:[mail,goods]});assert.equal(m.number,'М/26/01');assert.equal(m.status,'awaiting_signature');
+ assert.deepEqual(await svc.issue(ctx,{...v,scopes:[goods,mail]}),m);
+ await assert.rejects(svc.issue(ctx,{...v,scopes:[mail]}),{status:409});
+ const file=await svc.attachment(ctx,m.id), xml=await (await JSZip.loadAsync(Buffer.from(file.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/Поставщик Демо/);assert.match(xml,/письменную корреспонденцию/);assert.doesNotMatch(xml,/вести переговоры/);
+ assert.equal((await pg.query('select purpose from crm_aho_poa')).rows[0].purpose,'Получение товара; Получение корреспонденции');
+ const newer={...v,requestId:crypto.randomUUID(),scopes:[goods,mail,extended]},n=await svc.issue(ctx,newer);
+ assert.equal(n.status,'draft_incomplete');assert.equal(n.number,'М/26/02');
+ const second=await svc.attachment(ctx,n.id),sx=await (await JSZip.loadAsync(Buffer.from(second.base64,'base64'))).file('word/document.xml').async('text');
+ const foot=await (await JSZip.loadAsync(Buffer.from(second.base64,'base64'))).file('word/footer1.xml').async('text');assert.match(foot,/М\/26\/02/);assert.match(foot,/ЧЕРНОВИК/);assert.match(sx,/ЧЕРНОВИК/);assert.match(sx,/вести переговоры без принятия обязательств/);assert.match(sx,/представительство в суде или передоверие/);assert.match(sx,/Поставщик Демо/);assert.match(sx,/письменную корреспонденцию/);
+ assert.deepEqual(await svc.attachment(ctx,n.id),second);assert.deepEqual(await svc.attachment(ctx,m.id),file);
+ const meta=JSON.stringify(await svc.document(ctx,n.id));assert.doesNotMatch(meta,/QA-PASSPORT|Учебный вопрос|Поставщик Демо/);
+});
+
+test('source-attested powers stay exclusive and preserve all special constraints',()=>{
+ const f={public:{scopeChoices:[{id:'goods',exclusive:true},{id:'mail'}]},grants:{goods:{text:'Учебный текст',sourceRef:'QA-only',termMonths:1,addressRequired:true,redelegation:'Учебное условие'}}};
+ const display={issued:'2026-12-24T11:00',start:'2026-12-24T11:00',end:'2027-01-24T11:00'};
+ assert.throws(()=>U.grant(f,{display,scopes:[{id:'goods'},{id:'mail'}]}),{status:422});
+ const g=U.grant(f,{display,scopes:[{id:'goods'}]});assert.equal(g.addressRequired,true);assert.equal(g.termMonths,1);assert.equal(g.redelegation,'Учебное условие');
 });

@@ -39,7 +39,7 @@ function aPoaChip(p){const status=aPoaStatus(p),caption={expired:'Истекла
   return '<span class="hr-chip '+(status==='expired'?'red':status==='future'?'orange':'grey')+'">'+caption[status]+(status==='expired'?' '+hEsc(hDate(p.valid_until)):'')+'</span>';
  }
  const stamp=p.poa_ends_at?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_ends_at))+' МСК':hDate(p.valid_until);
- const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется дополнение':status==='expired'?'Истекла':'Ожидает подписи';
+ const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется проверка':status==='expired'?'Истекла':'Ожидает подписи';
  return '<span class="hr-chip '+(status==='revoked'?'grey':cal==='expired'?'red':'orange')+'">'+label+'</span><br><small class="hr-hint">'+(cal==='expired'?'Срок истёк · ':cal==='future'?'Срок ещё не начался · ':'До ')+hEsc(stamp)+'</small>';}
 // Document previews are no longer part of the ordinary issue workflow.
 async function aPoaDownload(id,number){
@@ -49,7 +49,7 @@ async function aPoaDownload(id,number){
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Доверенность-'+String(number||id).replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 async function aPoaOpenGenerated(p){aPoaStyle();if(!p.poa_can_print)return hToast('Word доступен сотруднику, сформировавшему доверенность');
- const revoked=p.status==='revoked',m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+ (revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется дополнение до подписи.':'Ожидает подписи уполномоченного лица.')+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div></div>');
+ const revoked=p.status==='revoked',m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+ (revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':'Ожидает подписи уполномоченного лица.')+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div></div>');
  const word=m.querySelector('[data-word]');word.onclick=async()=>{word.disabled=true;try{await aPoaDownload(p.id,p.number);}catch{hToast('Не удалось скачать Word');}finally{word.disabled=false;}};
  const revoke=m.querySelector('[data-revoke]');if(revoke)revoke.onclick=()=>{revoke.textContent='Подтвердить отметку об отзыве';revoke.onclick=async()=>{revoke.disabled=true;try{await poaApi('revoke',{id:p.id});m.remove();await aReload();hToast('Отзыв отмечен в реестре');}catch{hToast('Не удалось отметить отзыв');revoke.disabled=false;}};};}
 function aPoaStyle(){
@@ -120,8 +120,12 @@ async function aPoaWizard(){
  // The form dates are Moscow wall-clock values; using UTC arithmetic avoids browser-timezone/DST interference.
  function monthEnd(start){const d=new Date(start+'Z');if(!Number.isFinite(+d))return '';const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last));return d.toISOString().slice(0,16);}
  const scopeChoice=()=>t?.scopeChoices?.find(c=>c.id===scopeId);
+ const multiScope=()=>!!t?.multiScope, scopeItems=new Map();
+ const chosen=()=>multiScope()?(t?.scopeChoices||[]).filter(c=>scopeItems.get(c.id)?.check.checked):[scopeChoice()].filter(Boolean);
+ const selectedPayload=()=>chosen().map(c=>{const r=scopeItems.get(c.id);return {id:c.id,...(c.requiresTarget?{target:r.target.value.trim()}:{}),...(c.requiresSubject?{subject:r.subject.value.trim()}:{}),...(c.id==='other'?{text:r.text.value.trim()}:{})};});
+ const reviewScope=()=>chosen().some(c=>c.reviewRequired)||(chosen().length>1&&chosen().some(c=>c.id==='other'));
  const customScope=()=>t?.unified&&scopeChoice()&&(scopeChoice().id==='other'||!scopeChoice().available);
- const strictMonth=()=>Number(scopeChoice()?.termMonths||t?.termMonths)===1;
+ const strictMonth=()=>Number(chosen().find(c=>c.termMonths)?.termMonths||t?.termMonths)===1;
  const mismatch=()=>strictMonth()&&(fields.issued.value!==fields.start.value||fields.end.value!==monthEnd(fields.start.value));
  const updatePeriod=()=>{periods.querySelector('[data-period]').textContent=fields.end.value?'До '+fields.end.value.slice(0,10).split('-').reverse().join('.')+', '+fields.end.value.slice(11,16)+' МСК':'';for(const btn of periods.querySelectorAll('button')){const active=btn.dataset.preset===String(period);btn.disabled=!!t?.unified&&strictMonth()&&btn.dataset.preset!=='month';btn.classList.toggle('pri',active);btn.setAttribute('aria-pressed',String(active));}};
  function setPeriod(value,alignIssued=false){period=value;if(value==='month'&&alignIssued)fields.issued.value=fields.start.value;const from=Date.parse(fields.start.value+'Z');if(Number.isFinite(from)){fields.end.value=value==='month'?monthEnd(fields.start.value):new Date(from+value*86400000).toISOString().slice(0,16);}updatePeriod();}
@@ -130,13 +134,14 @@ async function aPoaWizard(){
  setPeriod(7);fields.start.oninput=()=>{if(period)setPeriod(period);status();};fields.end.oninput=()=>{period=strictMonth()&&!mismatch()?'month':0;updatePeriod();status();};fields.issued.oninput=fields.name.oninput=fields.position.oninput=()=>status();
  function status(){const unified=!!t?.unified,manualPass=unified&&manual&&t?.passport;
  holders.name.hidden=!manual;holders.position.hidden=!manual||!t?.position;
- holders.manualPassport.hidden=!manualPass;holders.phone.hidden=holders.scope.hidden=!unified;holders.scopeText.hidden=!customScope();holders.scopeTarget.hidden=!scopeChoice()?.requiresTarget;holders.scopeSubject.hidden=!scopeChoice()?.requiresSubject;scopeHint.textContent=scopeChoice()?.description||'';
- const needsScope=unified&&(!scopeChoice()||customScope()&&!fields.scopeText.value.trim()||scopeChoice()?.requiresTarget&&!fields.scopeTarget.value.trim()||scopeChoice()?.requiresSubject&&!fields.scopeSubject.value.trim()),needsPass=manualPass&&!fields.manualPassport.value.trim(),needsPhone=unified&&!fields.phone.value.trim(),issuerMissing=unified&&Array.isArray(t.needs)&&t.needs.length>0;
+ holders.manualPassport.hidden=!manualPass;holders.phone.hidden=holders.scope.hidden=!unified;holders.scopeText.hidden=multiScope()||!customScope();holders.scopeTarget.hidden=multiScope()||!scopeChoice()?.requiresTarget;holders.scopeSubject.hidden=multiScope()||!scopeChoice()?.requiresSubject;scopeHint.textContent=multiScope()?'Выберите одно или несколько полномочий. Почту по прежнему бланку оформляют отдельно.':scopeChoice()?.description||'';
+ if(multiScope()){const ids=chosen().map(c=>c.id),exclusive=chosen().some(c=>c.exclusive);for(const [id,r] of scopeItems){r.check.disabled=!r.check.checked&&((t.scopeChoices.find(c=>c.id===id)?.exclusive&&ids.length>0)||exclusive||(id==='representation'&&ids.includes('representationExtended'))||(id==='representationExtended'&&ids.includes('representation')));r.details.hidden=!r.check.checked;}}
+ const needsScope=unified&&(multiScope()?(!chosen().length||selectedPayload().some(c=>Object.values(c).some(v=>!v))):(!scopeChoice()||customScope()&&!fields.scopeText.value.trim()||scopeChoice()?.requiresTarget&&!fields.scopeTarget.value.trim()||scopeChoice()?.requiresSubject&&!fields.scopeSubject.value.trim())),needsPass=manualPass&&!fields.manualPassport.value.trim(),needsPhone=unified&&!fields.phone.value.trim(),issuerMissing=unified&&Array.isArray(t.needs)&&t.needs.length>0;
  save.disabled=busy||!entityId||!t||!options.ready||(!employeeId&&(!manual||!fields.name.value.trim()))||needsScope||needsPass||needsPhone||issuerMissing||(unified&&(phonePending||mismatch()));
  if(uncertain)return;
  if(issuerMissing){msg.textContent='В карточке компании не хватает реквизитов: '+t.needs.join(', ')+'.';return;}
  if(unified&&mismatch()){msg.textContent='Для выбранных полномочий установлен срок в один календарный месяц с даты выдачи.';return;}
- msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!options.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
+ msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!options.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':reviewScope()?'Word будет скачан и внесён в реестр как черновик для проверки юристом до подписи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
  fields.phone.oninput=()=>{phoneRevision++;phonePending=false;status();};fields.scopeTarget.oninput=fields.scopeSubject.oninput=fields.scopeText.oninput=fields.manualPassport.oninput=status;
  async function fill(id){
   const revision=++phoneRevision;manual=id==='manual';employeeId=manual?'':id;fields.name.value='';fields.position.value='';fields.manualPassport.value='';fields.phone.value='';
@@ -146,7 +151,25 @@ async function aPoaWizard(){
   }catch{/* Existing ACL denial or absent record: use a manually entered contact. */}
   finally{if(revision===phoneRevision){phonePending=false;status();}}
  }
- function scopes(){scopeId='';fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';const choices=t?.scopeChoices||[];poaPicker(fields.scope,choices.map(c=>[c.id,c.title]),'',id=>{scopeId=id;fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';if(strictMonth())defaultTerm();else if(period==='month')defaultTerm();else {periods.querySelector('[data-preset="month"]').hidden=true;updatePeriod();}status();},'Полномочия');}
+ function scopes(){
+ scopeId='';fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';scopeItems.clear();const choices=t?.scopeChoices||[];
+ const changed=()=>{if(strictMonth())defaultTerm();else if(period==='month')defaultTerm();else {periods.querySelector('[data-preset="month"]').hidden=true;updatePeriod();}status();};
+ if(!multiScope()){fields.scope.className='poa-picker';poaPicker(fields.scope,choices.map(c=>[c.id,c.title]),'',id=>{scopeId=id;fields.scopeText.value=fields.scopeTarget.value=fields.scopeSubject.value='';changed();},'Полномочия');return;}
+ fields.scope.className='';fields.scope.replaceChildren();fields.scope.setAttribute('role','group');fields.scope.setAttribute('aria-label','Полномочия');
+ for(const c of choices){
+  const card=document.createElement('div');card.className='hr-f';card.style.cssText='padding:10px 12px;border:1px solid var(--border,#d9d9d9);border-radius:8px;margin-bottom:8px';
+  const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:8px';const check=document.createElement('input');check.type='checkbox';check.name='scope-'+c.id;check.style.cssText='width:16px;flex-shrink:0;height:16px';label.append(check,document.createTextNode(c.title));card.append(label);
+  const caption=document.createElement('small');caption.className='hr-hint';caption.textContent=c.description;card.append(caption);
+  const details=document.createElement('div');details.hidden=true;details.style.cssText='padding-top:8px';const r={check,details};
+  function scopedField(k,title,max,area=false){const wrapper=document.createElement('div');wrapper.className='hr-f';const label=document.createElement('label');label.textContent=title;const i=document.createElement(area?'textarea':'input');i.id='poa-'+token+'-'+c.id+'-'+k;i.name=c.id+'-'+k;i.maxLength=max;i.autocomplete='off';label.htmlFor=i.id;i.oninput=status;wrapper.append(label,i);details.append(wrapper);r[k]=i;}
+  if(c.requiresTarget)scopedField('target',c.id==='goods'?'Поставщик':'Организации / адресаты',240);
+  if(c.requiresSubject)scopedField('subject',c.id==='goods'?'Поставка / заказ':'Вопросы / документы',350);
+  if(c.id==='other')scopedField('text','Точная формулировка полномочий',3000,true);
+  check.onchange=()=>{if(!check.checked)for(const k of ['target','subject','text'])if(r[k])r[k].value='';changed();};
+  card.append(details);fields.scope.append(card);scopeItems.set(c.id,r);
+ }
+ }
+
  function templates(){const ts=(options.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);status();}
  const emps=directory.map(e=>[String(e.id),e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')]);
  poaPicker(fields.person,[...emps,['manual','Нет в справочнике · ввести вручную']],manual?'manual':'',fill,'Кому выдать',rosterAllowed);
@@ -158,10 +181,10 @@ async function aPoaWizard(){
  if(!formCurrent()){save.disabled=true;msg.textContent='Роль изменилась. Откройте форму заново.';return;}
  const e=directory.find(x=>String(x.id)===String(employeeId)),v={requestId:token,entityId,employeeId,kind:e?.employment_type||(manual&&t.unified?'external':'staff'),templateKey:t.key,templateVersion:t.version,issued:fields.issued.value,start:fields.start.value,end:fields.end.value};
  if(manual){v.name=fields.name.value.trim();if(t.position)v.position=fields.position.value.trim();}
- if(t.unified){v.scopeId=scopeId;if(customScope())v.scopeText=fields.scopeText.value.trim();if(scopeChoice()?.requiresTarget)v.scopeTarget=fields.scopeTarget.value.trim();if(scopeChoice()?.requiresSubject)v.scopeSubject=fields.scopeSubject.value.trim();if(fields.phone.value.trim())v.phone=fields.phone.value.trim();if(manual&&t.passport)v.manualPassport=fields.manualPassport.value.trim();}
+ if(t.unified){if(multiScope())v.scopes=selectedPayload();else{v.scopeId=scopeId;if(customScope())v.scopeText=fields.scopeText.value.trim();if(scopeChoice()?.requiresTarget)v.scopeTarget=fields.scopeTarget.value.trim();if(scopeChoice()?.requiresSubject)v.scopeSubject=fields.scopeSubject.value.trim();}if(fields.phone.value.trim())v.phone=fields.phone.value.trim();if(manual&&t.passport)v.manualPassport=fields.manualPassport.value.trim();}
  if(!v.issued||!v.start||!v.end||v.start<v.issued||v.end<=v.start){msg.textContent='Проверьте даты: окончание должно быть позже начала.';details.open=true;return;}
  busy=true;form.inert=true;save.disabled=true;m.querySelector('.hr-x').disabled=true;msg.textContent='Формируем Word…';
- try{const out=await poaApi('issue',v);m.remove();ah.tab='poa';ah.poaStatus='';ah.poaLe='';try{await aPoaDownload(out.id,out.number);hToast(out.status==='draft_incomplete'?'Черновик Word скачан. Проверьте незаполненные реквизиты до подписи.':'Word скачан. Запись внесена в реестр.');}catch{hToast('Запись сохранена. Повторите скачивание Word из реестра.');}await aReload();}
+ try{const out=await poaApi('issue',v);m.remove();ah.tab='poa';ah.poaStatus='';ah.poaLe='';try{await aPoaDownload(out.id,out.number);hToast(out.status==='draft_incomplete'?'Черновик Word скачан. Проверьте указанные основания до подписи.':'Word скачан. Запись внесена в реестр.');}catch{hToast('Запись сохранена. Повторите скачивание Word из реестра.');}await aReload();}
  catch(e){uncertain=!e.response;msg.textContent=uncertain?'Ответ не получен. Нажмите повторно в этом окне, чтобы проверить тот же запрос.':({403:'Недостаточно прав для оформления. Проверьте доступ к справочнику сотрудников.',409:'Данные или бланк изменились. Откройте форму заново.',422:'Проверьте реквизиты, контакт, полномочия и сроки. Если данные компании или сотрудника отсутствуют, заполните карточку.',429:'Слишком много попыток. Повторите позднее.',503:'Формирование Word временно недоступно.'}[e.response?.status]||'Не удалось сформировать Word. Проверьте данные и повторите.');}
  finally{busy=false;form.inert=uncertain;m.querySelector('.hr-x').disabled=false;save.disabled=false;}
  };

@@ -65,7 +65,9 @@ jobs:
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
       - name: Director HR workspace (synthetic browser)
-        run: CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_browser.py
+        run: |
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_parity_browser.py
       - name: Director dashboard data availability (synthetic browser)
         run: |
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/ceo_dashboard_browser.py

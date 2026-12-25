@@ -42,7 +42,7 @@ function render(t,p,company,number){
  scope:t.scope,basis:t.basis,redelegation:t.redelegation,place:t.place,representative:p.name,position:p.position,passport:p.passport,regaddress:p.regaddress||'[Адрес регистрации не отображается]',signer:t.signerSource==='verifiedCompanyDirector'?company.director:t.signer,...p.display};
  return {title:t.title,number,lines:t.lines.map(line=>line.replace(/\{\{([a-z]+)\}\}/g,(_,k)=>text(values[k],k,['scope','basis','redelegation'].includes(k)?5000:600)))};
 }
-function supports(roles){return Array.isArray(roles)&&roles.some(r=>['root','admin','aho'].includes(r));}
+function supports(roles){return Array.isArray(roles)&&roles.some(r=>['root','admin','aho','hr'].includes(r));}
 function state(r,now=Date.now()){
  if(['revoked','draft_incomplete','awaiting_signature'].includes(r.status))return r.status;if(r.ends_at && +new Date(r.ends_at)<=now)return 'expired';
  if(r.starts_at && +new Date(r.starts_at)>now)return 'future';return 'active';

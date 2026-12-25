@@ -28,11 +28,28 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  const fixed=(layouts||[]).map(Direct.derive).filter(Boolean);
  const forms=async()=>fixed.length?fixed:[...templates,...await published(sql)];
  const hrAssigned=async(uid,tx)=>(await sql("SELECT 1 FROM roles r JOIN \"rolesUsers\" ru ON ru.\"roleName\"=r.name WHERE r.name='hr' AND ru.\"userId\"=$1 LIMIT 1",[uid],tx)).length>0;
+ // Director has only explicit resource grants. Never rely on HR's global
+ // fallback or AHO's grant when this role is selected, and fail closed for
+ // absent/duplicate/scoped or field-restricted view actions.
+ const directorRosterAllowed=async(ctx,tx)=>(await sql(`SELECT 1 FROM roles r
+  JOIN "rolesUsers" ru ON ru."roleName"=r.name
+  JOIN "dataSourcesRoles" ds ON ds."roleName"=r.name AND ds."dataSourceKey"='main'
+  WHERE r.name='company_director' AND ru."userId"=$1
+   AND coalesce(r.strategy::jsonb->'actions','[]'::jsonb)='[]'::jsonb
+   AND coalesce(ds.strategy::jsonb->'actions','[]'::jsonb)='[]'::jsonb
+   AND (SELECT count(*)=2 AND count(DISTINCT rr.name)=2 AND bool_and(rr."usingActionsConfig" IS TRUE AND a."scopeId" IS NULL AND
+       CASE rr.name WHEN 'crm_employees' THEN a.fields::jsonb @> '["id","full_name","first_name","last_name","position","employment_type","status","phone"]'::jsonb
+       WHEN 'crm_hr_private' THEN a.fields::jsonb @> '["employee_id","passport","reg_address"]'::jsonb ELSE false END IS TRUE)
+     FROM "dataSourcesRolesResources" rr JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=rr.id
+     WHERE rr."dataSourceKey"='main' AND rr."roleName"=r.name AND rr.name IN ('crm_employees','crm_hr_private') AND a.name='view')
+  LIMIT 1`,[D.id(ctx.state.currentUser.id)],tx)).length>0;
+ const directorOnly=ctx=>ctx.state.currentRoles?.includes('company_director')&&!ctx.state.currentRoles.some(r=>['root','admin','aho','hr'].includes(r));
  const guard=async ctx=>{
   const uid=ctx.state?.currentUser?.id;if(!uid)throw new Problem(401,'Войдите в CRM');
   if(!D.supports(ctx.state.currentRoles)||(!unified&&!ctx.state.currentRoles.some(r=>['root','admin','aho'].includes(r))))throw new Problem(403,'Недостаточно прав');
   if(ctx.state.currentRoles.includes('hr')&&!ctx.state.currentRoles.some(r=>['root','admin','aho'].includes(r))&&!await hrAssigned(uid))throw new Problem(403,'Недостаточно действующих прав');
   if((await sql('SELECT 1 FROM crm_readonly_users WHERE user_id=$1',[uid])).length)throw new Problem(403,'Доступ только для просмотра');
+  if(directorOnly(ctx)&&(!unified||ctx.state.currentRoles.some(r=>['crm_readonly','company_director_readonly'].includes(r))||!await directorRosterAllowed(ctx)))throw new Problem(403,'Недостаточно действующих прав руководителя для оформления доверенностей');
   return D.id(uid);
  };
  const rosterAllowed=async tx=>(await sql(`SELECT 1 FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON a."rolesResourceId"=r.id WHERE r."dataSourceKey"='main' AND r."roleName"='aho' AND r.name='crm_employees' AND r."usingActionsConfig" AND a.name='view' AND a."scopeId" IS NULL AND (a.fields IS NULL OR a.fields::jsonb ? 'id')`,[],tx)).length>0;
@@ -48,7 +65,7 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  // Admin permission is local to this module and still subject to the ordinary
  // guard (authenticated active role, not a read-only user). No HR resource ACL
  // is widened. AHO retains its explicit roster view; HR uses its existing verified global VIEW.
- const canUseRosterPassport=async(ctx,tx)=>ctx.state.currentRoles?.includes('admin')||!!(ctx.state.currentRoles?.includes('aho')&&await rosterAllowed(tx))||!!(unified&&ctx.state.currentRoles?.includes('hr')&&await hrRosterAllowed(ctx,tx));
+ const canUseRosterPassport=async(ctx,tx)=>ctx.state.currentRoles?.includes('admin')||!!(ctx.state.currentRoles?.includes('aho')&&await rosterAllowed(tx))||!!(unified&&ctx.state.currentRoles?.includes('hr')&&await hrRosterAllowed(ctx,tx))||!!(unified&&ctx.state.currentRoles?.includes('company_director')&&await directorRosterAllowed(ctx,tx));
  const roster=async(ctx,employeeId)=>{
   await guard(ctx);
   if(!await canUseRosterPassport(ctx))throw new Problem(403,'Недостаточно прав на справочник доверенностей');
@@ -94,8 +111,8 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,missingEmployeeData:true,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)),canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)),layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
- const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
+ const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,missingEmployeeData:true,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr','company_director'].includes(r)),canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,canSign:ctx.state.currentRoles.some(r=>['admin','aho','hr','company_director'].includes(r)),layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const preview=async(ctx,v)=>{await guard(ctx);if(directorOnly(ctx))throw new Problem(403,'Недоступно для этой роли');const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
   const b=attempts.get(uid)||{until:now+ttl,n:0};attempts.set(uid,b);if(++b.n>20)throw new Problem(429,'Слишком много попыток. Повторите позднее');};
@@ -156,7 +173,7 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  };
  const sign=async(ctx,v)=>{
   const uid=await guard(ctx);
-  if(!ctx.state.currentRoles.some(r=>['admin','aho','hr'].includes(r)))throw new Problem(403,'Недостаточно прав для отметки подписи');
+  if(!ctx.state.currentRoles.some(r=>['admin','aho','hr','company_director'].includes(r)))throw new Problem(403,'Недостаточно прав для отметки подписи');
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['id','confirmed'].includes(k))||v.confirmed!==true)throw new Problem(422,'Подтвердите фактическое подписание бумажного документа');
   const rid=D.id(v.id);if(!key)throw new Problem(503,'Хранилище документов не настроено');
   return db.sequelize.transaction(async tx=>{
@@ -189,6 +206,6 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
    return {id:rid,status:'revoked'};
   });
  };
- return {info,roster,requirements:async(ctx,id)=>{if(!unified)throw new Problem(404,'Функция недоступна');return unified.requirements(ctx,id);},preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>{const uid=await guard(ctx);if(fixed.length)throw new Problem(403,'Выдача использует встроенный каталог бланков');return approvals.approve(ctx,uid,v);},document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),sign,revoke};
+ return {info,roster,requirements:async(ctx,id)=>{if(!unified)throw new Problem(404,'Функция недоступна');return unified.requirements(ctx,id);},preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(directorOnly(ctx))throw new Problem(403,'Недоступно для этой роли');if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>{const uid=await guard(ctx);if(directorOnly(ctx))throw new Problem(403,'Недоступно для этой роли');if(fixed.length)throw new Problem(403,'Выдача использует встроенный каталог бланков');return approvals.approve(ctx,uid,v);},document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),sign,revoke};
 }
 module.exports={service,config};

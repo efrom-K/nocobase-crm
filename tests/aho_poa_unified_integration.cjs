@@ -244,3 +244,35 @@ test('HR uses current own global roster strategy; scoped/readonly/unassigned and
  await pg.exec('DELETE FROM "rolesUsers" WHERE "userId"=5');
  await assert.rejects(svc.info(hr),{status:403});await assert.rejects(svc.issue(hr,base()),{status:403});
 });
+
+test('company director uses only current explicit unscoped personnel grants, owner-only Word and signature, read-only director denied',async t=>{
+ const {ctx,pg,svc,base}=await make(t),n=Date.now(),date=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN IF NOT EXISTS reg_address text; UPDATE crm_hr_private SET reg_address='QA-ADDRESS-ONLY-WORD' WHERE employee_id=8");
+ await pg.exec("INSERT INTO roles VALUES('company_director','{\"actions\":[]}'); INSERT INTO \"rolesUsers\" VALUES('company_director',41),('company_director',42),('company_director',43); INSERT INTO \"dataSourcesRoles\" VALUES('main','company_director','{\"actions\":[]}'); INSERT INTO \"dataSourcesRolesResources\" VALUES(2,'main','company_director','crm_employees',true),(3,'main','company_director','crm_hr_private',true); INSERT INTO \"dataSourcesRolesResourcesActions\" VALUES(2,'view',null,'[\"id\",\"full_name\",\"first_name\",\"last_name\",\"position\",\"employment_type\",\"status\",\"phone\"]'),(3,'view',null,'[\"employee_id\",\"passport\",\"reg_address\"]'); INSERT INTO crm_readonly_users VALUES(42)");
+ const who=(id,role='company_director')=>({state:{currentUser:{id},currentRoles:[role]}}),director=who(41),readonly=who(42),other=who(43),unassigned=who(44),ordinary=who(41,'object_manager');
+ const req={...base(),issued:date(n-day),start:date(n-day),end:date(n+day)},manual={...req,requestId:crypto.randomUUID(),employeeId:'',name:'Демо Внешний',position:'Тест',manualPassport:'QA-MANUAL'};
+ for(const c of [readonly,unassigned,ordinary]){await assert.rejects(svc.info(c),{status:403});await assert.rejects(svc.roster(c),{status:403});await assert.rejects(svc.requirements(c,8),{status:403});await assert.rejects(svc.issue(c,req),{status:403});}
+ for(const action of ['draft','approve','preview'])await assert.rejects(svc[action](director,{}),{status:403});
+ assert.equal((await svc.info(director)).canIssue,true);assert.equal((await svc.info(director)).canSign,true);assert.equal((await svc.info(director)).canUseRosterPassport,true);
+ const roster=await svc.roster(director);assert.doesNotMatch(JSON.stringify(roster),/QA-PASSPORT|QA-ADDRESS|QA-OTHER-NO-DISCLOSURE/);
+ for(const row of roster.rows)assert.deepEqual(Object.keys(row).sort(),['employment_type','full_name','id','position']);
+ assert.deepEqual(await svc.requirements(director,8),{id:8,passportMissing:false,addressMissing:false});
+ const a=await svc.issue(director,req),original=await svc.attachment(director,a.id),xml=await (await JSZip.loadAsync(Buffer.from(original.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-PASSPORT-ONLY-WORD/);assert.doesNotMatch(xml,/QA-OTHER-NO-DISCLOSURE|QA-ADDRESS-ONLY-WORD/);
+ assert.doesNotMatch(JSON.stringify(await svc.document(director,a.id)),/QA-PASSPORT|QA-ADDRESS/);
+ await assert.rejects(svc.attachment(other,a.id),{status:404});await assert.rejects(svc.sign(other,{id:a.id,confirmed:true}),{status:404});await assert.rejects(svc.revoke(other,a.id),{status:404});
+ await assert.rejects(svc.sign(readonly,{id:a.id,confirmed:true}),{status:403});await assert.rejects(svc.revoke(readonly,a.id),{status:403});
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2 WHERE "rolesResourceId"=2');
+ await assert.rejects(svc.info(director),{status:403});await assert.rejects(svc.issue(director,manual),{status:403});await assert.rejects(svc.attachment(director,a.id),{status:403});await assert.rejects(svc.sign(director,{id:a.id,confirmed:true}),{status:403});
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=NULL WHERE "rolesResourceId"=2; UPDATE "dataSourcesRolesResourcesActions" SET fields=\'["employee_id","passport"]\' WHERE "rolesResourceId"=3');
+ await assert.rejects(svc.info(director),{status:403});await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET fields=\'["employee_id","passport","reg_address"]\' WHERE "rolesResourceId"=3');
+ await pg.exec('INSERT INTO "dataSourcesRolesResourcesActions" VALUES(3,\'view\',null,\'["employee_id","passport","reg_address"]\')');
+ await assert.rejects(svc.info(director),{status:403});
+ await pg.exec('DELETE FROM "dataSourcesRolesResourcesActions" WHERE "rolesResourceId"=3; INSERT INTO "dataSourcesRolesResourcesActions" VALUES(3,\'view\',null,\'["employee_id","passport","reg_address"]\')');
+ const signed=await svc.sign(director,{id:a.id,confirmed:true});assert.equal(signed.status,'active');assert.deepEqual(await svc.attachment(director,a.id),original);
+ await svc.revoke(director,a.id);await assert.rejects(svc.attachment(director,a.id),{status:409});
+ const b=await svc.issue(director,manual);assert.equal(b.status,'awaiting_signature');
+ await pg.exec('DELETE FROM "rolesUsers" WHERE "roleName"=\'company_director\' AND "userId"=41');await assert.rejects(svc.info(director),{status:403});await assert.rejects(svc.revoke(director,b.id),{status:403});
+ // Existing department role remains intact.
+ assert.equal((await svc.info(ctx)).canIssue,true);
+});

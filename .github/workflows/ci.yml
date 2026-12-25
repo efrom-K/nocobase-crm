@@ -65,11 +65,20 @@ jobs:
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
       - name: Director HR workspace (synthetic browser)
-        run: CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_browser.py
+        run: |
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_parity_browser.py
       - name: Director dashboard data availability (synthetic browser)
         run: |
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/ceo_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/aho_skud_availability_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
+      - name: Director ordinary operating ACL (isolated temporary tables)
+        run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: CRM tab unread title (synthetic browser)
         run: CHROME_BIN="$(command -v google-chrome)" python3 tests/crm_tab_notice_browser.py
       - name: Mobile notification read-all (synthetic browser)

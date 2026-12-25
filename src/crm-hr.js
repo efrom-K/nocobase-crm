@@ -462,6 +462,7 @@ function hModal(html, wide) {
   return m;
 }
 async function hUpload(file) {
+  if (!hCanHrAttach()) throw new Error('Вложения доступны через HR');
   const boundary = '----hrBoundary' + Math.random().toString(16).slice(2);
   const head = '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' + file.name.replace(/"/g, '') + '"\r\nContent-Type: ' + (file.type || 'application/octet-stream') + '\r\n\r\n';
   const res = await fetch('/api/attachments:upload', { method: 'POST', headers: { Authorization: 'Bearer ' + hToken(), 'Content-Type': 'multipart/form-data; boundary=' + boundary },
@@ -479,12 +480,16 @@ function hRoleNames() {
   return (hr.me?.roles || []).map(function(r) { return r.name; });
 }
 function hHrEditor() {
-  return hRoleNames().some(function(role) { return ['admin', 'root', 'hr'].includes(role); });
+  return hRoleNames().some(function(role) { return ['admin', 'root', 'hr'].includes(role) || (role === 'company_director' && hr.directorHrEnabled === true); });
 }
 function hDirectorDashboard() {
   return HR_MODE === 'hr' && hRoleNames().includes('company_director') && !hHrEditor();
 }
-function hCan() { return HR_MODE === 'hr' && hHrEditor() && hHasHr(); }
+function hAccountReadOnly() { return hr.me?.crmReadOnly === true; }
+function hHrRead() { return HR_MODE === 'hr' && hHrEditor() && hHasHr(); }
+function hCan() { return hHrRead() && !hAccountReadOnly(); }
+function hCanHrAttach() { return hCan() && !hDirectorAccount(); }
+function hDirectorAccount() { return hRoleNames().includes('company_director') && !hRoleNames().some(r => ['admin','root','hr'].includes(r)); }
 function hEmp(id) { return hr.d.emps.find(function(e) { return e.id === Number(id); }) || null; }
 function hActive() { return hr.d.emps.filter(function(e) { return e.status !== 'fired'; }); }
 function hStaff() { return hActive().filter(function(e) { return (e.employment_type || 'staff') === 'staff'; }); }
@@ -576,7 +581,8 @@ function hSeniority(e) {
 
 async function hMe() {
   const res = await fetch('/api/auth:check', { headers: { Authorization: 'Bearer ' + hToken() } });
-  return ((await res.json()) || {}).data || null;
+  const body = (await res.json()) || {};
+  return body.data ? Object.assign({},body.data,{crmReadOnly:body.crmReadOnly === true || body.data.crmReadOnly === true}) : null;
 }
 // Director views never request private fields, attachments or write actions.
 const HR_DIRECTOR_FIELDS = Object.freeze({
@@ -622,7 +628,7 @@ async function hLoad() {
     L('crm_staff_positions', { sort: ['department', 'position'] }).catch(function() { return []; }),   // подбор и штат — только admin и hr
     L('crm_vacancies', { sort: ['-opened_on'] }).catch(function() { return []; }),
     L('crm_candidates', { sort: ['interview_on', 'interview_time'] }).catch(function() { return []; }),
-    L('users', { fields: ['id', 'username'] }).catch(function() { return []; }),
+    (hDirectorAccount() ? Promise.resolve([]) : L('users', { fields: ['id', 'username'] }).catch(function() { return []; })),
     L('crm_le_owners', { sort: ['legal_entity_id', '-share_pct'] }).catch(function() { return []; }),
     HR_MODE === 'hr' ? L('crm_sick_leaves', { sort: ['start_date'] }).catch(function() { return null; }) : null   // учредители — только admin и hr
   ]);
@@ -710,19 +716,20 @@ if (!window.__hrFileOpen) {
 }
 function hFileRow(f) {
   return '<div><span>' + hFileLink(f) + '</span><span class="hr-hint" style="margin:0;">' + hEsc(f.doc || '') + (f.createdAt ? ' · ' + hDate(f.createdAt) : '') + '</span>'
-    + (f.id ? '<button type="button" class="hr-fdel" data-fdel="' + f.id + '" title="Открепить">✕</button>' : '') + '</div>';
+    + (f.id && hCan() ? '<button type="button" class="hr-fdel" data-fdel="' + f.id + '" title="Открепить">✕</button>' : '') + '</div>';
 }
 async function hLoadFiles() { try { hr.d.files = hRows(await ctx.api.resource('crm_hr_files').list({ paginate: false, appends: ['file'], sort: ['-id'] })); } catch (e) { /* нет доступа */ } }
 // skip — виды документов, которые показываются отдельно (пункты личного дела)
 function hFilesBox(entity, id, skip) {
   const list = id ? hFilesOf(entity, id).filter(function(f) { return !skip || skip.indexOf(f.doc) === -1; }) : [];
   return '<div class="hr-files" data-files="' + entity + '"><div class="hr-files-h"><b>' + (skip ? 'Другие документы' : 'Документы') + '</b>'
-    + '<select data-fkind' + (entity === 'vac_schedule' ? ' aria-label="Отдел"' : '') + '>' + HR_DOC_KINDS[entity].map(function(k) { return '<option>' + hEsc(k) + '</option>'; }).join('') + '</select>'
-    + '<label class="hr-btn sm" style="cursor:pointer;">📎 Прикрепить<input type="file" multiple data-fup' + (entity === 'vac_schedule' ? ' accept=".pdf,application/pdf"' : '') + ' style="display:none;"></label></div>'
+    + (hCanHrAttach() ? '<select data-fkind' + (entity === 'vac_schedule' ? ' aria-label="Отдел"' : '') + '>' + HR_DOC_KINDS[entity].map(function(k) { return '<option>' + hEsc(k) + '</option>'; }).join('') + '</select>'
+    + '<label class="hr-btn sm" style="cursor:pointer;">📎 Прикрепить<input type="file" multiple data-fup' + (entity === 'vac_schedule' ? ' accept=".pdf,application/pdf"' : '') + ' style="display:none;"></label>' : '') + '</div>'
     + '<div class="hr-lines" data-flist>' + (list.length ? list.map(hFileRow).join('') : '<div class="hr-hint" style="margin:0;">Файлов нет' + (id ? '' : ' — прикреплённые сейчас сохранятся вместе с записью') + '</div>') + '</div></div>';
 }
 // загрузить файлы и привязать к записи; у новой записи — отложить до сохранения (m.__pending)
 async function hAttach(files, entity, id, doc, m) {
+  if (!hCanHrAttach()) { hToast('Загрузка вложений доступна через HR'); return 0; }
   let n = 0;
   for (const f of files) {
     try {
@@ -743,7 +750,7 @@ function hWireFiles(m, entity, getId, onChange) {
     const rows = (id ? hFilesOf(entity, id) : []).concat((m.__pending || []).filter(function(x) { return x.entity === entity; }));
     list.innerHTML = rows.length ? rows.map(hFileRow).join('') : '<div class="hr-hint" style="margin:0;">Файлов нет</div>';
   };
-  box.querySelector('[data-fup]').addEventListener('change', async function(ev) {
+  box.querySelector('[data-fup]')?.addEventListener('change', async function(ev) {
     const files = Array.prototype.slice.call(ev.target.files || []); ev.target.value = '';
     if (!files.length) return;
     const n = await hAttach(files, entity, getId(), box.querySelector('[data-fkind]').value, m);
@@ -759,6 +766,11 @@ function hWireFiles(m, entity, getId, onChange) {
 // окно создания/правки записи. o: { coll, rec, spec, title, extra(rec) → html, wire(m, rec), prepare(vals, m, rec) → vals | 'ошибка', after(saved) }
 function hEdit(o) {
   const rec = o.rec || null;
+  if (hAccountReadOnly()) {
+    if (!rec) return;
+    const m = hModal('<div class="hr-box-h"><div class="hr-box-t">' + hEsc(o.title) + '</div><button class="hr-x">✕</button></div><div class="hr-box-b">' + hForm(o.spec,rec) + '</div>',o.wide);
+    m.querySelectorAll('input,select,textarea').forEach(n => n.disabled = true); return m;
+  }
   const m = hModal('<div class="hr-box-h"><div class="hr-box-t">' + hEsc(o.title) + '</div><button class="hr-x">✕</button></div><div class="hr-box-b">'
     + hForm(o.spec, rec || o.preset) + (o.extra ? o.extra(rec) : '') + (o.files && hCan() ? hFilesBox(o.files, rec && rec.id) : '')
     + '<div class="hr-actions"><button class="hr-btn pri" data-save>Сохранить</button><button class="hr-btn hr-x">Отмена</button>'
@@ -1063,6 +1075,7 @@ function hBody() { return hRoot().querySelector('[data-hr-body]'); }
 async function hStart() {
   try {
     hr.me = await hMe();
+    if (hDirectorAccount()) hr.directorHrEnabled = await crmCanRequest('crm_hr_private','list');
     await hLoad();
     if (hDirectorDashboard()) {
       hr.dirTab = 'home';
@@ -1121,14 +1134,14 @@ function hRender() {
   let head;
   if (HR_MODE === 'staff') {   // общий раздел: три вкладки
     const t = [['staff', 'Список', '<b>' + hActive().length + '</b>'], ['org', 'Структура', ''], ['vac', 'Отпуска', '']];
-    head = '<div class="hr-head"><h2 class="hr-title">Сотрудники</h2>' + crmSettingsGear('Компания') + '' + (hHasHr() ? '<a class="hr-btn" href="' + HR_DASH_PAGE + '" style="margin-left:auto;">Дашборд HR →</a>' : '') + '</div>'
+    head = '<div class="hr-head"><h2 class="hr-title">Сотрудники</h2>' + (hDirectorAccount() ? '' : crmSettingsGear('Компания')) + '' + (hHasHr() ? '<a class="hr-btn" href="' + HR_DASH_PAGE + '" style="margin-left:auto;">Дашборд HR →</a>' : '') + '</div>'
       + '<div class="hr-tabs" role="group" aria-label="Разделы справочника">' + t.map(function(x) { return '<button class="hr-tab' + (hr.tab === x[0] ? ' on' : '') + '" data-tab="' + x[0] + '">' + x[1] + x[2] + '</button>'; }).join('') + '</div>';
     hr.staffView = hr.tab === 'org' ? 'org' : 'list';
   } else {                     // дашборд HR: без вкладок, раздел открывается с главного экрана
     head = hr.tab === 'home'
-      ? '<div class="hr-head"><h2 class="hr-title">Кадры</h2>' + crmSettingsGear('HR') + '<button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button>' + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button></div>'
+      ? '<div class="hr-head"><h2 class="hr-title">Кадры</h2>' + (hDirectorAccount() ? '' : crmSettingsGear('HR')) + '<button type="button" class="hr-btn" data-hr-pdf>Скачать PDF</button>' + (hCan() ? '<button class="hr-btn" data-act="hrxlsx">⬇ Выгрузить в Excel</button><button class="hr-btn" data-act="hrxlsxle">⬇ Excel по юрлицам</button>' : '') + (hCan() ? '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button>' : '') + '</div>'
       : '<div class="hr-head"><button class="hr-btn" data-tab="home" aria-label="Назад к разделу Кадры">← Кадры</button><div class="hr-title">' + HR_SECTIONS[hr.tab] + '</div>'
-        + (hr.tab === 'staff' ? '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button>' : '') + '</div>';
+        + (hr.tab === 'staff' && hCan() ? '<button class="hr-new" data-act="newemp"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Сотрудник</button>' : '') + '</div>';
   }
   hRoot().innerHTML = head + '<div data-hr-body></div>';
   ({ home: hRenderHome, staff: hRenderStaff, org: hRenderStaff, vac: hRenderVac, sick: function() { hRenderVacCalendar(hBody(), true); }, safety: hRenderSafety, mil: hRenderMil, docs: hRenderDocs, hire: hRenderHire, own: hRenderOwn })[hr.tab]();
@@ -1156,6 +1169,7 @@ function hOnChange(e) {
   if (f === 'mxLe') { hr.mxLe = e.target.value; hRenderSafety(); }
   if (f === 'hireVac') { hr.hireVac = e.target.value; hRenderHire(); }
   if (e.target.getAttribute('data-act') === 'ohist') { hr.ownHist = e.target.checked; hRenderOwn(); return; }
+  if (hAccountReadOnly()) return;
   const au = e.target.getAttribute('data-act-up');
   if (au) {   // загруженный акт = акт подписан
     const p = au.split('|'), files = Array.prototype.slice.call(e.target.files || []); e.target.value = '';
@@ -1641,10 +1655,11 @@ function hOnClick(e) {
   if (c('a[href^="tel:"], a[href^="mailto:"], a[target], a[data-hrfile], a.hr-cb')) return;
   if (c('[data-att-jump]')) { e.preventDefault(); const target = hRoot().querySelector('#hr-attention'); if (target) target.scrollIntoView(); return; }
   const vacView = c('[data-vac-view]');
-  if (vacView && hCan()) { hr.vacView = vacView.getAttribute('data-vac-view'); hRenderVac(); return; }
+  if (vacView && hHrRead()) { hr.vacView = vacView.getAttribute('data-vac-view'); hRenderVac(); return; }
   const tab = c('[data-tab]');
   if (tab) { hr.tab = tab.getAttribute('data-tab'); hr.only = null; hRender(); try { window.scrollTo(0, 0); } catch (err) { /* песочница */ } return; }
   const act = c('[data-act]'), a = act && act.getAttribute('data-act');
+  if (hAccountReadOnly() && a && !['unonly','sv','year','hv','ov','ohist','sickxlsx','hrxlsx','hrxlsxle'].includes(a)) return;
   if (a === 'newemp') return hOpenNewEmp();
   if (a === 'hrxlsx') { try { hrExportXlsx(); } catch (err) { console.error(err); } return; }
   if (a === 'hrxlsxle') return hOpenExport();
@@ -1680,7 +1695,7 @@ function hOnClick(e) {
   const vb = c('[data-vac]');
   if (vb) { e.stopPropagation(); return hOpenVac(hr.d.vacs.find(function(v) { return v.id === Number(vb.getAttribute('data-vac')); })); }
   const tr = c('[data-track]');
-  if (tr) {   // клик по пустому месту шкалы — новый отпуск с этой даты
+  if (tr && hCan()) {   // клик по пустому месту шкалы — новый отпуск с этой даты
     const r = tr.getBoundingClientRect(), y = hr.year, diy = hDays(y + '-01-01', (y + 1) + '-01-01');
     const s = new Date(y, 0, 1 + Math.floor((e.clientX - r.left) / r.width * diy));
     if (hr.tab === 'sick') return hOpenSick(null, { employee_id: Number(tr.getAttribute('data-track')), start_date: hIso(s), end_date: hIso(s) });
@@ -1838,9 +1853,9 @@ function hActsCard() {
     + self.map(function(e) {
         const a = e.acts || {}, c = function(m) {
           const fs = hFilesOf('act', e.id, m);
-          return '<td class="n" style="white-space:nowrap;"><label style="cursor:pointer;"><input type="checkbox" data-act-m="' + e.id + '|' + m + '"' + (a[m] ? ' checked' : '') + '>' + (a[m] && hDate(a[m]) ? ' <span class="hr-hint">' + hDate(a[m]).slice(0, 5) + '</span>' : '') + '</label>'
+          return '<td class="n" style="white-space:nowrap;"><label style="cursor:pointer;"><input type="checkbox" data-act-m="' + e.id + '|' + m + '"' + (a[m] ? ' checked' : '') + (!hCan() ? ' disabled' : '') + '>' + (a[m] && hDate(a[m]) ? ' <span class="hr-hint">' + hDate(a[m]).slice(0, 5) + '</span>' : '') + '</label>'
             + fs.map(function(f) { return ' ' + hFileA(f.file || {}, '📄', (f.file || {}).title); }).join('')
-            + ' <label class="hr-btn sm" style="cursor:pointer;padding:0 6px;" title="Загрузить подписанный акт">📎<input type="file" data-act-up="' + e.id + '|' + m + '" style="display:none;"></label></td>';
+            + (hCanHrAttach() ? ' <label class="hr-btn sm" style="cursor:pointer;padding:0 6px;" title="Загрузить подписанный акт">📎<input type="file" data-act-up="' + e.id + '|' + m + '" style="display:none;"></label>' : '') + '</td>';
         };
         return '<tr><td><a data-emp="' + e.id + '" style="cursor:pointer;">' + hEsc(e.full_name) + '</a>' + (e.object_name ? '<div class="hr-hint">' + hEsc(e.object_name) + '</div>' : '') + '</td>' + c(pm) + c(cm) + '</tr>';
       }).join('') + '</tbody></table></div>';
@@ -2219,14 +2234,15 @@ function hFileDocsView(e, p, list) {
   return '<div class="hr-lines">' + list.map(function(k) {
       const fs = hFilesOf('emp', e.id, k), ok = have.indexOf(k) !== -1 || fs.length;
       return '<div><span><span class="' + (ok ? 'hr-ok' : 'hr-none') + '" style="display:inline-block;width:18px;">' + (ok ? '✓' : '○') + '</span>' + hEsc(k) + '</span>'
-        + '<span class="hr-fcell">' + fs.map(function(f) { return hFileLink(f) + '<button type="button" class="hr-fdel" data-fdel-emp="' + f.id + '" title="Открепить">✕</button>'; }).join(' ')
-        + '<label class="hr-btn sm" style="cursor:pointer;" title="Загрузить скан">📎<input type="file" multiple data-fdoc="' + hEsc(k) + '" style="display:none;"></label></span></div>';
+        + '<span class="hr-fcell">' + fs.map(function(f) { return hFileLink(f) + (hCan() ? '<button type="button" class="hr-fdel" data-fdel-emp="' + f.id + '" title="Открепить">✕</button>' : ''); }).join(' ')
+        + (hCanHrAttach() ? '<label class="hr-btn sm" style="cursor:pointer;" title="Загрузить скан">📎<input type="file" multiple data-fdoc="' + hEsc(k) + '" style="display:none;"></label>' : '') + '</span></div>';
     }).join('') + '</div><div class="hr-hint" style="margin-top:6px;">' + list.filter(function(k) { return have.indexOf(k) !== -1 || hFilesOf('emp', e.id, k).length; }).length + ' из ' + list.length
     + ' · отметка без файла — «Изменить», файл — 📎 у пункта</div>' + hFilesBox('emp', e.id, list);
 }
 
 // Кадровый перевод: только HR/admin в дашборде «Кадры». Сервер повторно проверяет права и версию карточки.
-function hTransferCan() { return hCan() && hRoleNames().some(r => ['hr','admin'].includes(r)); }
+function hTransferView() { return HR_MODE === 'hr' && hHasHr() && hRoleNames().some(r => ['hr','admin'].includes(r) || (r === 'company_director' && hr.directorHrEnabled)); }
+function hTransferCan() { return hCan() && hTransferView(); }
 async function hTransferApi(action,id,values) {
   const r=await ctx.api.request({url:'crmHrTransfer:'+action,method:values?'POST':'GET',params:values?undefined:{filterByTk:id},data:values,skipNotify:true});
   return r.data?.data ?? r.data;
@@ -2287,7 +2303,7 @@ function hTransferModal(card,id,opts){
 async function hTransferWire(card,box,id){
   const area=box.querySelector('[data-transfer-section]');if(!area)return;
   const role=ctx.api.auth?.role,token=hToken();
-  const valid=()=>area.isConnected&&role===ctx.api.auth?.role&&token===hToken()&&hTransferCan();
+  const valid=()=>area.isConnected&&role===ctx.api.auth?.role&&token===hToken()&&hTransferView();
   const history=area.querySelector('[data-transfer-history]'),target=area.querySelector('[data-transfer-list]');
   let loading=false,loaded=false;
   const show=async()=>{
@@ -2298,7 +2314,7 @@ async function hTransferWire(card,box,id){
     catch{if(valid())target.textContent='Не удалось загрузить историю. Закройте и откройте её повторно.';}finally{loading=false;}
   };
   history.onclick=()=>{target.hidden=!target.hidden;show();};if(card.__transferHistoryOpen){target.hidden=false;show();}
-  if(card.__edit)return;
+  if(card.__edit || !hTransferCan())return;
   const action=document.createElement('button');action.type='button';action.className='hr-btn sm';action.textContent='Перевести на новую должность';action.setAttribute('data-transfer-open','');action.disabled=true;
   const h=box.querySelector('[data-sec="main"] .hr-sec-t');if(!h)return;h.insertBefore(action,h.querySelector('button')||null);
   const hint=document.createElement('div');hint.className='hr-hint';hint.style.marginTop='6px';h.parentElement.append(hint);
@@ -2319,7 +2335,7 @@ function hOpenEmp(id) {
   hRenderEmp(m, id);
 }
 function hRenderEmp(m, id) {
-  const e = hEmp(id), can = hCan(), p = hPriv(id) || {}, box = m.querySelector('[data-hr-emp]'), t = hToday(), y = new Date().getFullYear();
+  const e = hEmp(id), can = hCan(), canView = HR_MODE === 'hr' && hHrEditor() && hHasHr(), p = hPriv(id) || {}, box = m.querySelector('[data-hr-emp]'), t = hToday(), y = new Date().getFullYear();
   const staff = (e.employment_type || 'staff') === 'staff', ed = m.__edit;
   const fileList = e.employment_type === 'self' ? HR_FILE_DOCS_SELF : staff ? HR_FILE_DOCS : ['Договор с внештатным сотрудником', 'Копия паспорта', 'СНИЛС и ИНН', 'Согласие на обработку персональных данных'];
   const H_FILE = [['file_docs', 'Есть в личном деле', 'multi', fileList]];
@@ -2419,23 +2435,23 @@ function hRenderEmp(m, id) {
       })()
     + '</div><button class="hr-x">✕</button></div>'
     + '<div class="hr-box-b"><div class="hr-secs">'
-    + (document.documentElement.classList.contains('crm-admin') ? '<div class="hr-sec full" style="padding:0;border:none;">' + crmAccountBox(e, e.user_id ? (hr.d.users || []).find(function(x) { return x.id === Number(e.user_id); }) : null) + '</div>' : '')
+    + (!hDirectorAccount() && document.documentElement.classList.contains('crm-admin') ? '<div class="hr-sec full" style="padding:0;border:none;">' + crmAccountBox(e, e.user_id ? (hr.d.users || []).find(function(x) { return x.id === Number(e.user_id); }) : null) + '</div>' : '')
     + (HR_MODE !== 'hr' && hHasHr() ? '<div class="hr-sec full" style="background:#e9edf5;border-color:#dde5f3;">Кадровые данные (отпуска, охрана труда, воинский учёт, личное дело) — <a href="' + HR_DASH_PAGE + '?open=emp:' + e.id + '" style="color:#1c2d58;">открыть в дашборде HR →</a></div>' : '')
     + sec('main', HR_MODE === 'hr' ? 'Основное' : 'Контакты и работа', H_MAIN, e, false, mainView)
     + sec('vac', 'Отпуска', null, null, false, vacView)
     + (sick ? sec('sick', 'Больничные', null, null, false, sickView) : '')
-    + (can ? sec('mot', 'Мотивация', H_MOT, p, false, motView) : '')
-    + (can ? sec('wp', 'Рабочий профиль <span class="hr-lock">🔒 видят HR и администратор</span>', H_WP, p, true, wpView) : '')
+    + (canView ? sec('mot', 'Мотивация', H_MOT, p, false, motView) : '')
+    + (canView ? sec('wp', 'Рабочий профиль <span class="hr-lock">🔒 доступно уполномоченным ролям</span>', H_WP, p, true, wpView) : '')
     + (HR_MODE === 'hr' ? sec('ot', 'Охрана труда и СОУТ', null, null, false, otView) : '')
-    + (can ? sec('mil', 'Воинский учёт', H_MIL, p, false, milView) : '')
-    + (can ? sec('pers', 'Личные данные <span class="hr-lock">🔒 видят HR и администратор</span>', H_PERSONAL, p) : '')
-    + (can ? sec('file', 'Личное дело', H_FILE, p, true, hFileDocsView(e, p, fileList)) : '')
+    + (canView ? sec('mil', 'Воинский учёт', H_MIL, p, false, milView) : '')
+    + (canView ? sec('pers', 'Личные данные <span class="hr-lock">🔒 доступно уполномоченным ролям</span>', H_PERSONAL, p) : '')
+    + (canView ? sec('file', 'Личное дело', H_FILE, p, true, hFileDocsView(e, p, fileList)) : '')
     + (HR_MODE === 'hr' ? sec('lna', 'Ознакомление с документами', null, null, false, lnaView) + sec('ev', 'Мероприятия', null, null, false, evView) : '')
     + (HR_MODE === 'hr' && ownView ? sec('own', 'Учредитель юрлиц', null, null, false, ownView) : '')
     + sec('tasks', 'Задачи', null, null, true, taskView)
-    + (hTransferCan() ? hTransferSection() : '')
+    + (hTransferView() ? hTransferSection() : '')
     + '</div></div>';
-  if(hTransferCan()) hTransferWire(m,box,id);
+  if(hTransferView()) hTransferWire(m,box,id);
   // события карточки
   const back = function() { if (document.body.contains(m)) hRenderEmp(m, id); };
   const ns = box.querySelector('[data-newsick]');
@@ -2565,7 +2581,7 @@ function hOpenVac(v, preset, after) {
 }
 function hRenderVac() {
   const box = hBody();
-  if (!hCan()) { hRenderVacCalendar(box); return; }
+  if (!hHrRead()) { hRenderVacCalendar(box); return; }
   box.innerHTML = '<div class="hr-tabs" role="group" aria-label="Разделы справочника">' + [['calendar', 'Календарь'], ['files', 'PDF по отделам']].map(function(v) {
     return '<button type="button" class="hr-tab' + (hr.vacView === v[0] ? ' on' : '') + '" data-vac-view="' + v[0] + '">' + v[1] + '</button>';
   }).join('') + '</div><div data-vac-body></div>';
@@ -2606,11 +2622,11 @@ function hWireSickFiles(m, record) {
     const rows = hRows(await files.list({ paginate: false, filter: { sick_leave_id: record.id }, fields: ['id', 'name'] }));
     list.innerHTML = rows.map(function(f) {
       return '<div><button type="button" class="hr-btn sm" data-sick-download="' + f.id + '">' + hEsc(f.name) + '</button>'
-        + '<button type="button" class="hr-fdel" data-sick-remove="' + f.id + '" aria-label="Удалить вложение">✕</button></div>';
+        + (hCan() ? '<button type="button" class="hr-fdel" data-sick-remove="' + f.id + '" aria-label="Удалить вложение">✕</button>' : '') + '</div>';
     }).join('') || '<div class="hr-hint">Файлов нет</div>';
   };
   load().catch(function() { list.textContent = 'Не удалось загрузить список файлов'; });
-  input.addEventListener('change', async function() {
+  input?.addEventListener('change', async function() {
     const selected = Array.from(input.files || []);
     input.value = ''; input.disabled = true;
     try {
@@ -2647,7 +2663,13 @@ function hWireSickFiles(m, record) {
   });
 }
 function hOpenSick(v, preset, after) {
-  if (!hCan() || !hr.d.sick) return;
+  if (!hHrRead() || !hr.d.sick) return;
+  if (!hCan()) {
+    if (!v) return;
+    const spec = [['employee_id','Сотрудник','select',hEmpOpts],['leave_type','Вид больничного','select',HR_SICK_TYPES],['start_date','С','date'],['end_date','По','date'],['document_no','Номер больничного','text'],['note','Заметки','textarea']];
+    const m = hModal('<div class="hr-box-h"><div class="hr-box-t">Больничный</div><button class="hr-x">✕</button></div><div class="hr-box-b">' + hForm(spec,v) + '<div class="hr-files"><b>Вложения</b><div class="hr-lines" data-sick-files></div></div></div>');
+    m.querySelectorAll('input,select,textarea').forEach(n => n.disabled = true); hWireSickFiles(m,v); return;
+  }
   hEdit({ coll: 'crm_sick_leaves', rec: v, preset: preset, title: v ? 'Больничный: ' + ((hEmp(v.employee_id) || {}).full_name || '') : 'Новый больничный',
     spec: [['employee_id', 'Сотрудник', 'select', hEmpOpts, 1], ['leave_type', 'Вид больничного', 'select', HR_SICK_TYPES, 1], ['start_date', 'С', 'date', null, 1], ['end_date', 'По (включительно)', 'date', null, 1],
       ['document_no', 'Номер больничного', 'text'], ['note', 'Заметки', 'textarea']],
@@ -2669,7 +2691,7 @@ function hSickXlsx() {
   }] });
 }
 function hRenderVacCalendar(box, sick) {
-  if (sick && (!hCan() || !hr.d.sick)) { box.innerHTML = '<div class="hr-empty">Больничные недоступны</div>'; return; }
+  if (sick && (!hHrRead() || !hr.d.sick)) { box.innerHTML = '<div class="hr-empty">Больничные недоступны</div>'; return; }
   const y = hr.year, diy = hDays(y + '-01-01', (y + 1) + '-01-01'), t = hToday(), can = hCan();
   const mw = HR_MONTHS.map(function(x, i) { return hDays(hIso(new Date(y, i, 1)), hIso(new Date(y, i + 1, 1))) / diy * 100; });
   const bg = mw.map(function(w, i) { return '<i style="width:' + w + '%;"' + (i % 2 ? ' class="odd"' : '') + '></i>'; }).join('');
@@ -2694,7 +2716,7 @@ function hRenderVacCalendar(box, sick) {
   }).join('');
   if (sick) {
     box.innerHTML = '<div class="hr-bar"><button class="hr-btn" data-act="year" data-d="-1">‹ ' + (y - 1) + '</button><b style="font-size:16px;">' + y + '</b><button class="hr-btn" data-act="year" data-d="1">' + (y + 1) + ' ›</button>'
-      + '<button class="hr-btn" data-act="sickxlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button class="hr-new" data-act="newsick">＋ Больничный</button></div>'
+      + (can ? '<button class="hr-btn" data-act="sickxlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button class="hr-new" data-act="newsick">＋ Больничный</button>' : '') + '</div>'
       + '<div class="hr-hint">Нажмите на шкалу, чтобы добавить больничный с выбранной даты, или на полоску, чтобы изменить запись.</div>'
       + '<div class="hr-card"><table class="hr-tl"><thead><tr><td class="nm"></td><td><div class="hr-months">' + HR_MONTHS.map(function(x, i) { return '<i style="width:' + mw[i] + '%;">' + x + '</i>'; }).join('') + '</div></td><td class="rest hr-hint">дней за год</td></tr></thead><tbody>'
       + (rows || '<tr><td colspan="3" class="hr-hint">Нет штатных сотрудников</td></tr>') + '</tbody></table></div>';
@@ -2894,12 +2916,12 @@ function hOpenLna(l) {
     extra: function() {
       const who = l ? hLnaFor(l) : hStaff();
       return '<div class="hr-actions" style="margin-top:12px;"><span class="hr-hint" style="margin:0;" data-fname>' + (l && l.file ? 'Файл: ' + hFileA(l.file, hEsc(l.file.title || l.file.filename || 'открыть')) : 'Файл не прикреплён') + '</span>'
-        + '<label class="hr-btn sm" style="cursor:pointer;">Прикрепить файл<input type="file" data-file style="display:none;"></label></div>'
+        + (hCanHrAttach() ? '<label class="hr-btn sm" style="cursor:pointer;">Прикрепить файл<input type="file" data-file style="display:none;"></label>' : '') + '</div>'
         + hPicker(who, function(e) { return ((l && l.acks) || {})[e.id] || false; }, true);
     },
     wire: function(m) {
       hWirePicker(m);
-      m.querySelector('[data-file]').addEventListener('change', async function(ev) {
+      m.querySelector('[data-file]')?.addEventListener('change', async function(ev) {
         const f = ev.target.files[0]; if (!f) return;
         m.querySelector('[data-fname]').textContent = 'Загружаю…';
         try { fileId = (await hUpload(f)).id; m.querySelector('[data-fname]').textContent = 'Файл: ' + f.name; } catch (err) { m.querySelector('[data-fname]').textContent = 'Не удалось загрузить файл'; }
@@ -2907,7 +2929,7 @@ function hOpenLna(l) {
     },
     prepare: function(v, m) {
       v.need_ack = v.need_ack !== '0';
-      v.file_id = fileId || null;
+      if (hCanHrAttach()) v.file_id = fileId || null;
       const old = (l && l.acks) || {}, acks = {};
       hPicked(m).forEach(function(id) { const d = m.querySelector('[data-pdate="' + id + '"]'); acks[id] = (d && d.value) || old[id] || hToday(); });
       v.acks = acks;

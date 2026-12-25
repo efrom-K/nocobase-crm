@@ -4,9 +4,9 @@ const fs = require('node:fs'), vm = require('node:vm');
 const src = fs.readFileSync('src/crm-hr.js', 'utf8');
 const uploads = [], links = [], notices = [];
 const panel = {}, body = { innerHTML: '', querySelector: () => panel };
-let allowed = false, calendar = 0, fileViews = 0;
+let allowed = false, attachmentsAllowed = true, calendar = 0, fileViews = 0;
 const c = vm.createContext({
-  hr: { year: 2027, vacView: 'files' }, hBody: () => body, hCan: () => allowed,
+  hr: { year: 2027, vacView: 'files' }, hBody: () => body, hCan: () => allowed, hHrRead: () => allowed, hCanHrAttach: () => allowed && attachmentsAllowed,
   hRenderVacCalendar: box => { assert.equal(box, body); calendar++; },
   hRenderVacPdfs: box => { assert.equal(box, panel); fileViews++; },
   hUpload: async f => { uploads.push(f.name); return { id: uploads.length }; },
@@ -38,5 +38,8 @@ const file = (name, data) => ({ name, slice: (a, b) => new Blob([data]).slice(a,
   // Other HR documents keep supporting their existing file formats.
   assert.equal(await c.hAttach([file('order.docx', 'docx')], 'vac', 42, 'Order', null), 1);
   assert.equal(links[2].record_id, 42);
+  attachmentsAllowed = false;
+  assert.equal(await c.hAttach([file('blocked.pdf','%PDF-1.7')], 'vac_schedule', 2027, 'Department', null), 0);
+  assert.equal(links.length,3); assert.equal(uploads.length,3);
   console.log('HR vacation PDFs: HR-only view, PDF validation, multiple uploads, year/department, other files passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });

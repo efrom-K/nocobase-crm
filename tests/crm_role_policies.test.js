@@ -99,7 +99,7 @@ test('read-only mode permits protected list but denies writes for ordinary role'
   const {handle} = await middleware('user-access', {readOnly: true});
   const roles = ['object_manager'];
   assert.equal((await action(handle, {roles, resourceName: 'rental_contracts'})).allowed, true);
-  for (const resourceName of ['rental_contracts', 'contract_objects', 'crm_employees', 'completed_contracts.files']) {
+  for (const resourceName of ['rental_contracts', 'contract_objects', 'crm_employees', 'crm_it_work', 'completed_contracts.files']) {
     await assert.rejects(action(handle, {roles, resourceName, actionName: 'update'}), {status: 403});
   }
 });

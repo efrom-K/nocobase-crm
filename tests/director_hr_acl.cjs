@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),test=require('node:test'),fs=require('node:fs'),path=require('node:path'),{PGlite}=require('@electric-sql/pglite');
+const migration=fs.readFileSync(path.join(__dirname,'../db/migrations/044_director_hr_parity.sql'),'utf8');
+const rows=[...migration.matchAll(/^ \('([^']+)', '([^']+)', '([^']*)'\)/gm)].map(m=>[m[1],m[2].split(' '),m[3].split(' ').filter(Boolean)]);
+const fixture=async()=>{
+ const pg=new PGlite();await pg.exec(`CREATE TABLE roles(name text PRIMARY KEY,strategy json,"allowConfigure" bool,"allowNewMenu" bool);
+ CREATE TABLE fields("collectionName" text,name text);
+ CREATE TABLE "dataSourcesRolesResources"(id bigint PRIMARY KEY,"createdAt" timestamp,"updatedAt" timestamp,"dataSourceKey" text,"roleName" text,name text,"usingActionsConfig" bool);
+ CREATE TABLE "dataSourcesRolesResourcesActions"(id bigint PRIMARY KEY,"createdAt" timestamp,"updatedAt" timestamp,"rolesResourceId" bigint,name text,fields json,"scopeId" bigint);
+ CREATE TABLE crm_readonly_users(user_id bigint PRIMARY KEY);
+ INSERT INTO roles VALUES ('company_director','{"actions":[]}',false,false),('hr','{"actions":["view","create","update","destroy"]}',false,false),('other','{"actions":[]}',false,false);
+ INSERT INTO "dataSourcesRolesResources" VALUES (1,now(),now(),'main','company_director','crm_employees',true),(2,now(),now(),'main','company_director','contract_objects',true),(3,now(),now(),'main','hr','crm_employees',true);
+ INSERT INTO "dataSourcesRolesResourcesActions" VALUES (1,now(),now(),1,'view','["id","full_name"]',null),(2,now(),now(),2,'view','["name"]',null),(3,now(),now(),3,'view','["id"]',null);
+ INSERT INTO crm_readonly_users VALUES (100),(101);`);
+ for(const [collection,writable,extra] of rows)for(const field of new Set([...writable,...extra,'id']))await pg.query('INSERT INTO fields VALUES ($1,$2)',[collection,field]);
+ return pg;
+};
+const targetActions=async pg=>(await pg.query(`SELECT r.name AS collection,a.name AS action,a.fields,a."scopeId",a.id FROM "dataSourcesRolesResources" r JOIN "dataSourcesRolesResourcesActions" a ON r.id=a."rolesResourceId" WHERE r."roleName"='company_director' ORDER BY r.name,a.name`)).rows;
+async function apply(pg){await pg.exec('BEGIN;\n'+migration+'\nCOMMIT;');}
+test('exact director HR scope and read-only flags retained',async()=>{const pg=await fixture();try{assert.equal(rows.length,17);await apply(pg);const rs=await targetActions(pg);assert.equal(rs.length,67);const find=(c,a)=>rs.find(r=>r.collection===c&&r.action===a);assert.equal(find('crm_employees','view').id,1);assert.ok(find('crm_employees','view').fields.includes('user_id'));assert.ok(!find('crm_employees','update').fields.includes('user_id'));assert.ok(find('crm_hr_private','view').fields.includes('passport'));assert.ok(find('crm_hr_private','update').fields.includes('passport'));assert.equal(find('crm_hr_files','create'),undefined);assert.equal(find('crm_hr_files','update'),undefined);assert.ok(find('crm_hr_files','view').fields.includes('file'));assert.ok(!find('crm_lna','update').fields.includes('file_id'));assert.deepEqual(find('contract_objects','view').fields,['name']);assert.ok(rs.every(r=>r.scopeId===null));assert.equal((await pg.query('select count(*)::int as n from crm_readonly_users')).rows[0].n,2);assert.equal((await pg.query(`select count(*)::int as n from "dataSourcesRolesResources" where "roleName"='hr'`)).rows[0].n,1);assert.deepEqual((await pg.query(`SELECT strategy FROM roles WHERE name='company_director'`)).rows[0].strategy,{actions:[]});}finally{await pg.close();}});
+test('missing schema field and unexpected scoped override fail closed',async()=>{const pg=await fixture();try{await pg.exec(`DELETE FROM fields WHERE "collectionName"='crm_hr_private' AND name='passport';`);await assert.rejects(apply(pg),/Unexpected role/);await pg.exec('ROLLBACK;');assert.equal((await targetActions(pg)).length,2);await pg.exec(`INSERT INTO fields VALUES ('crm_hr_private','passport'); UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=99 WHERE id=1;`);await assert.rejects(apply(pg),/Unexpected role/);await pg.exec('ROLLBACK;');assert.equal((await targetActions(pg)).length,2);}finally{await pg.close();}});

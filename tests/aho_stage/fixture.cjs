@@ -95,5 +95,17 @@ const pass=process.env.INIT_ROOT_PASSWORD;
  rows=await list();assert.equal(rows.length,5);noPrivate(rows);
  await api('crmAhoPoa:revoke',{token:aho,role:'aho',body:{id}});assert.equal((await download(id)).status,409);
  assert.equal((await list()).find(r=>String(r.id)===String(id)).status,'revoked');
+ // A fresh time-valid fixture verifies the actual installed NocoBase route and list metadata.
+ const now=Date.now(),date=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ const fresh=await send({...issue,requestId:crypto.randomUUID(),issued:date(now-day),start:date(now-day),end:date(now+day)});
+ const original=await readWord(fresh.id),signBody={id:fresh.id,confirmed:true},sign=(token,role,body=signBody)=>request('crmAhoPoa:sign',{token,role,body});
+ assert.equal((await sign(aho,'aho',{id:fresh.id})).status,422);
+ assert.equal((await sign(other,'aho')).status,404);
+ assert.equal((await sign(root,'root')).status,403);
+ assert.ok([401,403].includes((await sign(undefined,undefined)).status));
+ const signed=await api('crmAhoPoa:sign',{token:aho,role:'aho',body:signBody});assert.equal(signed.status,'active');assert.ok(signed.signedAt);noPrivate(signed);
+ assert.deepEqual(await api('crmAhoPoa:sign',{token:aho,role:'aho',body:signBody}),signed);
+ const signedRow=(await list()).find(r=>String(r.id)===String(fresh.id));assert.equal(signedRow.status,'active');assert.ok(signedRow.poa_signed_at);noPrivate(signedRow);
+ assert.ok(original.bytes.equals((await readWord(fresh.id)).bytes));
  console.log('PASS real 2.2.7: direct immutable issuer form, roles/roster, Word-only selected passport and registration address, transparent incomplete draft, idempotency, registry states, owner and revocation');
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

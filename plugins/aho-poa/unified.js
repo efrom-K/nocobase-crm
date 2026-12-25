@@ -77,24 +77,26 @@ function companyForm(co,profiles,fixed){
  const scopeChoices=Object.entries(choices).filter(([id])=>id!=='mailSource'||grants[id]).map(([id,title])=>{
   const generic=!grants[id],details=generic?standards[id]:null;
   return {id,title,available:id!=='other',description:generic?(details?.description||'Укажите точные действия и ограничения своим текстом.'):grants[id].text,
-   requiresTarget:!!details?.context,requiresSubject:!!details?.context,...(id==='representationExtended'?{reviewRequired:true}:{}),...(grants[id]?.termMonths?{termMonths:grants[id].termMonths}:{}),...(grants[id]&&(grants[id].termMonths||grants[id].addressRequired||grants[id].redelegation||grants[id].sourceRef)?{exclusive:true}:{})};});
+   requiresTarget:!!details?.context,requiresSubject:!!details?.context,...(id==='representationExtended'?{reviewRequired:true}:{}),...(grants[id]?.addressRequired?{addressRequired:true}:{}),...(grants[id]?.termMonths?{termMonths:grants[id].termMonths}:{}),...(grants[id]&&(grants[id].termMonths||grants[id].addressRequired||grants[id].redelegation||grants[id].sourceRef)?{exclusive:true}:{})};});
  const version=crypto.createHash('sha256').update(JSON.stringify(['letterhead/3',id,company,place,grants])).digest('hex');
  return {public:{entityId:id,key:'letterhead',version,title:'Доверенность',unified:true,direct:true,position:true,passport:true,needs:[...new Set(needs)],multiScope:true,scopeChoices},company,place,grants};
 }
-const fields=['requestId','employeeId','entityId','kind','name','position','manualPassport','scopeId','scopeText','scopeTarget','scopeSubject','scopes','phone','issued','start','end','templateVersion','templateKey'];
+const fields=['requestId','employeeId','entityId','kind','name','position','manualPassport','missingPassport','missingRegistrationAddress','scopeId','scopeText','scopeTarget','scopeSubject','scopes','phone','issued','start','end','templateVersion','templateKey'];
 function checked(v){
  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!fields.includes(k)))throw new D.Problem(422,'Проверьте поля формы доверенности');
  const text=(x,label,n)=>x?D.text(x,label,n):'';
  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v.requestId||''))throw new D.Problem(422,'Откройте форму заново');
  const id=D.id(v.entityId),employee=v.employeeId?D.id(v.employeeId):null;
  if(employee&&(v.name||v.position||v.manualPassport))throw new D.Problem(422,'Данные выбранного сотрудника нельзя заменять');
+ if(!employee&&(Object.hasOwn(v,'missingPassport')||Object.hasOwn(v,'missingRegistrationAddress')))throw new D.Problem(422,'Дополнение кадровых данных доступно только для выбранного сотрудника');
+ const missing={};for(const [k,label] of [['missingPassport','Паспортные данные'],['missingRegistrationAddress','Адрес регистрации']])if(Object.hasOwn(v,k))missing[k]=D.text(v[k],label,600);
  if(v.templateKey!=='letterhead')throw new D.Problem(422,'Выберите категорию полномочий');
  const multi=Object.hasOwn(v,'scopes');
  if(multi&&['scopeId','scopeText','scopeTarget','scopeSubject'].some(k=>Object.hasOwn(v,k)))throw new D.Problem(422,'Нельзя смешивать форматы выбора полномочий');
  if(!multi&&!Object.hasOwn(choices,v.scopeId))throw new D.Problem(422,'Выберите категорию полномочий');
  const start=D.msk(v.start),end=D.msk(v.end),issued=D.msk(v.issued);if(start<issued||end<=start)throw new D.Problem(422,'Проверьте срок действия');
  const phone=D.text(v.phone,'Контактный телефон',64);if(!/^[+0-9() .\-добextх#]+$/iu.test(phone)||phone.replace(/\D/g,'').length<5||phone.replace(/\D/g,'').length>24)throw new D.Problem(422,'Укажите контактный телефон с кодом города или оператора');
- return {entityId:id,requestId:v.requestId,employeeId:employee,name:employee?'':D.text(v.name,'ФИО представителя'),position:text(v.position,'Должность',200),kind:employee?'staff':'external',manualPassport:employee?'':D.text(v.manualPassport,'Данные документа представителя',600),phone,...(multi?{scopes:checkedScopes(v.scopes)}:{scopeId:v.scopeId,scopeText:text(v.scopeText,'Полномочия',3000),scopeTarget:text(v.scopeTarget,'Организация',240),scopeSubject:text(v.scopeSubject,'Вопрос или поставка',350)}),templateVersion:D.text(v.templateVersion,'Версия',100),issued,start,end,display:{issued:v.issued,start:v.start,end:v.end}};
+ return {entityId:id,requestId:v.requestId,employeeId:employee,name:employee?'':D.text(v.name,'ФИО представителя'),position:text(v.position,'Должность',200),kind:employee?'staff':'external',manualPassport:employee?'':D.text(v.manualPassport,'Данные документа представителя',600),...missing,phone,...(multi?{scopes:checkedScopes(v.scopes)}:{scopeId:v.scopeId,scopeText:text(v.scopeText,'Полномочия',3000),scopeTarget:text(v.scopeTarget,'Организация',240),scopeSubject:text(v.scopeSubject,'Вопрос или поставка',350)}),templateVersion:D.text(v.templateVersion,'Версия',100),issued,start,end,display:{issued:v.issued,start:v.start,end:v.end}};
 }
 // Keep legacy fields byte-compatible for retry fingerprints.
 function checkedScopes(scopes){

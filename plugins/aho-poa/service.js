@@ -83,7 +83,7 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
   if(!t)throw new Problem(409,'Для юридического лица нет выбранной утверждённой версии бланка');
   return t;
  };
- const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
+ const info=async ctx=>{const uid=await guard(ctx);if(unified)return {ready:!!key,canIssue:true,missingEmployeeData:true,canSign:ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)),canUseRosterPassport:await canUseRosterPassport(ctx),layouts:[],canApprove:false,templates:await unified.options()};return {ready:!!key,canSign:ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)),layouts:approvals.info(),canApprove:!fixed.length&&await approvals.canApprove(uid,ctx.state.currentRoles),templates:(await forms()).map(t=>({entityId:t.entityId,key:t.key,version:t.version,title:t.title,...(t.direct?{direct:true,incomplete:t.incomplete,...(t.termMonths?{termMonths:t.termMonths}:{}),sampleOnly:!!t.review?.sourceDraftOnly}:{}),passport:t.lines.some(l=>l.includes('{{passport}}')),position:t.lines.some(l=>l.includes('{{position}}'))}))};};
  const preview=async(ctx,v)=>{await guard(ctx);const t=await template(v),{p,co,renderForm}=await prepare(v,t,undefined,ctx);return D.render(renderForm,{...p,passport:'[Только в зарегистрированном Word]'},co,'ПРЕДПРОСМОТР');};
  // Special-purpose permission is intentionally narrower than general HR read. No lookup during preview.
  const attempts=new Map();const throttle=uid=>{const now=Date.now(),ttl=15*60*1000;for(const [id,b] of attempts)if(b.until<=now)attempts.delete(id);
@@ -137,11 +137,35 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
  };
  const read=async(ctx,id,download=false,binary=false)=>{
   const uid=await guard(ctx);if(!key)throw new Problem(503,'Хранилище документов не настроено');
-  const [r]=await sql('SELECT d.registry_id,d.sealed,d.starts_at,d.ends_at,p.status FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id WHERE d.registry_id=$1 AND d.owner_id=$2',[D.id(id),uid]);
+  const [r]=await sql('SELECT d.registry_id,d.sealed,d.starts_at,d.ends_at,p.status,m.signed_at,m.signed_by FROM kn_poa_documents d JOIN crm_aho_poa p ON p.id=d.registry_id LEFT JOIN kn_poa_signature_marks m ON m.registry_id=d.registry_id WHERE d.registry_id=$1 AND d.owner_id=$2',[D.id(id),uid]);
   if(!r)throw new Problem(404,'Документ недоступен');
   const snap=D.unseal(key,r.sealed,uid+':'+r.registry_id),status=D.state(r);
   if(download){if(snap.selectedPrivateWord&&!(unified?await canUseRosterPassport(ctx):ctx.state.currentRoles?.includes('aho')))throw new Problem(403,'Недостаточно действующих прав на ранее сформированный документ');if(!binary&&(snap.wordOnly||!snap.safeMetadata))throw new Problem(409,'Используйте скачивание Word');if(status==='revoked')throw new Problem(409,'Доверенность отозвана');return {name:'Доверенность-'+snap.result.number.replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx',mime,base64:snap.word64};}
-  return snap.safeMetadata?{...snap.result,status,wordOnly:snap.wordOnly}:{title:'Сформированная доверенность',number:snap.result.number,lines:['Полный оригинал доступен только в файле Word.'],wordOnly:true,status};
+  return snap.safeMetadata?{...snap.result,status,wordOnly:snap.wordOnly,...(r.signed_at?{signedAt:r.signed_at,signedBy:r.signed_by}:{})}:{title:'Сформированная доверенность',number:snap.result.number,lines:['Полный оригинал доступен только в файле Word.'],wordOnly:true,status};
+ };
+ const sign=async(ctx,v)=>{
+  const uid=await guard(ctx);
+  if(!ctx.state.currentRoles.some(r=>['admin','aho'].includes(r)))throw new Problem(403,'Недостаточно прав для отметки подписи');
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['id','confirmed'].includes(k))||v.confirmed!==true)throw new Problem(422,'Подтвердите фактическое подписание бумажного документа');
+  const rid=D.id(v.id);if(!key)throw new Problem(503,'Хранилище документов не настроено');
+  return db.sequelize.transaction(async tx=>{
+   // Same document-first lock order as revoke; serialize parallel confirmations.
+   const [d]=await sql('SELECT registry_id,owner_id,sealed,starts_at,ends_at,revoked_at FROM kn_poa_documents WHERE registry_id=$1 AND owner_id=$2 FOR UPDATE',[rid,uid],tx);
+   if(!d)throw new Problem(404,'Документ недоступен');
+   const [p]=await sql('SELECT status FROM crm_aho_poa WHERE id=$1 FOR UPDATE',[rid],tx);
+   const snap=D.unseal(key,d.sealed,uid+':'+rid);
+   if(snap.selectedPrivateWord&&!(unified?await canUseRosterPassport(ctx,tx):ctx.state.currentRoles.includes('aho')))throw new Problem(403,'Недостаточно действующих прав на ранее сформированный документ');
+   if(!p||p.status==='revoked'||d.revoked_at)throw new Problem(409,'Доверенность отозвана или недоступна');
+   const [old]=await sql('SELECT signed_at,signed_by FROM kn_poa_signature_marks WHERE registry_id=$1',[rid],tx);
+   if(old&&p.status==='active')return {id:rid,status:D.state({...d,status:'active'}),signedAt:old.signed_at,signedBy:old.signed_by};
+   if(old||p.status!=='awaiting_signature')throw new Problem(409,'Отметить можно только доверенность, ожидающую подписи');
+   const [valid]=await sql('SELECT clock_timestamp() < $1::timestamptz AS valid',[d.ends_at],tx);
+   if(!valid?.valid)throw new Problem(409,'Срок доверенности истёк');
+   await sql("SELECT set_config('kn_poa.sign_id',$1,true)",[String(rid)],tx);
+   const [m]=await sql('INSERT INTO kn_poa_signature_marks(registry_id,signed_by) VALUES($1,$2) RETURNING signed_at,signed_by',[rid,uid],tx);
+   await db.getRepository('crm_aho_poa').update({filterByTk:rid,values:{status:'active'},transaction:tx,context:ctx});
+   return {id:rid,status:D.state({...d,status:'active'}),signedAt:m.signed_at,signedBy:m.signed_by};
+  });
  };
  const revoke=async(ctx,id)=>{
   const uid=await guard(ctx),rid=D.id(id);
@@ -154,6 +178,6 @@ function service({db,templates,key,layouts,issuerProfiles=null}) {
    return {id:rid,status:'revoked'};
   });
  };
- return {info,roster,preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>{const uid=await guard(ctx);if(fixed.length)throw new Problem(403,'Выдача использует встроенный каталог бланков');return approvals.approve(ctx,uid,v);},document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),revoke};
+ return {info,roster,requirements:async(ctx,id)=>{if(!unified)throw new Problem(404,'Функция недоступна');return unified.requirements(ctx,id);},preview,issue,draft:async(ctx,v)=>{const uid=await guard(ctx);if(v.defaultsOnly===true)return approvals.defaults(v);return approvals.demo(v,uid,!!v.forApproval&&await approvals.canApprove(uid,ctx.state.currentRoles));},approve:async(ctx,v)=>{const uid=await guard(ctx);if(fixed.length)throw new Problem(403,'Выдача использует встроенный каталог бланков');return approvals.approve(ctx,uid,v);},document:(ctx,id)=>read(ctx,id),download:(ctx,id)=>read(ctx,id,true),attachment:(ctx,id)=>read(ctx,id,true,true),sign,revoke};
 }
 module.exports={service,config};

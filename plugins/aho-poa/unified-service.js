@@ -5,6 +5,15 @@ const crypto=require('node:crypto'),U=require('./unified'),D=require('./domain')
 function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPassport}){
  const rowSql='SELECT id,name,inn,kpp,ogrn,address,director FROM crm_legal_entities';
  const options=async()=> (await sql(rowSql+' ORDER BY id')).map(co=>U.companyForm(co,profiles,fixed).public);
+ const present=v=>typeof v==='string'&&!!v.trim();
+ async function requirements(ctx,id){
+  await guard(ctx);if(!await canUseRosterPassport(ctx))throw new D.Problem(403,'Недостаточно прав на справочник доверенностей');
+  const rid=D.id(id),es=await sql("SELECT id FROM crm_employees WHERE id=$1 AND status='active'",[rid]);
+  if(es.length!==1)throw new D.Problem(404,'Сотрудник недоступен');
+  const rows=await sql("SELECT COALESCE(passport ~ '[^[:space:]]',false) AS passport_present,COALESCE(reg_address ~ '[^[:space:]]',false) AS address_present FROM crm_hr_private WHERE employee_id=$1 LIMIT 2",[rid]);
+  if(rows.length>1)throw new D.Problem(409,'Несколько кадровых карточек сотрудника: обратитесь в кадровую службу');
+  return {id:rid,passportMissing:!rows[0]?.passport_present,addressMissing:!rows[0]?.address_present};
+ }
  async function issue(ctx,v){
   const uid=await guard(ctx);if(!key)throw new D.Problem(503,'Хранилище документов не настроено');
   const p=U.checked(v);
@@ -24,11 +33,22 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPass
    const g=U.grant(f,p);if(g.addressRequired&&!p.employeeId)throw new D.Problem(422,'Для этого вида доверенности необходим адрес регистрации из карточки выбранного сотрудника');
    await budget(uid,tx);let employee=null,passport=p.manualPassport,regaddress='';
    if(p.employeeId){
+    const extra=p.missingPassport||p.missingRegistrationAddress;
+    if(extra)await sql('LOCK TABLE crm_hr_private IN SHARE MODE',[],tx);
     const es=await sql("SELECT full_name,first_name,last_name,position,employment_type FROM crm_employees WHERE id=$1 AND status='active' FOR SHARE",[p.employeeId],tx);
     if(es.length!==1)throw new D.Problem(409,'Сотрудник недоступен. Обновите список');employee=es[0];
-    const priv=await sql("SELECT passport"+(g.addressRequired?',reg_address':'')+" FROM crm_hr_private WHERE employee_id=$1 LIMIT 2",[p.employeeId],tx);
-    if(priv.length!==1||!priv[0].passport?.trim()||g.addressRequired&&!priv[0].reg_address?.trim())throw new D.Problem(422,'В карточке представителя не хватает данных для выбранной доверенности. Уточните их у кадровой службы');
-    passport=D.text(priv[0].passport,'Документ представителя',600);if(g.addressRequired)regaddress=D.text(priv[0].reg_address,'Адрес регистрации',600);}
+    // A one-off missing-value supplement may race with a new HR row. A short
+    // transaction-scoped shared relation lock prevents concurrent inserts/edits
+    // while resolving absent values; ordinary prefilled issuance only locks its row.
+    const priv=await sql("SELECT passport"+(g.addressRequired?',reg_address':'')+" FROM crm_hr_private WHERE employee_id=$1 LIMIT 2 FOR SHARE",[p.employeeId],tx);
+    if(priv.length>1)throw new D.Problem(409,'Несколько кадровых карточек сотрудника: обратитесь в кадровую службу');
+    if(p.missingPassport&&present(priv[0]?.passport))throw new D.Problem(409,'Паспортные данные уже заполнены в кадровой карточке. Откройте форму заново');
+    if(p.missingRegistrationAddress&&(!g.addressRequired||present(priv[0]?.reg_address)))throw new D.Problem(409,'Адрес регистрации не требуется либо уже заполнен. Откройте форму заново');
+    if(!present(priv[0]?.passport)&&!p.missingPassport)throw new D.Problem(422,'Укажите недостающие паспортные данные представителя');
+    if(g.addressRequired&&!present(priv[0]?.reg_address)&&!p.missingRegistrationAddress)throw new D.Problem(422,'Укажите недостающий адрес регистрации представителя');
+    passport=D.text(present(priv[0]?.passport)?priv[0].passport:p.missingPassport,'Документ представителя',600);
+    if(g.addressRequired)regaddress=D.text(present(priv[0]?.reg_address)?priv[0].reg_address:p.missingRegistrationAddress,'Адрес регистрации',600);}
+
    const rep=employee?D.text(employee.full_name||[employee.last_name,employee.first_name].filter(Boolean).join(' '),'ФИО'):p.name;
    const title=g.title,registry=db.getRepository('crm_aho_poa'),status=g.draftReason.length?'draft_incomplete':'awaiting_signature';
    const created=await registry.create({values:{legal_entity_id:p.entityId,to_whom:rep,purpose:title,issued_on:p.display.issued.slice(0,10),valid_until:p.display.end.slice(0,10),status},transaction:tx,context:ctx});
@@ -50,6 +70,6 @@ function unifiedService({sql,db,guard,key,profiles,fixed,budget,canUseRosterPass
    return {id:rid,number,status};
   });
  }
- return {options,issue};
+ return {options,issue,requirements};
 }
 module.exports={unifiedService};

@@ -8,7 +8,7 @@ async function make(t){
  const profiles=[makeProfile(10,'Демо М'),makeProfile(5,'Демо КН')];
  const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:profiles,layouts:[]}), info=await svc.info(ctx);
  const base=(id=10,y=2026)=>({entityId:id,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===id).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:y+'-12-11T09:00',start:y+'-12-11T09:00',end:(y+1)+'-12-11T09:00'});
- return {ctx,pg,svc,info,base};
+ return {ctx,pg,db,svc,info,base};
 }
 test('per-issuer/year serial, no overwrite of historical records, >99, idempotent retry, rollback and identity',async t=>{
  const {ctx,pg,svc,info,base}=await make(t);
@@ -125,4 +125,91 @@ test('source-attested powers stay exclusive and preserve all special constraints
  const display={issued:'2026-12-24T11:00',start:'2026-12-24T11:00',end:'2027-01-24T11:00'};
  assert.throws(()=>U.grant(f,{display,scopes:[{id:'goods'},{id:'mail'}]}),{status:422});
  const g=U.grant(f,{display,scopes:[{id:'goods'}]});assert.equal(g.addressRequired,true);assert.equal(g.termMonths,1);assert.equal(g.redelegation,'Учебное условие');
+});
+
+test('manual paper-signature mark is owner/role constrained, immutable, auditable and idempotent',async t=>{
+ const {ctx,pg,svc,base}=await make(t),clock=Date.now(),msk=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ const active={...base(),issued:msk(clock-day),start:msk(clock-day),end:msk(clock+day)};
+ const future={...base(),issued:msk(clock-day),start:msk(clock+day),end:msk(clock+2*day)};
+ const expired={...base(),issued:msk(clock-3*day),start:msk(clock-2*day),end:msk(clock-day)};
+ const draft={...active,requestId:crypto.randomUUID(),scopeId:'representationExtended',scopeTarget:'Демо организация',scopeSubject:'Учебный вопрос'};
+ const a=await svc.issue(ctx,active),f=await svc.issue(ctx,future),e=await svc.issue(ctx,expired),d=await svc.issue(ctx,draft);
+ const admin={state:{currentUser:{id:5},currentRoles:['admin']}},root={state:{currentUser:{id:5},currentRoles:['root']}},other={state:{currentUser:{id:6},currentRoles:['aho']}};
+ const orig=await svc.attachment(ctx,a.id),req={id:a.id,confirmed:true};
+ await assert.rejects(svc.sign(ctx,{id:a.id}),{status:422});
+ await assert.rejects(svc.sign(ctx,{...req,signedBy:99}),{status:422});
+ await assert.rejects(svc.sign(root,req),{status:403});
+ await assert.rejects(svc.sign(other,req),{status:404});
+ await pg.exec("INSERT INTO crm_readonly_users VALUES(5)");await assert.rejects(svc.sign(ctx,req),{status:403});await pg.exec("DELETE FROM crm_readonly_users");
+ await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=2');await assert.rejects(svc.sign(ctx,req),{status:403});await pg.exec('UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null');
+ await assert.rejects(svc.sign(ctx,{id:e.id,confirmed:true}),{status:409});
+ await assert.rejects(svc.sign(ctx,{id:d.id,confirmed:true}),{status:409});
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET status='active' WHERE id="+a.id));
+ await assert.rejects(pg.exec("INSERT INTO kn_poa_signature_marks(registry_id,signed_by) VALUES("+a.id+",5)"));
+ const [one,retry]=await Promise.all([svc.sign(ctx,req),svc.sign(admin,req)]);assert.deepEqual(one,retry);assert.equal(one.status,'active');
+ assert.equal(Number(one.signedBy),5);assert.ok(Date.parse(one.signedAt)>clock-10000);
+ assert.deepEqual(await svc.attachment(ctx,a.id),orig);assert.equal((await svc.document(ctx,a.id)).status,'active');
+ const fu=await svc.sign(ctx,{id:f.id,confirmed:true});assert.equal(fu.status,'future');
+ assert.equal((await svc.document(ctx,f.id)).status,'future');
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ await assert.rejects(pg.exec("UPDATE kn_poa_signature_marks SET signed_by=6 WHERE registry_id="+a.id));
+ await assert.rejects(pg.exec("DELETE FROM kn_poa_signature_marks WHERE registry_id="+a.id));
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET purpose='altered' WHERE id="+a.id));
+ await svc.revoke(ctx,a.id);await assert.rejects(svc.sign(ctx,req),{status:409});
+ await assert.rejects(pg.exec("UPDATE crm_aho_poa SET status='active' WHERE id="+a.id));
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ // Idempotent migration does not erase the audit or change pre-existing documents.
+ const dir=require('node:path').join(__dirname,'../plugins/aho-poa'),fs=require('node:fs');const sql=fs.readFileSync(dir+'/signature-up.sql','utf8');assert.ok(fs.readFileSync(dir+'/up.sql','utf8').includes(sql.split('-- Existing kn_poa_registry_lock')[0]));await pg.exec(sql);
+ assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
+ assert.equal((await pg.query('select status from crm_aho_poa where id='+d.id)).rows[0].status,'draft_incomplete');
+});
+
+test('missing selected-employee fields are one-off, guarded, and never written to HR',async t=>{
+ const {ctx,pg,svc,base}=await make(t);
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN reg_address text; DELETE FROM crm_hr_private WHERE employee_id=8");
+ assert.deepEqual(await svc.requirements(ctx,8),{id:8,passportMissing:true,addressMissing:true});
+ await assert.rejects(svc.requirements({state:{currentUser:{id:5},currentRoles:['root']}},8),{status:403});
+ await assert.rejects(svc.requirements(ctx,9999),{status:404});
+ const v=base();
+ await assert.rejects(svc.issue(ctx,v),{status:422});
+ await assert.rejects(svc.issue(ctx,{...v,missingPassport:'QA-ONE-OFF',missingRegistrationAddress:'QA-FORBIDDEN-ADDRESS'}),{status:409});
+ const payload={...v,missingPassport:'QA-ONE-OFF'};
+ const r=await svc.issue(ctx,payload),f=await svc.attachment(ctx,r.id),xml=await (await JSZip.loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-ONE-OFF/);assert.doesNotMatch(xml,/QA-OTHER-NO-DISCLOSURE/);
+ assert.equal(Number((await pg.query('select count(*) n from crm_hr_private where employee_id=8')).rows[0].n),0);
+ assert.doesNotMatch(JSON.stringify(await svc.document(ctx,r.id)),/QA-ONE-OFF/);
+ assert.doesNotMatch(JSON.stringify((await pg.query('select * from kn_poa_documents')).rows),/QA-ONE-OFF/);
+ await pg.exec("INSERT INTO crm_hr_private VALUES(8,'QA-NOW-PRESENT',null)");
+ assert.deepEqual(await svc.issue(ctx,payload),r); // original immutable retry survives HR edits
+ await assert.rejects(svc.issue(ctx,{...base(),missingPassport:'QA-OVERRIDE'}),{status:409});
+ assert.deepEqual(await svc.requirements(ctx,8),{id:8,passportMissing:false,addressMissing:true});
+ await pg.exec("INSERT INTO crm_hr_private VALUES(8,'QA-DUPLICATE',null)");
+ await assert.rejects(svc.requirements(ctx,8),{status:409});await assert.rejects(svc.issue(ctx,base()),{status:409});
+ assert.equal(Number((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n),1);
+});
+test('partial private record accepts only missing address for address-required grant',async t=>{
+ const {ctx,pg,db}=await make(t);
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN reg_address text");
+ const profile={...makeProfile(10,'Демо М'),scopes:{mail:{text:'Учебный адресный вариант',sourceRef:'QA-only',addressRequired:true}}};
+ const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:[profile],layouts:[]}),info=await svc.info(ctx);
+ const base=()=>({entityId:10,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===10).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:'2026-12-11T09:00',start:'2026-12-11T09:00',end:'2027-12-11T09:00'});
+ assert.equal(info.templates.find(x=>x.entityId===10).scopeChoices.find(x=>x.id==='mail').addressRequired,true);
+ await assert.rejects(svc.issue(ctx,base()),{status:422});
+ await assert.rejects(svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-ADDRESS',missingPassport:'QA-OVERRIDE'}),{status:409});
+ const r=await svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-ADDRESS'}),f=await svc.attachment(ctx,r.id),xml=await (await JSZip.loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-ADDRESS/);assert.match(xml,/QA-PASSPORT-ONLY-WORD/);
+ assert.deepEqual((await pg.query('select reg_address from crm_hr_private where employee_id=8')).rows,[{reg_address:null}]);
+ await pg.exec("UPDATE crm_hr_private SET reg_address='QA-NOW-PRESENT' WHERE employee_id=8");
+ await assert.rejects(svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-OVERRIDE'}),{status:409});
+});
+
+test('signature migration upgrades the actual previous registry guard without altering existing rows',async t=>{
+ const {ctx,pg,svc,base}=await make(t),n=Date.now(),date=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ const a=await svc.issue(ctx,{...base(),issued:date(n-day),start:date(n-day),end:date(n+day)}),before=await svc.attachment(ctx,a.id);
+ const historic=(await pg.query('select * from crm_aho_poa order by id')).rows;
+ await pg.exec("DROP TABLE kn_poa_signature_marks; DROP FUNCTION kn_poa_signature_guard();\nCREATE OR REPLACE FUNCTION kn_poa_registry_guard() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n IF EXISTS(SELECT 1 FROM kn_poa_documents WHERE registry_id=OLD.id) AND\n   (to_jsonb(NEW) - ARRAY['status','updatedAt','updatedById']) IS DISTINCT FROM\n   (to_jsonb(OLD) - ARRAY['status','updatedAt','updatedById']) THEN\n   RAISE EXCEPTION 'Generated document fields cannot be changed';\n END IF;\n IF EXISTS(SELECT 1 FROM kn_poa_documents WHERE registry_id=OLD.id) AND NEW.status IS DISTINCT FROM OLD.status\n   AND (coalesce(OLD.status,'') NOT IN ('active','awaiting_signature','draft_incomplete') OR NEW.status IS DISTINCT FROM 'revoked' OR\n        current_setting('kn_poa.revoke_id',true) IS DISTINCT FROM OLD.id::text) THEN\n   RAISE EXCEPTION 'Cannot reactivate a revoked document';\n END IF;\n RETURN NEW;\nEND $$;\n");
+ await assert.rejects(pg.exec('UPDATE crm_aho_poa SET status=\'active\' WHERE id='+a.id));
+ const migration=require('node:fs').readFileSync(require('node:path').join(__dirname,'../plugins/aho-poa/signature-up.sql'),'utf8');
+ await pg.exec(migration);assert.deepEqual((await pg.query('select * from crm_aho_poa order by id')).rows,historic);assert.deepEqual(await svc.attachment(ctx,a.id),before);
+ assert.equal((await svc.sign(ctx,{id:a.id,confirmed:true})).status,'active');assert.deepEqual(await svc.attachment(ctx,a.id),before);
 });

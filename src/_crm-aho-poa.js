@@ -24,6 +24,7 @@ function aPoaCalendar(p,now=Date.now()){
 function aPoaStatus(p,now=Date.now()){
  if(p.status==='revoked')return 'revoked';
  if(p.status==='draft_incomplete')return 'draft_incomplete';
+ if(p.status==='active'&&p.poa_signed_at)return aPoaCalendar(p,now);
  if(p.poa_ends_at&&Date.parse(p.poa_ends_at)<=now)return 'expired';
  if(p.status==='awaiting_signature'||p.poa_ends_at)return 'awaiting_signature';
  return aPoaCalendar(p,now);
@@ -39,8 +40,8 @@ function aPoaChip(p){const status=aPoaStatus(p),caption={expired:'Истекла
   return '<span class="hr-chip '+(status==='expired'?'red':status==='future'?'orange':'grey')+'">'+caption[status]+(status==='expired'?' '+hEsc(hDate(p.valid_until)):'')+'</span>';
  }
  const stamp=p.poa_ends_at?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_ends_at))+' МСК':hDate(p.valid_until);
- const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется проверка':status==='expired'?'Истекла':'Ожидает подписи';
- return '<span class="hr-chip '+(status==='revoked'?'grey':cal==='expired'?'red':'orange')+'">'+label+'</span><br><small class="hr-hint">'+(cal==='expired'?'Срок истёк · ':cal==='future'?'Срок ещё не начался · ':'До ')+hEsc(stamp)+'</small>';}
+ const cal=aPoaCalendar(p),label=status==='revoked'?'Отозвана':status==='draft_incomplete'?'Черновик · требуется проверка':status==='expired'?'Истекла':status==='active'?'Действует':status==='future'?'Ещё не действует':'Ожидает подписи';
+ return '<span class="hr-chip '+(status==='revoked'?'grey':cal==='expired'?'red':status==='active'?'green':'orange')+'">'+label+'</span><br><small class="hr-hint">'+(cal==='expired'?'Срок истёк · ':cal==='future'?'Срок ещё не начался · ':'До ')+hEsc(stamp)+'</small>';}
 // Document previews are no longer part of the ordinary issue workflow.
 async function aPoaDownload(id,number){
  const r=await ctx.api.request({url:'crmAhoPoa:word',params:{filterByTk:id},responseType:'blob',skipNotify:true});
@@ -49,7 +50,17 @@ async function aPoaDownload(id,number){
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Доверенность-'+String(number||id).replace(/[^а-яА-ЯёЁa-zA-Z0-9-]/g,'-')+'.docx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 async function aPoaOpenGenerated(p){aPoaStyle();if(!p.poa_can_print)return hToast('Word доступен сотруднику, сформировавшему доверенность');
- const revoked=p.status==='revoked',m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+ (revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':'Ожидает подписи уполномоченного лица.')+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div></div>');
+ const revoked=p.status==='revoked',state=aPoaStatus(p),signed=!!p.poa_signed_at,role=ctx.api.auth?.role,token=hToken();
+ const canSign=poaOptions?.canSign===true&&p.status==='awaiting_signature'&&state!=='expired'&&!signed;
+ const note=revoked?'Отозвана. Архивная запись.':p.status==='draft_incomplete'?'Черновик · требуется проверка до подписи.':signed?'Подпись отмечена '+new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(p.poa_signed_at))+' МСК. '+(state==='active'?'Действует.':state==='future'?'Срок ещё не начался.':'Срок истёк.'):state==='expired'?'Срок истёк.':'Ожидает подписи уполномоченного лица.';
+ const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Доверенность '+hEsc(p.number||'')+'<small>'+hEsc(note)+'</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b"><div class="poa-footer"><button type="button" class="hr-btn pri" data-word '+(revoked?'disabled':'')+'>Скачать Word</button>'+(canSign?'<button type="button" class="hr-btn pri" data-sign>Отметить подписанной</button>':'')+(!revoked?'<button type="button" class="hr-btn" data-revoke>Отметить отзыв</button>':'')+'</div><p class="hr-hint" data-sign-note role="status"></p></div>');
+ const sign=m.querySelector('[data-sign]'),hint=m.querySelector('[data-sign-note]');
+ if(sign)sign.onclick=()=>{hint.textContent='Подтвердите, что бумажный документ уже подписан уполномоченным лицом. Это только отметка в реестре, не электронная подпись.';sign.textContent='Подтвердить фактическую подпись';sign.onclick=async()=>{
+  if(role!==ctx.api.auth?.role||token!==hToken()){sign.disabled=true;hint.textContent='Роль изменилась. Откройте карточку заново.';return;}
+  sign.disabled=true;
+  try{await poaApi('sign',{id:p.id,confirmed:true});m.remove();await aReload();hToast('Подпись отмечена в реестре');}
+  catch(e){hint.textContent=e.response?.status===409?'Доверенность уже не ожидает подписи или срок истёк. Обновите реестр.':e.response?.status===403?'Недостаточно действующих прав для отметки подписи.':'Не удалось проверить результат. Повторите в этой карточке или обновите реестр.';sign.disabled=false;}
+ };};
  const word=m.querySelector('[data-word]');word.onclick=async()=>{word.disabled=true;try{await aPoaDownload(p.id,p.number);}catch{hToast('Не удалось скачать Word');}finally{word.disabled=false;}};
  const revoke=m.querySelector('[data-revoke]');if(revoke)revoke.onclick=()=>{revoke.textContent='Подтвердить отметку об отзыве';revoke.onclick=async()=>{revoke.disabled=true;try{await poaApi('revoke',{id:p.id});m.remove();await aReload();hToast('Отзыв отмечен в реестре');}catch{hToast('Не удалось отметить отзыв');revoke.disabled=false;}};};}
 function aPoaStyle(){
@@ -101,10 +112,13 @@ async function aPoaWizard(){
  const token=poaUuid(),now=new Date(Date.now()+10800000).toISOString().slice(0,16);
  const m=hModal('<div class="hr-box-h"><div class="hr-box-t">Сформировать доверенность<small>Выберите компанию, человека и скачайте Word для подписи.</small></div><button class="hr-x" aria-label="Закрыть">×</button></div><div class="hr-box-b poa-sheet"><div class="hr-form"></div><p role="status" class="poa-hint"></p><div class="poa-footer"><button type="button" class="hr-btn pri" data-issue>Скачать Word</button></div></div>');
  const box=m.querySelector('.poa-sheet'),form=box.querySelector('.hr-form'),msg=box.querySelector('[role=status]'),save=box.querySelector('[data-issue]');
- const fields={},holders={}; let entityId=ah.poaLe||'',employeeId='',manual=!rosterAllowed,t=null,busy=false,uncertain=false,period=7,scopeId='',phoneRevision=0,phonePending=false;
+ const fields={},holders={}; let entityId=ah.poaLe||'',employeeId='',manual=!rosterAllowed,t=null,busy=false,uncertain=false,period=7,scopeId='',phoneRevision=0,phonePending=false,dataRevision=0,dataPending=false,dataError=false,requiredData=null;
  function field(k,title,picker=false,type='text'){const el=document.createElement('div');el.className='hr-f';const label=document.createElement('label');label.textContent=title;el.append(label);const node=document.createElement(picker?'div':type==='textarea'?'textarea':'input');if(picker){node.className='poa-picker';}else{if(type!=='textarea')node.type=type;node.id='poa-'+token+'-'+k;node.autocomplete='off';label.htmlFor=node.id;node.name=k;}el.append(node);form.append(el);fields[k]=node;holders[k]=el;}
  field('issuer','Компания',true);field('person','Кому выдать',true);field('tpl','Тип доверенности',true);holders.tpl.classList.add('full');field('name','ФИО');field('position','Должность (если есть)');
  field('manualPassport','Паспортные данные представителя',false,'textarea');holders.manualPassport.classList.add('full');fields.manualPassport.maxLength=600;fields.manualPassport.placeholder='Серия, номер, кем и когда выдан';
+ field('missingPassport','Недостающие паспортные данные',false,'textarea');holders.missingPassport.classList.add('full');fields.missingPassport.maxLength=600;fields.missingPassport.placeholder='Серия, номер, кем и когда выдан';
+ field('missingRegistrationAddress','Недостающий адрес регистрации',false,'textarea');holders.missingRegistrationAddress.classList.add('full');fields.missingRegistrationAddress.maxLength=600;
+ for(const k of ['missingPassport','missingRegistrationAddress']){const hint=document.createElement('small');hint.className='hr-hint';hint.textContent='Только для этой доверенности; кадровая карточка не меняется.';holders[k].append(hint);holders[k].hidden=true;}
  field('phone','Телефон для связи',false,'tel');fields.phone.maxLength=64;fields.phone.placeholder='+7 …';holders.phone.classList.add('full');
  const phoneHint=document.createElement('small');phoneHint.className='hr-hint';phoneHint.textContent='При необходимости укажите другой контактный номер.';holders.phone.append(phoneHint);
  field('scope','Полномочия',true);holders.scope.classList.add('full');
@@ -123,6 +137,9 @@ async function aPoaWizard(){
  const multiScope=()=>!!t?.multiScope, scopeItems=new Map();
  const chosen=()=>multiScope()?(t?.scopeChoices||[]).filter(c=>scopeItems.get(c.id)?.check.checked):[scopeChoice()].filter(Boolean);
  const selectedPayload=()=>chosen().map(c=>{const r=scopeItems.get(c.id);return {id:c.id,...(c.requiresTarget?{target:r.target.value.trim()}:{}),...(c.requiresSubject?{subject:r.subject.value.trim()}:{}),...(c.id==='other'?{text:r.text.value.trim()}:{})};});
+ const supplemental=()=>!!(t?.unified&&options.missingEmployeeData&&employeeId);
+ const showPassport=()=>supplemental()&&requiredData?.passportMissing===true;
+ const showAddress=()=>supplemental()&&requiredData?.addressMissing===true&&chosen().some(c=>c.addressRequired);
  const reviewScope=()=>chosen().some(c=>c.reviewRequired)||(chosen().length>1&&chosen().some(c=>c.id==='other'));
  const customScope=()=>t?.unified&&scopeChoice()&&(scopeChoice().id==='other'||!scopeChoice().available);
  const strictMonth=()=>Number(chosen().find(c=>c.termMonths)?.termMonths||t?.termMonths)===1;
@@ -136,16 +153,28 @@ async function aPoaWizard(){
  holders.name.hidden=!manual;holders.position.hidden=!manual||!t?.position;
  holders.manualPassport.hidden=!manualPass;holders.phone.hidden=holders.scope.hidden=!unified;holders.scopeText.hidden=multiScope()||!customScope();holders.scopeTarget.hidden=multiScope()||!scopeChoice()?.requiresTarget;holders.scopeSubject.hidden=multiScope()||!scopeChoice()?.requiresSubject;scopeHint.textContent=multiScope()?'Выберите одно или несколько полномочий. Почту по прежнему бланку оформляют отдельно.':scopeChoice()?.description||'';
  if(multiScope()){const ids=chosen().map(c=>c.id),exclusive=chosen().some(c=>c.exclusive);for(const [id,r] of scopeItems){r.check.disabled=!r.check.checked&&((t.scopeChoices.find(c=>c.id===id)?.exclusive&&ids.length>0)||exclusive||(id==='representation'&&ids.includes('representationExtended'))||(id==='representationExtended'&&ids.includes('representation')));r.details.hidden=!r.check.checked;}}
+ holders.missingPassport.hidden=!showPassport();holders.missingRegistrationAddress.hidden=!showAddress();
+ if(!showPassport())fields.missingPassport.value='';if(!showAddress())fields.missingRegistrationAddress.value='';
+ const needsExtraPassport=showPassport()&&!fields.missingPassport.value.trim(),needsExtraAddress=showAddress()&&!fields.missingRegistrationAddress.value.trim(),needsData=supplemental()&&(dataPending||dataError||!requiredData||needsExtraPassport||needsExtraAddress);
  const needsScope=unified&&(multiScope()?(!chosen().length||selectedPayload().some(c=>Object.values(c).some(v=>!v))):(!scopeChoice()||customScope()&&!fields.scopeText.value.trim()||scopeChoice()?.requiresTarget&&!fields.scopeTarget.value.trim()||scopeChoice()?.requiresSubject&&!fields.scopeSubject.value.trim())),needsPass=manualPass&&!fields.manualPassport.value.trim(),needsPhone=unified&&!fields.phone.value.trim(),issuerMissing=unified&&Array.isArray(t.needs)&&t.needs.length>0;
- save.disabled=busy||!entityId||!t||!options.ready||(!employeeId&&(!manual||!fields.name.value.trim()))||needsScope||needsPass||needsPhone||issuerMissing||(unified&&(phonePending||mismatch()));
+ save.disabled=busy||!entityId||!t||!options.ready||(!employeeId&&(!manual||!fields.name.value.trim()))||needsScope||needsPass||needsData||needsPhone||issuerMissing||(unified&&(phonePending||mismatch()));
  if(uncertain)return;
  if(issuerMissing){msg.textContent='В карточке компании не хватает реквизитов: '+t.needs.join(', ')+'.';return;}
  if(unified&&mismatch()){msg.textContent='Для выбранных полномочий установлен срок в один календарный месяц с даты выдачи.';return;}
- msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!options.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':reviewScope()?'Word будет скачан и внесён в реестр как черновик для проверки юристом до подписи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
- fields.phone.oninput=()=>{phoneRevision++;phonePending=false;status();};fields.scopeTarget.oninput=fields.scopeSubject.oninput=fields.scopeText.oninput=fields.manualPassport.oninput=status;
+ msg.textContent=!entityId?'Сначала выберите компанию.':!t?'Для компании нет доступного типа доверенности или тип ещё не выбран.':!options.ready?'Формирование Word временно недоступно.':mismatch()?'По этому бланку срок — 1 календарный месяц с даты выдачи. При другом сроке Word будет черновиком.':(!employeeId&&!manual)?'Выберите человека из справочника.':supplemental()&&dataPending?'Проверяем наличие обязательных данных…':supplemental()&&dataError?'Не удалось проверить кадровые данные. Выберите сотрудника повторно или обратитесь в кадровую службу.':needsExtraPassport?'Введите недостающие паспортные данные для этой доверенности.':needsExtraAddress?'Введите недостающий адрес регистрации для этой доверенности.':needsScope?'Выберите полномочия и заполните обязательные поля.':needsPass?'Укажите паспортные данные представителя вручную.':phonePending&&unified?'Подгружаем контактный телефон…':needsPhone?'Укажите телефон для связи.':reviewScope()?'Word будет скачан и внесён в реестр как черновик для проверки юристом до подписи.':(t.sampleOnly||t.incomplete||!unified&&manual&&t.passport)?'Word потребует дополнения перед подписью.':'Word будет внесён в реестр; подпись оформляется отдельно.';}
+ fields.phone.oninput=()=>{phoneRevision++;phonePending=false;status();};fields.scopeTarget.oninput=fields.scopeSubject.oninput=fields.scopeText.oninput=fields.manualPassport.oninput=fields.missingPassport.oninput=fields.missingRegistrationAddress.oninput=status;
+ async function checkRequirements(id){
+  const revision=++dataRevision;if(!supplemental()||!formCurrent())return;
+  dataPending=true;dataError=false;status();
+  try{const r=await poaApi('requirements',undefined,id);if(formCurrent()&&revision===dataRevision&&String(employeeId)===String(id)){
+   if(String(r?.id)!==String(id)||typeof r.passportMissing!=='boolean'||typeof r.addressMissing!=='boolean')throw Error('Неверный ответ');
+   requiredData=r;}}
+  catch{if(revision===dataRevision){requiredData=null;dataError=true;}}
+  finally{if(revision===dataRevision){dataPending=false;status();}}
+ }
  async function fill(id){
-  const revision=++phoneRevision;manual=id==='manual';employeeId=manual?'':id;fields.name.value='';fields.position.value='';fields.manualPassport.value='';fields.phone.value='';
-  phonePending=!!employeeId&&!!t?.unified;status();
+  const revision=++phoneRevision;manual=id==='manual';employeeId=manual?'':id;fields.name.value='';fields.position.value='';fields.manualPassport.value='';fields.phone.value='';fields.missingPassport.value='';fields.missingRegistrationAddress.value='';dataRevision++;requiredData=null;dataPending=false;dataError=false;
+  phonePending=!!employeeId&&!!t?.unified;status();if(supplemental())checkRequirements(employeeId);
   if(!rosterAllowed||!employeeId||!t?.unified||!formCurrent())return;
   try{const e=narrowRoster?await poaApi('roster',undefined,employeeId):null;if(formCurrent()&&revision===phoneRevision&&!fields.phone.value&&String(e?.id)===String(id)&&typeof e?.phone==='string')fields.phone.value=e.phone.slice(0,64);
   }catch{/* Existing ACL denial or absent record: use a manually entered contact. */}
@@ -170,7 +199,7 @@ async function aPoaWizard(){
  }
  }
 
- function templates(){const ts=(options.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);status();}
+ function templates(){const ts=(options.templates||[]).filter(x=>x.direct&&String(x.entityId)===String(entityId));const unified=ts.find(x=>x.unified),complete=ts.filter(x=>!x.incomplete&&!x.sampleOnly);t=unified||(ts.length===1?ts[0]:complete.length===1?complete[0]:null);holders.tpl.hidden=!!unified||ts.length<2;poaPicker(fields.tpl,ts.map(x=>[x.key,x.title]),t?.key||'',key=>{t=ts.find(x=>x.key===key);defaultTerm();status();},'Тип доверенности');scopes();defaultTerm();if(t?.unified&&employeeId&&!fields.phone.value)fill(employeeId);else if(supplemental()&&!requiredData&&!dataPending)checkRequirements(employeeId);status();}
  const emps=directory.map(e=>[String(e.id),e.full_name||[e.last_name,e.first_name].filter(Boolean).join(' ')]);
  poaPicker(fields.person,[...emps,['manual','Нет в справочнике · ввести вручную']],manual?'manual':'',fill,'Кому выдать',rosterAllowed);
  if(!rosterAllowed){fields.person.querySelector('button').disabled=true;const note=document.createElement('small');note.className='hr-hint';note.textContent='Для автозаполнения кадровых данных используйте доступную роль АХО или администратора. Сейчас можно ввести представителя вручную.';holders.person.append(note);}
@@ -181,11 +210,11 @@ async function aPoaWizard(){
  if(!formCurrent()){save.disabled=true;msg.textContent='Роль изменилась. Откройте форму заново.';return;}
  const e=directory.find(x=>String(x.id)===String(employeeId)),v={requestId:token,entityId,employeeId,kind:e?.employment_type||(manual&&t.unified?'external':'staff'),templateKey:t.key,templateVersion:t.version,issued:fields.issued.value,start:fields.start.value,end:fields.end.value};
  if(manual){v.name=fields.name.value.trim();if(t.position)v.position=fields.position.value.trim();}
- if(t.unified){if(multiScope())v.scopes=selectedPayload();else{v.scopeId=scopeId;if(customScope())v.scopeText=fields.scopeText.value.trim();if(scopeChoice()?.requiresTarget)v.scopeTarget=fields.scopeTarget.value.trim();if(scopeChoice()?.requiresSubject)v.scopeSubject=fields.scopeSubject.value.trim();}if(fields.phone.value.trim())v.phone=fields.phone.value.trim();if(manual&&t.passport)v.manualPassport=fields.manualPassport.value.trim();}
+ if(t.unified){if(multiScope())v.scopes=selectedPayload();else{v.scopeId=scopeId;if(customScope())v.scopeText=fields.scopeText.value.trim();if(scopeChoice()?.requiresTarget)v.scopeTarget=fields.scopeTarget.value.trim();if(scopeChoice()?.requiresSubject)v.scopeSubject=fields.scopeSubject.value.trim();}if(fields.phone.value.trim())v.phone=fields.phone.value.trim();if(manual&&t.passport)v.manualPassport=fields.manualPassport.value.trim();if(showPassport())v.missingPassport=fields.missingPassport.value.trim();if(showAddress())v.missingRegistrationAddress=fields.missingRegistrationAddress.value.trim();}
  if(!v.issued||!v.start||!v.end||v.start<v.issued||v.end<=v.start){msg.textContent='Проверьте даты: окончание должно быть позже начала.';details.open=true;return;}
  busy=true;form.inert=true;save.disabled=true;m.querySelector('.hr-x').disabled=true;msg.textContent='Формируем Word…';
  try{const out=await poaApi('issue',v);m.remove();ah.tab='poa';ah.poaStatus='';ah.poaLe='';try{await aPoaDownload(out.id,out.number);hToast(out.status==='draft_incomplete'?'Черновик Word скачан. Проверьте указанные основания до подписи.':'Word скачан. Запись внесена в реестр.');}catch{hToast('Запись сохранена. Повторите скачивание Word из реестра.');}await aReload();}
- catch(e){uncertain=!e.response;msg.textContent=uncertain?'Ответ не получен. Нажмите повторно в этом окне, чтобы проверить тот же запрос.':({403:'Недостаточно прав для оформления. Проверьте доступ к справочнику сотрудников.',409:'Данные или бланк изменились. Откройте форму заново.',422:'Проверьте реквизиты, контакт, полномочия и сроки. Если данные компании или сотрудника отсутствуют, заполните карточку.',429:'Слишком много попыток. Повторите позднее.',503:'Формирование Word временно недоступно.'}[e.response?.status]||'Не удалось сформировать Word. Проверьте данные и повторите.');}
+ catch(e){uncertain=!e.response;msg.textContent=uncertain?'Ответ не получен. Нажмите повторно в этом окне, чтобы проверить тот же запрос.':({403:'Недостаточно прав для оформления. Проверьте доступ к справочнику сотрудников.',409:'Данные или бланк изменились. Откройте форму заново.',422:'Проверьте указанные поля доверенности и обязательные реквизиты. Если кадровые данные изменились, откройте форму заново.',429:'Слишком много попыток. Повторите позднее.',503:'Формирование Word временно недоступно.'}[e.response?.status]||'Не удалось сформировать Word. Проверьте данные и повторите.');}
  finally{busy=false;form.inert=uncertain;m.querySelector('.hr-x').disabled=false;save.disabled=false;}
  };
 }

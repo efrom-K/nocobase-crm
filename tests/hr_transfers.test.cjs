@@ -27,7 +27,7 @@ test('transaction, current permissions, no historical backfill, idempotent trans
  result=await svc.history(hr,1);assert.equal(result.events.length,4);assert.equal(result.events.filter(x=>x.kind==='private_changed').length,2);assert.equal(result.events.find(x=>x.kind==='card_changed').changes[0].after,'QA renamed');assert.ok(result.events.slice(0,3).every(x=>Number(x.actor_id)===102));
  const serialized=JSON.stringify(result);for(const canary of ['QA-PHONE-PRIVATE','QA-NEW-PHONE','QA-PASSPORT-CANARY','QA-NEW-PASSPORT','QA-HOME-CANARY'])assert.ok(!serialized.includes(canary));
  await sql("UPDATE crm_employees SET position='QA system',\"updatedAt\"=now() WHERE id=1");result=await svc.history(hr,1);assert.equal(result.events[0].kind,'card_changed');assert.equal(result.events[0].actor_id,null);
- await sql(`INSERT INTO "dataSourcesRolesResources" VALUES ('main','hr','crm_employees',true)`);await assert.rejects(svc.history(hr,1),code(403));await sql(`DELETE FROM "dataSourcesRolesResources"`);
+ await sql(`INSERT INTO "dataSourcesRolesResources" ("dataSourceKey","roleName",name,"usingActionsConfig") VALUES ('main','hr','crm_employees',true)`);await assert.rejects(svc.history(hr,1),code(403));await sql(`DELETE FROM "dataSourcesRolesResources"`);
  const rollback=fs.readFileSync(path.join(__dirname,'../plugins/hr-transfers/rollback.sql'),'utf8');await pg.exec(rollback);assert.equal((await sql('SELECT count(*)::int AS n FROM kn_hr_employee_history'))[0].n,8);
  await pg.close();
 });
@@ -40,4 +40,43 @@ test('all entity links are versioned; stale shared and unassigned requests are r
   await pg.exec(`UPDATE crm_employees SET ${change} WHERE id=${employeeId}`);await assert.rejects(svc.issue(hr,request),code(409));
   assert.ok(!(await svc.history(hr,employeeId)).events.some(r=>r.kind==='transfer'));
  }await pg.close();
+});
+
+
+test('director requires active membership, exact unscoped grants and respects individual readonly',async()=>{
+ const pg=new PGlite();await pg.exec(fixture);await pg.exec(up);
+ const sql=async(q,b=[],tx=pg)=>(await tx.query(q,b)).rows;
+ const db={sequelize:{query:async(q,{bind,transaction})=>[await sql(q,bind,transaction||pg)],transaction:fn=>pg.transaction(fn)}};
+ const svc=service({db}),director=role('company_director',105),readOnly=role('company_director',106);
+ const opt=await svc.options(director,1);assert.equal(opt.allowTransfer,true);assert.ok(opt.suggestions.includes('QA roster same'));assert.ok(!opt.suggestions.includes('QA roster other'));
+ assert.equal((await svc.options(readOnly,1)).allowTransfer,false);assert.equal((await svc.history(readOnly,1)).facts.length,2);
+ const payload={employeeId:1,entityId:10,expectedVersion:opt.version,newPosition:'QA director transfer',comment:'QA director order',requestId:crypto.randomUUID()};
+ for(const c of [readOnly,role('company_director',103),role('aho',105),root])await assert.rejects(svc.issue(c,payload),code(403));
+ for(const c of [role('company_director',103),role('aho',105)])await assert.rejects(svc.history(c,1),code(403));
+ // Unrelated or scoped roster entries never appear as suggestions.
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=22 WHERE "rolesResourceId"=1053`);
+ assert.equal((await svc.options(director,1)).allowTransfer,true);assert.ok(!(await svc.options(director,1)).suggestions.includes('QA roster same'));
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null WHERE "rolesResourceId"=1053`);
+ // The entire historical field set is required, not just visible position.
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields=fields-'rate' WHERE "rolesResourceId"=1051 AND name='view'`);
+ await assert.rejects(svc.history(director,1),code(403));await assert.rejects(svc.options(director,1),code(403));
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields=fields||'"rate"'::jsonb WHERE "rolesResourceId"=1051 AND name='view'`);
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=99 WHERE "rolesResourceId"=1051 AND name='view'`);
+ await assert.rejects(svc.history(director,1),code(403));await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null WHERE "rolesResourceId"=1051 AND name='view'`);
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields='["id"]' WHERE "rolesResourceId"=1052`);
+ await assert.rejects(svc.history(director,1),code(403));await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields='["id","name"]' WHERE "rolesResourceId"=1052`);
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields='["department"]' WHERE "rolesResourceId"=1051 AND name='update'`);
+ assert.equal((await svc.options(director,1)).allowTransfer,false);await assert.rejects(svc.issue(director,payload),code(403));
+ await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET fields='["position"]',"scopeId"=88 WHERE "rolesResourceId"=1051 AND name='update'`);
+ await assert.rejects(svc.issue(director,payload),code(403));await pg.exec(`UPDATE "dataSourcesRolesResourcesActions" SET "scopeId"=null WHERE "rolesResourceId"=1051 AND name='update'`);
+ const before=(await sql("SELECT to_jsonb(e)-ARRAY['position','updatedAt'] AS e FROM crm_employees e WHERE id=1"))[0].e;
+ assert.equal((await svc.issue(director,payload)).ok,true);
+ assert.deepEqual((await sql("SELECT to_jsonb(e)-ARRAY['position','updatedAt'] AS e FROM crm_employees e WHERE id=1"))[0].e,before);
+ const history=await svc.history(director,1);assert.equal(Number(history.events[0].actor_id),105);assert.equal(history.events[0].changes[0].after,'QA director transfer');
+ for(const secret of ['QA-PHONE-PRIVATE','QA-PASSPORT-CANARY','QA-HOME-CANARY'])assert.ok(!JSON.stringify(history).includes(secret));
+ assert.equal((await svc.history(readOnly,1)).events[0].kind,'transfer');
+ // Fail closed on disabled config even when the role has global strategy permissions.
+ await pg.exec(`UPDATE "dataSourcesRolesResources" SET "usingActionsConfig"=false WHERE id=1051; UPDATE roles SET strategy='{"actions":["view","update"]}' WHERE name='company_director'`);
+ await assert.rejects(svc.history(director,1),code(403));assert.equal((await svc.options(hr,1)).allowTransfer,true);assert.equal((await svc.options(admin,1)).allowTransfer,true);
+ await pg.close();
 });

@@ -8,7 +8,7 @@ async function make(t){
  const profiles=[makeProfile(10,'Демо М'),makeProfile(5,'Демо КН')];
  const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:profiles,layouts:[]}), info=await svc.info(ctx);
  const base=(id=10,y=2026)=>({entityId:id,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===id).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:y+'-12-11T09:00',start:y+'-12-11T09:00',end:(y+1)+'-12-11T09:00'});
- return {ctx,pg,svc,info,base};
+ return {ctx,pg,db,svc,info,base};
 }
 test('per-issuer/year serial, no overwrite of historical records, >99, idempotent retry, rollback and identity',async t=>{
  const {ctx,pg,svc,info,base}=await make(t);
@@ -162,4 +162,43 @@ test('manual paper-signature mark is owner/role constrained, immutable, auditabl
  const dir=require('node:path').join(__dirname,'../plugins/aho-poa'),fs=require('node:fs');const sql=fs.readFileSync(dir+'/signature-up.sql','utf8');assert.ok(fs.readFileSync(dir+'/up.sql','utf8').includes(sql.split('-- Existing kn_poa_registry_lock')[0]));await pg.exec(sql);
  assert.equal(Number((await pg.query('select count(*) n from kn_poa_signature_marks')).rows[0].n),2);
  assert.equal((await pg.query('select status from crm_aho_poa where id='+d.id)).rows[0].status,'draft_incomplete');
+});
+
+test('missing selected-employee fields are one-off, guarded, and never written to HR',async t=>{
+ const {ctx,pg,svc,base}=await make(t);
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN reg_address text; DELETE FROM crm_hr_private WHERE employee_id=8");
+ assert.deepEqual(await svc.requirements(ctx,8),{id:8,passportMissing:true,addressMissing:true});
+ await assert.rejects(svc.requirements({state:{currentUser:{id:5},currentRoles:['root']}},8),{status:403});
+ await assert.rejects(svc.requirements(ctx,9999),{status:404});
+ const v=base();
+ await assert.rejects(svc.issue(ctx,v),{status:422});
+ await assert.rejects(svc.issue(ctx,{...v,missingPassport:'QA-ONE-OFF',missingRegistrationAddress:'QA-FORBIDDEN-ADDRESS'}),{status:409});
+ const payload={...v,missingPassport:'QA-ONE-OFF'};
+ const r=await svc.issue(ctx,payload),f=await svc.attachment(ctx,r.id),xml=await (await JSZip.loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-ONE-OFF/);assert.doesNotMatch(xml,/QA-OTHER-NO-DISCLOSURE/);
+ assert.equal(Number((await pg.query('select count(*) n from crm_hr_private where employee_id=8')).rows[0].n),0);
+ assert.doesNotMatch(JSON.stringify(await svc.document(ctx,r.id)),/QA-ONE-OFF/);
+ assert.doesNotMatch(JSON.stringify((await pg.query('select * from kn_poa_documents')).rows),/QA-ONE-OFF/);
+ await pg.exec("INSERT INTO crm_hr_private VALUES(8,'QA-NOW-PRESENT',null)");
+ assert.deepEqual(await svc.issue(ctx,payload),r); // original immutable retry survives HR edits
+ await assert.rejects(svc.issue(ctx,{...base(),missingPassport:'QA-OVERRIDE'}),{status:409});
+ assert.deepEqual(await svc.requirements(ctx,8),{id:8,passportMissing:false,addressMissing:true});
+ await pg.exec("INSERT INTO crm_hr_private VALUES(8,'QA-DUPLICATE',null)");
+ await assert.rejects(svc.requirements(ctx,8),{status:409});await assert.rejects(svc.issue(ctx,base()),{status:409});
+ assert.equal(Number((await pg.query('select count(*) n from crm_aho_poa')).rows[0].n),1);
+});
+test('partial private record accepts only missing address for address-required grant',async t=>{
+ const {ctx,pg,db}=await make(t);
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN reg_address text");
+ const profile={...makeProfile(10,'Демо М'),scopes:{mail:{text:'Учебный адресный вариант',sourceRef:'QA-only',addressRequired:true}}};
+ const svc=service({db,templates:[],key:crypto.randomBytes(32),issuerProfiles:[profile],layouts:[]}),info=await svc.info(ctx);
+ const base=()=>({entityId:10,requestId:crypto.randomUUID(),templateKey:'letterhead',templateVersion:info.templates.find(x=>x.entityId===10).version,employeeId:8,phone:'+7 (000) 000-00-00',scopeId:'mail',issued:'2026-12-11T09:00',start:'2026-12-11T09:00',end:'2027-12-11T09:00'});
+ assert.equal(info.templates.find(x=>x.entityId===10).scopeChoices.find(x=>x.id==='mail').addressRequired,true);
+ await assert.rejects(svc.issue(ctx,base()),{status:422});
+ await assert.rejects(svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-ADDRESS',missingPassport:'QA-OVERRIDE'}),{status:409});
+ const r=await svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-ADDRESS'}),f=await svc.attachment(ctx,r.id),xml=await (await JSZip.loadAsync(Buffer.from(f.base64,'base64'))).file('word/document.xml').async('text');
+ assert.match(xml,/QA-ADDRESS/);assert.match(xml,/QA-PASSPORT-ONLY-WORD/);
+ assert.deepEqual((await pg.query('select reg_address from crm_hr_private where employee_id=8')).rows,[{reg_address:null}]);
+ await pg.exec("UPDATE crm_hr_private SET reg_address='QA-NOW-PRESENT' WHERE employee_id=8");
+ await assert.rejects(svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-OVERRIDE'}),{status:409});
 });

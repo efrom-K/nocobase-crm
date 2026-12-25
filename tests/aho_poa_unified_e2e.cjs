@@ -6,7 +6,7 @@ const {setup}=require('./aho_poa_support.cjs'),{service}=require('../plugins/aho
 function expand(file){return fs.readFileSync(path.join(root,file),'utf8').replace(/^\/\/ @include (\S+)[ \t]*$/gm,(_,s)=>expand(s));}
 (async()=>{let browser;const {pg,db,ctx}=await setup({protectedWord:true});const activeRole=process.env.AHO_UI_ROLE||'aho';ctx.state.currentRoles=[activeRole];
 try{
- await pg.exec("ALTER TABLE crm_employees ADD COLUMN IF NOT EXISTS phone text; UPDATE crm_employees SET full_name='Учебный Сотрудник',phone='+7 900 000 00 01' where id=8; UPDATE crm_employees SET full_name='Нет телефона' where id=9; UPDATE crm_legal_entities SET name='Нет реквизитов' WHERE id=2; INSERT INTO crm_legal_entities VALUES(5,'ООО Учебная компания','0000000000','770001001','0000000000000','г. Тест, учебный адрес','Учебный Подписант')");
+ await pg.exec("ALTER TABLE crm_hr_private ADD COLUMN reg_address text; DELETE FROM crm_hr_private WHERE employee_id=9; ALTER TABLE crm_employees ADD COLUMN IF NOT EXISTS phone text; UPDATE crm_employees SET full_name='Учебный Сотрудник',phone='+7 900 000 00 01' where id=8; UPDATE crm_employees SET full_name='Нет телефона' where id=9; UPDATE crm_legal_entities SET name='Нет реквизитов' WHERE id=2; INSERT INTO crm_legal_entities VALUES(5,'ООО Учебная компания','0000000000','770001001','0000000000000','г. Тест, учебный адрес','Учебный Подписант')");
  const svc=service({db,templates:[],layouts:[],issuerProfiles:[{id:5,crmName:'ООО Учебная компания',legalName:'ООО Учебная компания',role:'Директор',basis:'Устав',place:'г. Тест',sourceRef:'QA-only'}],key:require('node:crypto').randomBytes(32)});
  browser=await chromium.launch({executablePath:process.env.CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking']});
  const page=await browser.newPage({viewport:{width:1280,height:850},locale:'ru-RU',timezoneId:'America/New_York'});
@@ -24,6 +24,7 @@ try{
    if(params?.filterByTk){phoneGets.push(params.filterByTk);out=await svc.roster(ctx,params.filterByTk);assert.deepEqual(Object.keys(out).sort(),['id','phone']);}
    else{poaRosterRequests.push(1);out=await svc.roster(ctx);for(const row of Array.isArray(out)?out:out.rows){assert.deepEqual(Object.keys(row).sort(),['employment_type','full_name','id','position']);}}
   }
+  else if(url==='crmAhoPoa:requirements'){out=await svc.requirements(ctx,params.filterByTk);assert.deepEqual(Object.keys(out).sort(),['addressMissing','id','passportMissing']);}
   else if(url==='crm_aho_poa:list')out=(await pg.query('select p.*,d.starts_at poa_starts_at,d.ends_at poa_ends_at,m.signed_at poa_signed_at,true poa_can_print from crm_aho_poa p left join kn_poa_documents d on d.registry_id=p.id left join kn_poa_signature_marks m on m.registry_id=p.id')).rows;
   else if(url==='crmAhoPoa:issue'){issued.push(data);out=await svc.issue(ctx,data);}
   else if(url==='crmAhoPoa:sign'){out=await svc.sign(ctx,data);}
@@ -74,6 +75,11 @@ try{
  await page.locator('tr[data-rec="poa:4"]').getByText('Действует',{exact:true}).waitFor();await page.getByRole('button',{name:'Действующие · 1',exact:true}).waitFor();
  await page.locator('tr[data-rec="poa:4"]').click();await page.locator(".hr-box-t small").getByText(/Подпись отмечена/).waitFor();assert.equal(await page.locator('[data-sign]').count(),0);
  const lastDownload=page.waitForEvent('download');await page.locator('[data-word]').click();const lastFile=await lastDownload;assert.ok(original.equals(fs.readFileSync(await lastFile.path())));
+ await page.getByRole('button',{name:'Закрыть',exact:true}).click();
+ await page.locator('tr[data-rec="poa:3"]').waitFor();await action.click();await select('Компания','ООО Учебная компания');await select('Кому выдать','Нет телефона');await select('Полномочия','Получение корреспонденции');
+ const fallback=page.locator('[name=missingPassport]');await fallback.waitFor();assert.ok(await page.locator('[name=missingRegistrationAddress]').isHidden());assert.ok(await save.isDisabled());
+ await fallback.fill('QA-MISSING-PASSPORT');await phone.fill('+7 900 000 00 04');assert.ok(await save.isEnabled());const extra=page.waitForEvent('download');await save.click();const ef=await extra,ex=require('node:child_process').execFileSync('unzip',['-p',await ef.path(),'word/document.xml'],{encoding:'utf8'});assert.match(ex,/QA-MISSING-PASSPORT/);assert.doesNotMatch(ex,/QA-PASSPORT-ONLY-WORD/);assert.equal(Number((await pg.query('select count(*) n from crm_hr_private where employee_id=9')).rows[0].n),0);
+ assert.equal(issued[4].missingPassport,'QA-MISSING-PASSPORT');assert.ok(!('missingRegistrationAddress' in issued[4]));
  assert.ok(!operations.some(x=>/crmAhoPoa:(draft|approve|preview|document)|crm_hr_private/.test(x)));assert.deepEqual(errors,[]);
  console.log('PASS: real protected service + PGlite + browser, unique per-company numbers, selected Word-only identity, exact reprint, constrained goods and manual issuance');
 }finally{await browser?.close();await pg.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -486,7 +486,8 @@ function hDirectorDashboard() {
   return HR_MODE === 'hr' && hRoleNames().includes('company_director') && !hHrEditor();
 }
 function hAccountReadOnly() { return hr.me?.crmReadOnly === true; }
-function hCan() { return HR_MODE === 'hr' && hHrEditor() && hHasHr() && !hAccountReadOnly(); }
+function hHrRead() { return HR_MODE === 'hr' && hHrEditor() && hHasHr(); }
+function hCan() { return hHrRead() && !hAccountReadOnly(); }
 function hCanHrAttach() { return hCan() && !hDirectorAccount(); }
 function hDirectorAccount() { return hRoleNames().includes('company_director') && !hRoleNames().some(r => ['admin','root','hr'].includes(r)); }
 function hEmp(id) { return hr.d.emps.find(function(e) { return e.id === Number(id); }) || null; }
@@ -1654,7 +1655,7 @@ function hOnClick(e) {
   if (c('a[href^="tel:"], a[href^="mailto:"], a[target], a[data-hrfile], a.hr-cb')) return;
   if (c('[data-att-jump]')) { e.preventDefault(); const target = hRoot().querySelector('#hr-attention'); if (target) target.scrollIntoView(); return; }
   const vacView = c('[data-vac-view]');
-  if (vacView && hCan()) { hr.vacView = vacView.getAttribute('data-vac-view'); hRenderVac(); return; }
+  if (vacView && hHrRead()) { hr.vacView = vacView.getAttribute('data-vac-view'); hRenderVac(); return; }
   const tab = c('[data-tab]');
   if (tab) { hr.tab = tab.getAttribute('data-tab'); hr.only = null; hRender(); try { window.scrollTo(0, 0); } catch (err) { /* песочница */ } return; }
   const act = c('[data-act]'), a = act && act.getAttribute('data-act');
@@ -2580,7 +2581,7 @@ function hOpenVac(v, preset, after) {
 }
 function hRenderVac() {
   const box = hBody();
-  if (!hCan()) { hRenderVacCalendar(box); return; }
+  if (!hHrRead()) { hRenderVacCalendar(box); return; }
   box.innerHTML = '<div class="hr-tabs" role="group" aria-label="Разделы справочника">' + [['calendar', 'Календарь'], ['files', 'PDF по отделам']].map(function(v) {
     return '<button type="button" class="hr-tab' + (hr.vacView === v[0] ? ' on' : '') + '" data-vac-view="' + v[0] + '">' + v[1] + '</button>';
   }).join('') + '</div><div data-vac-body></div>';
@@ -2621,11 +2622,11 @@ function hWireSickFiles(m, record) {
     const rows = hRows(await files.list({ paginate: false, filter: { sick_leave_id: record.id }, fields: ['id', 'name'] }));
     list.innerHTML = rows.map(function(f) {
       return '<div><button type="button" class="hr-btn sm" data-sick-download="' + f.id + '">' + hEsc(f.name) + '</button>'
-        + '<button type="button" class="hr-fdel" data-sick-remove="' + f.id + '" aria-label="Удалить вложение">✕</button></div>';
+        + (hCan() ? '<button type="button" class="hr-fdel" data-sick-remove="' + f.id + '" aria-label="Удалить вложение">✕</button>' : '') + '</div>';
     }).join('') || '<div class="hr-hint">Файлов нет</div>';
   };
   load().catch(function() { list.textContent = 'Не удалось загрузить список файлов'; });
-  input.addEventListener('change', async function() {
+  input?.addEventListener('change', async function() {
     const selected = Array.from(input.files || []);
     input.value = ''; input.disabled = true;
     try {
@@ -2662,7 +2663,13 @@ function hWireSickFiles(m, record) {
   });
 }
 function hOpenSick(v, preset, after) {
-  if (!hCan() || !hr.d.sick) return;
+  if (!hHrRead() || !hr.d.sick) return;
+  if (!hCan()) {
+    if (!v) return;
+    const spec = [['employee_id','Сотрудник','select',hEmpOpts],['leave_type','Вид больничного','select',HR_SICK_TYPES],['start_date','С','date'],['end_date','По','date'],['document_no','Номер больничного','text'],['note','Заметки','textarea']];
+    const m = hModal('<div class="hr-box-h"><div class="hr-box-t">Больничный</div><button class="hr-x">✕</button></div><div class="hr-box-b">' + hForm(spec,v) + '<div class="hr-files"><b>Вложения</b><div class="hr-lines" data-sick-files></div></div></div>');
+    m.querySelectorAll('input,select,textarea').forEach(n => n.disabled = true); hWireSickFiles(m,v); return;
+  }
   hEdit({ coll: 'crm_sick_leaves', rec: v, preset: preset, title: v ? 'Больничный: ' + ((hEmp(v.employee_id) || {}).full_name || '') : 'Новый больничный',
     spec: [['employee_id', 'Сотрудник', 'select', hEmpOpts, 1], ['leave_type', 'Вид больничного', 'select', HR_SICK_TYPES, 1], ['start_date', 'С', 'date', null, 1], ['end_date', 'По (включительно)', 'date', null, 1],
       ['document_no', 'Номер больничного', 'text'], ['note', 'Заметки', 'textarea']],
@@ -2684,7 +2691,7 @@ function hSickXlsx() {
   }] });
 }
 function hRenderVacCalendar(box, sick) {
-  if (sick && (!hCan() || !hr.d.sick)) { box.innerHTML = '<div class="hr-empty">Больничные недоступны</div>'; return; }
+  if (sick && (!hHrRead() || !hr.d.sick)) { box.innerHTML = '<div class="hr-empty">Больничные недоступны</div>'; return; }
   const y = hr.year, diy = hDays(y + '-01-01', (y + 1) + '-01-01'), t = hToday(), can = hCan();
   const mw = HR_MONTHS.map(function(x, i) { return hDays(hIso(new Date(y, i, 1)), hIso(new Date(y, i + 1, 1))) / diy * 100; });
   const bg = mw.map(function(w, i) { return '<i style="width:' + w + '%;"' + (i % 2 ? ' class="odd"' : '') + '></i>'; }).join('');
@@ -2709,7 +2716,7 @@ function hRenderVacCalendar(box, sick) {
   }).join('');
   if (sick) {
     box.innerHTML = '<div class="hr-bar"><button class="hr-btn" data-act="year" data-d="-1">‹ ' + (y - 1) + '</button><b style="font-size:16px;">' + y + '</b><button class="hr-btn" data-act="year" data-d="1">' + (y + 1) + ' ›</button>'
-      + '<button class="hr-btn" data-act="sickxlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button class="hr-new" data-act="newsick">＋ Больничный</button></div>'
+      + (can ? '<button class="hr-btn" data-act="sickxlsx" style="margin-left:auto;">⬇ Выгрузить в Excel</button><button class="hr-new" data-act="newsick">＋ Больничный</button>' : '') + '</div>'
       + '<div class="hr-hint">Нажмите на шкалу, чтобы добавить больничный с выбранной даты, или на полоску, чтобы изменить запись.</div>'
       + '<div class="hr-card"><table class="hr-tl"><thead><tr><td class="nm"></td><td><div class="hr-months">' + HR_MONTHS.map(function(x, i) { return '<i style="width:' + mw[i] + '%;">' + x + '</i>'; }).join('') + '</div></td><td class="rest hr-hint">дней за год</td></tr></thead><tbody>'
       + (rows || '<tr><td colspan="3" class="hr-hint">Нет штатных сотрудников</td></tr>') + '</tbody></table></div>';

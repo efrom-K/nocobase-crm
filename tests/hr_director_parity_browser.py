@@ -30,6 +30,9 @@ with sync_playwright() as pw:
    tabs=page.locator('.hr-tile[data-tab]').evaluate_all('(xs)=>xs.map(x=>x.dataset.tab)');assert set(['staff','hire','vac','sick','safety','mil','docs','own']).issubset(set(tabs)),tabs
    assert page.locator('[data-crm-settings]').count()==0
    assert page.locator('button[data-act="newemp"]').count()==(0 if readonly else 1)
+   page.locator('[data-tab="sick"]').first.click(); assert 'Больничные недоступны' not in page.locator('#crm-hr').inner_text(); assert page.locator('[data-act="newsick"]').count()==(0 if readonly else 1)
+   page.locator('[data-tab="home"]').first.click(); page.locator('[data-tab="vac"]').first.click(); page.locator('[data-vac-view="files"]').click(); assert page.locator('[data-files="vac_schedule"]').count()==1; assert page.locator('[data-fup]').count()==0
+   page.locator('[data-tab="home"]').first.click()
    page.locator('[data-tab="staff"]').first.click();page.locator('tr[data-emp="1"]').click()
    card=page.locator('[data-hr-emp]');card.wait_for();assert 'QA-PASSPORT-CANARY' in card.inner_text();assert card.locator('[data-transfer-section]').count()==1
    card.locator('[data-transfer-history]').click();card.get_by_text('QA History',exact=True).wait_for()

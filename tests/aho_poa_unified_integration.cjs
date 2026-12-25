@@ -202,3 +202,14 @@ test('partial private record accepts only missing address for address-required g
  await pg.exec("UPDATE crm_hr_private SET reg_address='QA-NOW-PRESENT' WHERE employee_id=8");
  await assert.rejects(svc.issue(ctx,{...base(),missingRegistrationAddress:'QA-OVERRIDE'}),{status:409});
 });
+
+test('signature migration upgrades the actual previous registry guard without altering existing rows',async t=>{
+ const {ctx,pg,svc,base}=await make(t),n=Date.now(),date=x=>new Date(x+10800000).toISOString().slice(0,16),day=86400000;
+ const a=await svc.issue(ctx,{...base(),issued:date(n-day),start:date(n-day),end:date(n+day)}),before=await svc.attachment(ctx,a.id);
+ const historic=(await pg.query('select * from crm_aho_poa order by id')).rows;
+ await pg.exec("DROP TABLE kn_poa_signature_marks; DROP FUNCTION kn_poa_signature_guard();\nCREATE OR REPLACE FUNCTION kn_poa_registry_guard() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n IF EXISTS(SELECT 1 FROM kn_poa_documents WHERE registry_id=OLD.id) AND\n   (to_jsonb(NEW) - ARRAY['status','updatedAt','updatedById']) IS DISTINCT FROM\n   (to_jsonb(OLD) - ARRAY['status','updatedAt','updatedById']) THEN\n   RAISE EXCEPTION 'Generated document fields cannot be changed';\n END IF;\n IF EXISTS(SELECT 1 FROM kn_poa_documents WHERE registry_id=OLD.id) AND NEW.status IS DISTINCT FROM OLD.status\n   AND (coalesce(OLD.status,'') NOT IN ('active','awaiting_signature','draft_incomplete') OR NEW.status IS DISTINCT FROM 'revoked' OR\n        current_setting('kn_poa.revoke_id',true) IS DISTINCT FROM OLD.id::text) THEN\n   RAISE EXCEPTION 'Cannot reactivate a revoked document';\n END IF;\n RETURN NEW;\nEND $$;\n");
+ await assert.rejects(pg.exec('UPDATE crm_aho_poa SET status=\'active\' WHERE id='+a.id));
+ const migration=require('node:fs').readFileSync(require('node:path').join(__dirname,'../plugins/aho-poa/signature-up.sql'),'utf8');
+ await pg.exec(migration);assert.deepEqual((await pg.query('select * from crm_aho_poa order by id')).rows,historic);assert.deepEqual(await svc.attachment(ctx,a.id),before);
+ assert.equal((await svc.sign(ctx,{id:a.id,confirmed:true})).status,'active');assert.deepEqual(await svc.attachment(ctx,a.id),before);
+});

@@ -6,6 +6,8 @@
     "files": [
       "aho_reminders.py",
       "apply_price_schedule.py",
+      "paperwork_snapshot.js",
+      "backup_paperwork.sh",
       "backup_nocobase.sh",
       "bik_load.py",
       "encrypt_latest.sh",

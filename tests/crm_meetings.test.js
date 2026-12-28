@@ -160,3 +160,50 @@ test('self-selection and self-enrolment use the authenticated actor and preserve
   const full=(await create(directory.slice(1,51).map(p=>p.id))).id;
   await assert.rejects(join(director,full),{status:409});
 });
+
+test('meeting notices follow recipients, replies, protocol and series cancellation; reminders expire', async t => {
+  class ApiError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const sent=[];
+  const directory=Array.from({length:5},(_,i)=>({id:i+1,nickname:'Synthetic '+(i+1)}));
+  const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,list:async(_,q)=>q.includes('filter=')?directory.filter(p=>JSON.parse(q.split('filter=')[1]).id.$in.includes(p.id)):directory,
+    nb:async(_m,path,notice)=>{if(path==='task_notifications:create')sent.push(notice);}});
+  const actor=(id,role={})=>({id,name:'Synthetic '+id,...role});
+  const owner=actor(1,{isDirector:true}), employee=actor(2), employee2=actor(3), admin=actor(4,{isAdmin:true}), outsider=actor(5);
+  const start='2039-03-01T10:00:00+03:00';
+  let now=Date.parse(start)-86400000;
+  t.mock.method(Date,'now',()=>now);
+  const create=(o={})=>store.action(owner,{action:'create',title:'Synthetic',day:'2039-03-01',start:'10:00',end:'11:00',people:[1,2,2,3],...o});
+  const {id}=await create({repeat:'daily',months:3});
+  const url=id=>'/admin/meetpage01?meeting='+id;
+  const drain=async()=>{await store.deliver();const items=sent.splice(0);await store.deliver();assert.equal(sent.length,0);return items;};
+  let notices=await drain();
+  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[[2,url(id)],[3,url(id)]]);
+  await assert.rejects(store.action(outsider,{action:'response',id,response:'yes'}),{status:404});
+  await store.action(employee,{action:'response',id,response:'no'});
+  await store.action(employee,{action:'response',id,response:'no'});
+  await store.action(employee2,{action:'response',id,response:'yes'});
+  await store.action(owner,{action:'response',id,response:'yes'});
+  notices=await drain();
+  assert.deepEqual(notices.map(n=>[n.user_id,n.title,n.url]),[[1,'Ответ на приглашение',url(id)],[1,'Ответ на приглашение',url(id)]]);
+  assert.match(notices[0].text,/Не приду/);
+  assert.match(notices[1].text,/Приду/);
+  await store.action(employee,{action:'comment',id,body:'Discussion'});
+  notices=await drain();assert.deepEqual(notices.map(n=>n.user_id),[1,3]);
+  now=Date.parse(start)-29*60000;
+  notices=await drain();assert.deepEqual(notices.map(n=>[n.user_id,n.title,n.url]),[[1,'Совещание через 29 мин.',url(id)],[3,'Совещание через 29 мин.',url(id)]]);
+  await store.action(owner,{action:'protocol',id,present:[1,3]});
+  notices=await drain();assert.deepEqual(notices.map(n=>n.user_id),[2,3]);
+  await store.action(owner,{action:'protocol',id,present:[1,3]});assert.equal((await drain()).length,0);
+  await store.action(owner,{action:'protocol',id,present:[1]});assert.equal((await drain()).length,2);
+  await store.action(owner,{action:'task',id,person:1,title:'Own task'},async()=>({id:9}));assert.equal((await drain()).length,0);
+  const rows=(await store.read(owner,new URLSearchParams({from:'2039-03-01',to:'2039-03-03'}))).meetings;
+  const seriesTwo=rows[1].id, seriesThree=rows[2].id;
+  await store.action(admin,{action:'joinSelf',id:seriesThree});
+  await store.action(owner,{action:'cancel',id:seriesTwo,series:true});
+  notices=await drain();
+  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[[2,url(seriesTwo)],[3,url(seriesTwo)],[4,url(seriesThree)]]);
+  now=Date.parse('2039-03-04T10:00:00+03:00');assert.equal((await drain()).length,0);
+  const pastSoon=(await create({day:'2039-03-05'})).id;await drain();
+  now=Date.parse('2039-03-05T10:01:00+03:00');assert.equal((await drain()).length,0);
+  assert.equal((await store.read(owner,new URLSearchParams({id:pastSoon}))).meeting.status,'planned');
+});

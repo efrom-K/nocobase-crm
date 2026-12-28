@@ -148,9 +148,14 @@ function createMeetings({file, nb, list, q, ApiError}) {
       });
     } else if (input.action === 'response') {
       if (!['yes', 'no', 'maybe'].includes(input.response) || meeting.status !== 'planned') fail(400, 'Ответ недоступен');
-      if (!query('UPDATE meeting_person SET response=? WHERE meeting_id=? AND user_id=?').run(input.response, meeting.id, actor).changes) {
-        fail(403, 'Ответить могут приглашённые');
-      }
+      const member = roster.find(person => person.user_id === actor);
+      if (!member) fail(403, 'Ответить могут приглашённые');
+      if (member.response !== input.response) transaction(() => {
+        query('UPDATE meeting_person SET response=? WHERE meeting_id=? AND user_id=?').run(input.response, meeting.id, actor);
+        const responses = {yes:'Приду', no:'Не приду', maybe:'Под вопросом'};
+        if (actor !== meeting.organizer) enqueue(meeting, [meeting.organizer], 'Ответ на приглашение',
+          meeting.title + ' · ' + user.name + ': ' + responses[input.response]);
+      });
     } else {
       if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор или администратор');
       if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
@@ -177,21 +182,29 @@ function createMeetings({file, nb, list, q, ApiError}) {
           const update = query('UPDATE meeting_person SET present=? WHERE meeting_id=? AND user_id=?');
           for (const person of roster) update.run(Number(input.present.some(value => id(value) === person.user_id)), meeting.id, person.user_id);
           query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(meeting.id);
-          if (meeting.status !== 'done' || progress !== meeting.progress || decisions !== meeting.decisions) {
-            enqueue(meeting, roster.map(person => person.user_id), 'Итоги совещания', meeting.title);
+          const attendanceChanged = roster.some(person => Boolean(person.present) !== input.present.some(value => id(value) === person.user_id));
+          if (meeting.status !== 'done' || progress !== meeting.progress || decisions !== meeting.decisions || attendanceChanged) {
+            enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor), 'Итоги совещания', meeting.title);
           }
         });
       } else if (input.action === 'cancel') {
         if (meeting.status !== 'planned') fail(409, 'Совещание уже проведено');
         transaction(() => {
-          const occurrences = input.series === true && meeting.series ? query(`SELECT id FROM meeting WHERE series=? AND organizer=?
-            AND day>=? AND status='planned'`).all(meeting.series, meeting.organizer, meeting.day) : [meeting];
+          const wholeSeries = input.series === true && meeting.series;
+          const occurrences = wholeSeries ? query(`SELECT * FROM meeting WHERE series=? AND organizer=?
+            AND day>=? AND status='planned' ORDER BY day,start,id`).all(meeting.series, meeting.organizer, meeting.day) : [meeting];
+          const recipients = new Set([actor]);
           for (const occurrence of occurrences) {
             query("UPDATE meeting SET status='cancelled' WHERE id=?").run(occurrence.id);
             query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(occurrence.id);
+            // Each recipient gets the earliest cancelled occurrence they can actually open.
+            for (const recipient of [occurrence.organizer, ...people(occurrence.id).map(person => person.user_id)]) {
+              if (recipients.has(recipient)) continue;
+              recipients.add(recipient);
+              enqueue(occurrence, [recipient], 'Совещание отменено', occurrence.title +
+                (wholeSeries ? ' · отменены встречи серии с ' : ' · ') + occurrence.day + ' ' + occurrence.start + ' МСК');
+            }
           }
-          enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor), 'Совещание отменено',
-            meeting.title + (input.series === true && meeting.series ? ' · вся серия с ' : ' · ') + meeting.day);
         });
       } else if (input.action === 'task') {
         const person = roster.find(row => row.user_id === id(input.person) && row.present);
@@ -211,7 +224,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
         }).catch(() => console.error('meeting task history unavailable'));
         transaction(() => {
           addEntry('Задача для ' + person.name + ': ' + title, task.id);
-          enqueue(meeting, [person.user_id], 'Задача по совещанию', title);
+          if (person.user_id !== actor) enqueue(meeting, [person.user_id], 'Задача по совещанию', title);
         });
       } else {
         fail(400, 'Неизвестное действие');
@@ -287,6 +300,19 @@ function createMeetings({file, nb, list, q, ApiError}) {
         WHERE n.due<=? ORDER BY n.due,n.id LIMIT 50`).all(Date.now());
       for (const notice of notices) {
         if (!query('SELECT id FROM meeting_notice WHERE id=?').get(notice.id)) continue;
+        if (notice.reminder) {
+          const meeting = query('SELECT status,day,start,organizer FROM meeting WHERE id=?').get(notice.meeting_id);
+          const member = query('SELECT response FROM meeting_person WHERE meeting_id=? AND user_id=?').get(notice.meeting_id,notice.user_id);
+          const starts = Date.parse(meeting.day + 'T' + meeting.start + ':00+03:00');
+          if (meeting.status !== 'planned' || starts <= Date.now() ||
+              (notice.user_id !== meeting.organizer && (!member || member.response === 'no')) ||
+              member?.response === 'no') {
+            query('DELETE FROM meeting_notice WHERE id=?').run(notice.id);
+            continue;
+          }
+          const minutes = Math.ceil((starts - Date.now()) / 60000);
+          notice.title = 'Совещание через ' + minutes + ' мин.';
+        }
         try {
           await nb('POST', 'task_notifications:create', {
             user_id: notice.user_id, title: notice.title, text: notice.body,

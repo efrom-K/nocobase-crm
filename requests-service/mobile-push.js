@@ -23,8 +23,9 @@ function pushMessage(notice) {
   const destination = typeof path === 'string' && path.length <= 1024 &&
     /^\/admin\/[\w-]+(?:\/[\w-]+)*\/?(?:[?#][^\s\\]*)?$/u.test(path) &&
     !/[\x00-\x1f\x7f]/u.test(path) ? path : null;
-  const channel = destination?.split(/[?#]/, 1)[0] === '/admin/payreqpage1'
-    ? 'Заявки на оплату' : channelLabels.get(notice.channel);
+  const page = destination?.split(/[?#]/, 1)[0];
+  const channel = page === '/admin/payreqpage1'
+    ? 'Заявки на оплату' : page === '/admin/meetpage01' ? 'Совещания' : channelLabels.get(notice.channel);
   const clean = (value, limit) => [...String(value || '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim()].slice(0, limit).join('');
   const messenger = notice.channel === 'messenger';
   const sender = messenger ? clean(notice.sender, 120) : '';

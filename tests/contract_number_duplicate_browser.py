@@ -24,7 +24,7 @@ const ctx = {api:{resource(collection){return {
   async update({values}){fixture.writes.push({collection,values});if ('current_stage' in values) fixture.stage=values.current_stage}
 }}, async request(req) {
   fixture.requests.push(req);
-  if (req.url.endsWith(':get')) return {data:{data:{id:7,contract_number:fixture.number}},headers:{'x-kn-move-ticket':fixture.ticket}};
+  if (req.url.endsWith(':get')) return {data:{data:fixture.masked?{id:7}:{id:7,contract_number:fixture.number}},headers:{'x-kn-move-ticket':fixture.ticket}};
   if (fixture.fail) throw conflict();
   return {data:{data:{id:8}}};
 }}};
@@ -134,7 +134,10 @@ def run(page):
     page.evaluate("fixture.ticket=null")
     assert page.evaluate("async()=>{try{await move();return false}catch(e){return true}}")
     assert page.evaluate('state().requests.at(-1).url')=='draft_contracts:get'
-    page.evaluate("fixture.number=' ';fixture.ticket=null")
+    page.evaluate("fixture.masked=true")
+    assert page.evaluate("async()=>{try{await move();return false}catch(e){return true}}")
+    assert page.evaluate('state().requests.at(-1).url')=='draft_contracts:get'
+    page.evaluate("fixture.masked=false;fixture.number=' ';fixture.ticket=null")
     page.evaluate("move()")
     assert page.evaluate('state().requests.at(-1).headers')=={}
     assert not errors,errors

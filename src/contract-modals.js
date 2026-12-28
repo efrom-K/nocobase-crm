@@ -4985,7 +4985,7 @@ async function cmMoveSource(source, id, target, appends) {
   const record = histPayload(res);
   const headers = res && res.headers;
   const ticket = headers && (typeof headers.get === 'function' ? headers.get('x-kn-move-ticket') : headers['x-kn-move-ticket']);
-  if (!record || !record.id) throw new Error('Не удалось загрузить исходный договор');
+  if (!record || !record.id || !Object.prototype.hasOwnProperty.call(record, 'contract_number')) throw new Error('Не удалось проверить номер исходного договора');
   if (String(record.contract_number == null ? '' : record.contract_number).trim() && !ticket) {
     throw new Error('Не удалось подтвердить перенос договора. Повторите попытку.');
   }

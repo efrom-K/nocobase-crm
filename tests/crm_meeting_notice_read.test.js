@@ -52,3 +52,14 @@ test('legacy exact IDs not collected after snapshot and closed card cannot ackno
  const f=fixture([n]);const ack=f.ctx.mtBindNoticeReader(f.root,{meeting:{id:8}},[]);await ack([{id:9,task_id:null}]);assert.equal(n.status,'unread');
  f.dialog.open=false;const pre=f.requests.length;await ack([{id:10,task_id:null}]);assert.equal(f.requests.length,pre);
 });
+
+test('card reads only matched snapshot event notices, not discussion, tasks, other recipients or later arrivals',async()=>{
+ const mk=(id,title,receiver=2,meeting=8,channelName='tasks')=>({id,receiver,title,channelName,status:'unread',options:{url:'/admin/meetpage01?meeting='+meeting}});
+ const notices=[mk(1,'Новое совещание'),mk(2,'Новая серия совещаний'),mk(3,'Совещание сегодня'),mk(4,'Совещание через час'),mk(5,'Совещание через 59 мин.'),mk(6,'Совещание перенесено'),mk(7,'Совещание отменено'),mk(8,'Итоги совещания'),mk(9,TITLE),mk(10,'Задача по совещанию'),mk(11,'Новое совещание',3),mk(12,'Новое совещание',2,9),mk(13,'Новое совещание',2,8,'messenger')];
+ const f=fixture(notices);const snapshot=await f.ctx.mtCardNoticeBefore(8,'2',()=>true);assert.equal(snapshot.length,8);
+ notices.push(mk(14,'Совещание перенесено'));
+ f.doc.hidden=true;await f.ctx.mtAcknowledgeCard(f.root,{meeting:{id:8}},snapshot);assert.equal(notices.filter(x=>x.status==='read').length,0);
+ f.doc.hidden=false;await f.ctx.mtAcknowledgeCard(f.root,{meeting:{id:8}},snapshot);assert.deepEqual(notices.filter(x=>x.status==='read').map(x=>x.id),[1,2,3,4,5,6,7,8]);
+ assert.ok(f.refresh.includes('menu')&&f.refresh.includes('bell'));assert.equal(notices[13].status,'unread');
+ const fresh=await f.ctx.mtCardNoticeBefore(8,'2',()=>true);f.dialog.open=false;await f.ctx.mtAcknowledgeCard(f.root,{meeting:{id:8}},fresh);assert.equal(notices[13].status,'unread');
+});

@@ -171,6 +171,7 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/crm_group_fanout_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meetings_self_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meeting_card_design_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meeting_card_notices_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/task_series_browser.py
       - name: Contract document closing
         run: |

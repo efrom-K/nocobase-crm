@@ -618,7 +618,7 @@
       const input = form.elements.body, file = form.elements.file;
       const resize = () => {
         if (!options.autoSizeComposer) { input.style.height = '34px'; input.style.height = Math.min(input.scrollHeight + 2,90) + 'px'; return; }
-        const min=parseFloat(getComputedStyle(input).minHeight)||34;
+        const min=window.innerWidth<=850?44:34; // matches the shared composer CSS breakpoint
         input.style.overflowY='hidden';input.style.height=min+'px';
         const required=Math.max(min,input.scrollHeight+2);
         input.style.height=Math.min(required,90)+'px';input.style.overflowY=required>90?'auto':'hidden';

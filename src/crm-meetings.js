@@ -106,11 +106,72 @@ function mtInstallStyles() {
 #crm-meetings .mt-people li{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:6px 0}
 #crm-meetings .mt-people li+li{border-top:1px solid var(--mt-line)}
 #crm-meetings .mt-controls{margin-top:12px}
+/* Meeting card: same quiet native-card hierarchy and controls as the registry. */
+#crm-meetings dialog[data-card]{border-radius:8px;background:#fff}
+#crm-meetings [data-card] .mt-modal{color:#1f2433;background:#fff}
+#crm-meetings [data-card] .tk-box-h{align-items:center;padding:16px 22px;gap:12px;border-bottom:1px solid var(--mt-line);background:#fff}
+#crm-meetings [data-card] .tk-box-t{font-size:20px;line-height:1.35;font-weight:600;min-width:0}
+#crm-meetings .mt-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.4;font-weight:400;color:var(--mt-muted);margin-top:5px}
+#crm-meetings [data-card] .tk-card-data{padding:18px 22px;background:#fff}
+#crm-meetings [data-card] .tk-card-section{border:1px solid var(--mt-line);border-radius:6px;margin:0 0 12px;padding:14px 16px;background:#fff}
+#crm-meetings [data-card] .tk-card-section h3{margin:0 0 12px;font-size:15px;font-weight:600;line-height:1.4;color:var(--mt-ink)}
+#crm-meetings [data-card] .tk-card-section .tk-meta{gap:12px 20px;line-height:1.5}
+#crm-meetings [data-card] .tk-meta .l{font-size:12px;color:var(--mt-muted);margin-bottom:3px}
+#crm-meetings [data-card] .tk-form{gap:12px;margin:0}
+#crm-meetings [data-card] .tk-form label{font-size:13px;font-weight:500;line-height:1.45}
+#crm-meetings [data-card] .tk-f :is(input:not([type=checkbox]),textarea,select){margin-top:4px;width:100%;border:1px solid #d5d9e2;border-radius:4px;box-shadow:none;background:#fff}
+#crm-meetings [data-card] .tk-f :is(input:not([type=checkbox]),select){height:34px;padding:6px 10px}
+#crm-meetings [data-card] .tk-f textarea{min-height:76px;resize:vertical}
+#crm-meetings [data-card] .tk-btn{min-height:32px;border-radius:4px;box-shadow:none!important;font-weight:500;white-space:normal}
+#crm-meetings [data-card] button{box-shadow:none!important}
+#crm-meetings [data-card] .tk-actions{justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:8px}
+#crm-meetings [data-card] .mt-section-form{margin-top:12px;gap:12px}
+#crm-meetings [data-card] .mt-owner-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+#crm-meetings [data-card] .mt-owner-form .full{grid-column:auto}
+#crm-meetings [data-card] .mt-owner-form .tk-actions{margin-top:0}
+#crm-meetings [data-card] .mt-people li{padding:6px 0;line-height:1.4}
+#crm-meetings [data-card] .mt-people li:first-child{padding-top:0}
+#crm-meetings [data-card] .mt-people li:last-child{padding-bottom:0}
+#crm-meetings [data-card] .mt-controls{border-top:1px solid var(--mt-line);padding-top:8px;margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#crm-meetings [data-card] .mt-controls .tk-actions{margin-top:0}
+#crm-meetings [data-card] .mt-protocol-item{padding:10px 0;border-top:1px solid var(--mt-line);line-height:1.5}
+#crm-meetings [data-card] .mt-protocol-item p{margin:6px 0 0}
+#crm-meetings [data-card] .mt-audit-item{padding:9px 0;border-top:1px solid var(--mt-line);font-size:13px;line-height:1.5}
+#crm-meetings [data-card] .mt-audit-time{display:block;color:var(--mt-muted);font-size:12px}
+#crm-meetings [data-card] .tk-card-section fieldset{margin:0;border:1px solid var(--mt-line);border-radius:4px;padding:6px 10px}
+#crm-meetings [data-card] .tk-card-section legend{padding:0 4px;font-size:13px;color:var(--mt-muted)}
+#crm-meetings [data-card] .tk-tl{background:#f5f7fb}
+#crm-meetings [data-card] .cc-head{padding:15px 16px}
+#crm-meetings [data-card] .cc-bubble{box-shadow:none}
+#crm-meetings [data-card] .mt-card-summary{padding:10px 14px}
+#crm-meetings [data-card] .mt-card-summary h3{margin-bottom:8px}
+#crm-meetings [data-card] .mt-agenda{border-top:1px solid var(--mt-line);margin-top:10px;padding-top:8px;font-size:13px;line-height:1.45}
+#crm-meetings [data-card] .mt-agenda .l{color:var(--mt-muted);font-size:12px;margin-bottom:3px}
+#crm-meetings [data-card] .mt-card-summary .tk-meta{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px}
+#crm-meetings [data-card] .mt-call-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 14px}
+#crm-meetings [data-card] .mt-call-card h3{margin:0}
+#crm-meetings [data-card] .mt-call-card .mt-call-copy{grid-column:1;grid-row:2;line-height:1.35;font-size:12px;color:var(--mt-muted)}
+#crm-meetings [data-card] .mt-call-card .tk-actions{grid-column:2;grid-row:1/3;margin:0}
+#crm-meetings [data-card] .mt-call-card [role=status]:empty{display:none}
+#crm-meetings [data-card] .mt-call-card [role=status]{grid-column:1/-1}
+#crm-meetings [data-card] .mt-response[aria-pressed=true]{border-color:#1c2d58;background:#e8edf7;color:#1c2d58;font-weight:600}
+#crm-meetings [data-card] .mt-participant-list{max-height:144px;overflow:auto;overscroll-behavior:contain}
+
 @media(max-width:850px){
   #crm-meetings dialog[data-card]{width:100%;height:100dvh;max-height:none;border:0;border-radius:0}
   #crm-meetings [data-card] .tk-card-body{grid-template-columns:minmax(0,1fr);grid-template-areas:"details"}
   #crm-meetings [data-card] [data-task-pane=chat] .tk-card-body{grid-template-areas:"thread"}
   #crm-meetings .tk-card-body .tk-tl{border-left:0}
+  #crm-meetings [data-card] .tk-box-h{padding:10px 14px}
+  #crm-meetings [data-card] .tk-box-t{font-size:18px}
+  #crm-meetings [data-card] .tk-card-data{padding:12px}
+  #crm-meetings [data-card] .tk-card-section{padding:12px}
+  #crm-meetings [data-card] .mt-owner-form{grid-template-columns:minmax(0,1fr)}
+  #crm-meetings [data-card] .mt-card-summary .tk-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #crm-meetings [data-card] .mt-call-card{grid-template-columns:minmax(0,1fr)}
+  #crm-meetings [data-card] .mt-call-card .tk-actions{grid-column:1;grid-row:auto}
+  #crm-meetings [data-card] .tk-btn{min-height:44px}
+  #crm-meetings [data-card] .tk-f :is(input:not([type=checkbox]),select){height:44px}
 }
 @media(max-width:600px){
   #crm-meetings .cal-seg button,#crm-meetings .cal-chip,#crm-meetings dialog .tk-x{min-height:44px}
@@ -371,29 +432,30 @@ function mtCard(data, legacyNoticeIds=[]) {
   const {meeting, people, entries, canManage, canWrite, canProtocol, canPersonal, canTask} = data;
   const textBlock = (label, text) => text ? '<div><strong>' + label + '</strong><p class="mt-text">' + mtEsc(text) + '</p></div>' : '';
   const statusClass = meeting.status === 'done' ? 'st-ok' : meeting.status === 'cancelled' ? 'st-badt' : '';
-  const status = '<small><span class="tk-pill ' + statusClass + '">' + mtEsc(mtStatuses[meeting.status]) + '</span> · №' + Number(meeting.id) + '</small>';
+  const status = '<span class="mt-card-meta"><span class="tk-pill ' + statusClass + '">' + mtEsc(mtStatuses[meeting.status]) + '</span> · №' + Number(meeting.id) + '</span>';
   const meta = (label, value, extra = '') => '<div class="' + extra + '"><div class="l">' + label + '</div>' + value + '</div>';
-  let content = '<div class="tk-card-body"><div class="tk-card-data"><section class="tk-card-section"><h3>Сведения о совещании</h3><div class="tk-meta">'
+  let content = '<div class="tk-card-body"><div class="tk-card-data"><section class="tk-card-section mt-card-summary"><h3>Сведения о совещании</h3><div class="tk-meta">'
     + meta('Дата', mtEsc(mtLabel(meeting.day))) + meta('Время, МСК', mtEsc(meeting.start + '–' + meeting.end))
     + meta('Организатор', mtEsc(meeting.organizer_name)) + (meeting.series ? meta('Тип', 'Серия встреч') : '')
-    + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place), 'mt-place') : '') + '</div></section>'
-    + (meeting.agenda ? '<section class="tk-card-section"><h3>Повестка</h3><div class="tk-desc mt-text">' + mtEsc(meeting.agenda) + '</div></section>' : '')
+    + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place), 'mt-place') : '') + '</div>'
+    + (meeting.agenda ? '<div class="mt-agenda"><div class="l">Повестка</div><div class="mt-text">' + mtEsc(meeting.agenda) + '</div></div>' : '') + '</section>'
     + '<section class="tk-card-section"><h3>Участники <small class="tk-hint">' + people.length + '</small></h3>'
-    + (people.length ? '<ul class="mt-people">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
+    + (people.length ? '<ul class="mt-people mt-participant-list">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
       + mtTag(person.present ? 'Присутствовал' : mtResponses[person.response], person.present ? 'done' : person.response) + '</li>').join('') + '</ul>'
       : '<div class="tk-hint">Участники не добавлены</div>');
-  const onRoster = people.some(person => Number(person.user_id) === Number(data.currentUserId));
+  const ownParticipant = people.find(person => Number(person.user_id) === Number(data.currentUserId));
+  const onRoster = Boolean(ownParticipant);
   if (canManage && !onRoster && meeting.status === 'planned' && people.length < 50) {
     content += '<div class="tk-actions"><button type="button" class="tk-btn" data-join-self>Добавить себя</button></div>';
   }
   if (canWrite && onRoster && meeting.status === 'planned') {
-    content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
+    content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn mt-response" aria-pressed="' + String(ownParticipant.response === key) + '" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
   }
   content += '</section>' + mtMeetingCallHtml(data) + '<section class="tk-card-section"><h3>Главный протокол</h3>';
   content += '<div class="tk-hint">Ответственный: ' + mtEsc(data.protocolOwnerName || 'Не указан') + '</div>';
   if (canManage && meeting.status !== 'cancelled') {
     const owners = [{user_id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => p.user_id !== meeting.organizer)];
-    content += '<form data-form="protocolOwner" class="tk-form mt-section-form">'
+    content += '<form data-form="protocolOwner" class="tk-form mt-section-form mt-owner-form">'
       + mtField('Ответственный', '<select name="protocolOwner" required>' + owners.map(person => '<option value="' + Number(person.user_id) + '"' + (person.user_id === meeting.protocol_owner ? ' selected' : '') + '>' + mtEsc(person.name) + '</option>').join('') + '</select>', true)
       + '<div class="tk-actions full"><button class="tk-btn">Сменить ответственного</button></div></form>';
   }
@@ -425,14 +487,14 @@ function mtCard(data, legacyNoticeIds=[]) {
       + '<div class="tk-actions full"><button class="tk-btn pri">Сохранить личный протокол</button></div></form>';
   }
   for (const note of notes.filter(n => n.body)) {
-    content += '<div><strong>' + mtEsc(note.author_name) + '</strong> <small class="tk-hint">' + mtEsc(new Date(note.updated).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + '</small><p class="mt-text">' + mtEsc(note.body) + '</p></div>';
+    content += '<div class="mt-protocol-item"><strong>' + mtEsc(note.author_name) + '</strong> <small class="tk-hint">' + mtEsc(new Date(note.updated).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + '</small><p class="mt-text">' + mtEsc(note.body) + '</p></div>';
   }
   if (!notes.some(n => n.body)) content += '<div class="tk-hint">Личных протоколов пока нет</div>';
   content += '</section><section class="tk-card-section"><h3>История протоколов</h3>';
   const labels = {assign:'Назначение ответственного',master:'Изменение главного протокола',personal:'Изменение личного протокола'};
   for (const row of data.protocolAudit || []) {
     const name = uid => uid === meeting.organizer ? meeting.organizer_name : people.find(p => p.user_id === uid)?.name || '#' + uid;
-    content += '<div class="mt-text">' + mtEsc(new Date(row.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + ' · ' + mtEsc(row.actor_name) + ' · ' + mtEsc(labels[row.action] || row.action) + (row.new_owner ? ': ' + mtEsc(name(row.new_owner)) : '') + '</div>';
+    content += '<div class="mt-audit-item mt-text"><time class="mt-audit-time">' + mtEsc(new Date(row.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + '</time><strong>' + mtEsc(row.actor_name) + '</strong>' + ' · ' + mtEsc(labels[row.action] || row.action) + (row.new_owner ? ': ' + mtEsc(name(row.new_owner)) : '') + '</div>';
   }
   content += '</section></div><section class="tk-tl"></section></div>';
   mtShow(meeting.title, content, status);

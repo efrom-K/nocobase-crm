@@ -5,9 +5,9 @@ function mtMeetingCallHtml(data) {
   const allowed = data.canWrite && member && meeting.status === 'planned' && count >= 2 && count <= 15;
   if (!member || !data.canWrite) return '';
   const hint = meeting.status !== 'planned' ? 'Звонок доступен для запланированных совещаний.' : count > 15 ? 'Текущий групповой звонок поддерживает до 15 участников.' : count < 2 ? 'Добавьте участников.' : 'Звонок участникам совещания в CRM. Камера и микрофон включаются только после вашего действия.';
-  return '<section class="tk-card-section"><h3>Видеосовещание</h3><div class="tk-hint">' + hint + '</div>'
+  return '<section class="tk-card-section mt-call-card"><h3>Видеосовещание</h3><div class="mt-call-copy">' + hint + ' Звонок проходит без записи.</div>'
     + '<div class="tk-actions"><button type="button" class="tk-btn pri" data-mt-call="'+(-Number(meeting.id))+'"'+(allowed?'':' disabled')+'>Видеозвонок</button></div>'
-    + '<div class="tk-hint" role="status" data-mt-call-status></div><div class="tk-hint">Звонок проходит без записи.</div></section>';
+    + '<div class="tk-hint" role="status" data-mt-call-status></div></section>';
 }
 function mtBindMeetingCall(root, data) {
   const button = root.querySelector('[data-mt-call]');

@@ -371,7 +371,11 @@ function mtCard(data) {
     + (people.length ? '<ul class="mt-people">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
       + mtTag(person.present ? 'Присутствовал' : mtResponses[person.response], person.present ? 'done' : person.response) + '</li>').join('') + '</ul>'
       : '<div class="tk-hint">Участники не добавлены</div>');
-  if (canWrite && !canManage && meeting.status === 'planned') {
+  const onRoster = people.some(person => Number(person.user_id) === Number(data.currentUserId));
+  if (canManage && !onRoster && meeting.status === 'planned' && people.length < 50) {
+    content += '<div class="tk-actions"><button type="button" class="tk-btn" data-join-self>Добавить себя</button></div>';
+  }
+  if (canWrite && onRoster && meeting.status === 'planned') {
     content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
   }
   content += '</section><section class="tk-card-section"><h3>Протокол</h3>';
@@ -393,7 +397,7 @@ function mtCard(data) {
   }
   content += '</section></div><section class="tk-tl"></section></div>';
   mtShow(meeting.title, content, status);
-  const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.map(p => ({id:p.user_id, name:p.name}))];
+  const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => Number(p.user_id) !== Number(meeting.organizer)).map(p => ({id:p.user_id, name:p.name}))];
   const me = window.__crmProf?.me;
   const chat = window.crmCardChat(mtModal.querySelector('.tk-tl'), {
     title:'Переписка по совещанию', members, me:me?.id, limit:8000,
@@ -441,7 +445,7 @@ async function mtSave(control, payload) {
       mtState.month = payload.day.slice(0, 7); mtState.day = payload.day;
       await mtOpen(result.id);
     } else if (mtDialog.open) mtCard(result);
-    if (['create', 'cancel', 'protocol', 'response'].includes(payload.action)) await mtLoad();
+    if (['create', 'cancel', 'protocol', 'response', 'joinSelf'].includes(payload.action)) await mtLoad();
   } catch (error) { mtError(error); }
   finally { mtState.saving = false; control.disabled = false; }
 }
@@ -473,6 +477,7 @@ mt.addEventListener('click', event => {
     if (button.dataset.mtPane === 'chat') mtScrollThread();
   }
   if (button.dataset.meeting) mtOpen(button.dataset.meeting);
+  if (button.hasAttribute('data-join-self')) mtSave(button, {action:'joinSelf', id:mtState.card.meeting.id});
   if (button.dataset.response) mtSave(button, {action: 'response', id: mtState.card.meeting.id, response: button.dataset.response});
   if (button.dataset.cancel && window.confirm(button.dataset.cancel === 'series' ? 'Отменить эту и все следующие встречи серии?' : 'Отменить эту встречу?')) {
     mtSave(button, {action: 'cancel', id: mtState.card.meeting.id, series: button.dataset.cancel === 'series'});

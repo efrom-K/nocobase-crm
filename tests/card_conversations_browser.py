@@ -30,7 +30,7 @@ const events = empty ? [] : [
     {kind:'comment',text:'https://example.test/ <b>текст</b>',visibility:'public',createdAt:date,author_id:1,file},
     {kind:'comment',text:'Мой текст',createdAt:date,author_id:2}];
 const mtData = {meeting:{...rec,status:'planned',day:date.slice(0,10),start:'11:00',end:'11:30',organizer:1,organizer_name:other.nickname},
-    canWrite:!readOnly,canManage:false,people:[{user_id:2,name:me.nickname,response:'yes'}],
+    currentUserId:2,canWrite:!readOnly,canManage:false,people:[{user_id:2,name:me.nickname,response:'yes'}],
     entries:events.slice(1).map((row,i)=>({author:users[1-i].nickname,body:row.text,created:date,task_id:i?null:77}))};
 const payment = {record:{...rec,status:2,readOnly,canDiscuss:mode!=='director',author:other.nickname,awaiting:[{id:2,name:me.nickname}],files:[file],
     history:events.map(row=>({kind:row.kind==='comment'?'message':'system',text:row.text,date,authorId:row.author_id,

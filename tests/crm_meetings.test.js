@@ -120,3 +120,43 @@ test('administrators manage every meeting while other roles keep their scoped ac
   await store.deliver();
   assert.equal(notices.filter(notice => notice.title === 'Совещание отменено' && notice.user_id === director.id).length, 1);
 });
+
+test('self-selection and self-enrolment use the authenticated actor and preserve scopes', async () => {
+  class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
+  const directory = Array.from({length: 53}, (_, n) => ({id:n + 1, nickname:'Synthetic ' + (n + 1)}));
+  const notices = [];
+  const store = createMeetings({file:':memory:', ApiError, q:JSON.stringify,
+    list:async (_, params) => params.includes('filter=')
+      ? directory.filter(p => JSON.parse(params.split('filter=')[1]).id.$in.includes(p.id)) : directory,
+    nb:async (_m, _p, v) => notices.push(v)});
+  const director = {id:1, name:'Synthetic 1', isDirector:true}, outsider = {...director,id:2};
+  const employee = {id:3, name:'Synthetic 3'}, admin = {id:4,name:'Synthetic 4',isAdmin:true};
+  const create = people => store.action(director, {action:'create', title:'Synthetic',
+    day:(new Date().getUTCFullYear()+1)+'-03-01',start:'10:00',end:'11:00',people});
+  const read = id => store.read(director,new URLSearchParams({id}));
+  const join = (actor,id,extra={}) => store.action(actor,{action:'joinSelf',id,...extra});
+  assert.ok((await store.read(director,new URLSearchParams({people:1}))).people.some(p=>p.id===1));
+  const solo = (await create([1,1])).id;
+  assert.deepEqual((await read(solo)).people.map(p=>p.user_id), [1]);
+  await store.deliver();
+  assert.equal(notices.length,0);
+  const mixed = (await create([1,3])).id;
+  assert.deepEqual((await read(mixed)).people.map(p=>p.user_id),[1,3]);
+  await assert.rejects(create([1,999]),{status:400});
+  const existing = (await create([3])).id;
+  await assert.rejects(join(outsider,existing),{status:404});
+  await assert.rejects(join(employee,existing),{status:403});
+  for (const flag of ['readOnly','crmReadOnly']) await assert.rejects(join({...admin,[flag]:true},existing),{status:403});
+  await assert.rejects(join(director,existing,{person:2}),{status:400});
+  await join(director,existing);
+  await join(director,existing);
+  await join(admin,existing);
+  assert.deepEqual((await read(existing)).people.map(p=>p.user_id),[1,3,4]);
+  await store.action(director,{action:'response',id:existing,response:'yes'});
+  await store.action(director,{action:'protocol',id:existing,present:[1]});
+  await assert.rejects(join(admin,existing),{status:409});
+  await store.action(director,{action:'cancel',id:solo});
+  await assert.rejects(join(admin,solo),{status:409});
+  const full=(await create(directory.slice(1,51).map(p=>p.id))).id;
+  await assert.rejects(join(director,full),{status:409});
+});

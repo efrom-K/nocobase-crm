@@ -89,7 +89,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
   function detail(user, meetingId) {
     const meeting = visible(user, meetingId);
     return {
-      meeting, people: people(meeting.id), canManage: canManage(user, meeting), canWrite: canWrite(user),
+      meeting, currentUserId: Number(user.id), people: people(meeting.id), canManage: canManage(user, meeting), canWrite: canWrite(user),
       entries: query(`SELECT * FROM (SELECT id,author,body,created,task_id FROM meeting_entry
         WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id`).all(meeting.id)
     };
@@ -107,8 +107,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (!Array.isArray(input.people) || !input.people.length || input.people.length > 50 || input.people.some(value => !id(value))) {
       fail(400, 'Выберите от одного до 50 участников');
     }
-    const ids = [...new Set(input.people.map(id))].filter(value => value !== Number(user.id));
-    if (!ids.length) fail(400, 'Выберите хотя бы одного приглашённого');
+    const ids = [...new Set(input.people.map(id))];
     const users = await list('users', '&fields=id,nickname,username&filter=' + q({id: {$in: ids}}));
     if (!Array.isArray(users) || users.length !== ids.length) fail(400, 'Один из участников недоступен');
     return transaction(() => {
@@ -121,7 +120,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
         if (!first) {
           first = meeting.id;
           if (count > 1) query('UPDATE meeting SET series=? WHERE id=?').run(first, first);
-          enqueue(meeting, ids, count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title + ' · ' + occurrence + ' ' + start + ' МСК');
+          enqueue(meeting, ids.filter(value => value !== Number(user.id)), count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title + ' · ' + occurrence + ' ' + start + ' МСК');
         }
         const add = query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)');
         for (const person of users) add.run(meeting.id, id(person.id), person.nickname || person.username || '#' + person.id);
@@ -155,7 +154,20 @@ function createMeetings({file, nb, list, q, ApiError}) {
     } else {
       if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор или администратор');
       if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
-      if (input.action === 'protocol') {
+      if (input.action === 'joinSelf') {
+        if (meeting.status !== 'planned') fail(409, 'Добавиться можно только к запланированному совещанию');
+        if (input.person != null || input.user_id != null) fail(400, 'Можно добавить только себя');
+        transaction(() => {
+          const members = people(meeting.id);
+          if (members.some(person => person.user_id === actor)) return;
+          if (members.length >= 50) fail(409, 'Можно выбрать до 50 участников');
+          query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)').run(meeting.id, actor, user.name);
+          const remindAt = Date.parse(meeting.day + 'T' + meeting.start + ':00+03:00') - 30 * 60000;
+          if (actor !== meeting.organizer && remindAt > Date.now()) {
+            enqueue(meeting, [actor], 'Совещание через 30 минут', meeting.title + ' · ' + meeting.start + ' МСК', remindAt, 1);
+          }
+        });
+      } else if (input.action === 'protocol') {
         const progress = text(input.progress || '', 8000), decisions = text(input.decisions || '', 8000);
         if (!Array.isArray(input.present) || input.present.length > 50 || input.present.some(value => !roster.some(person => person.user_id === id(value)))) {
           fail(400, 'Проверьте список присутствовавших');
@@ -212,7 +224,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (params.has('people')) {
       if (!canCreate(user)) fail(403, 'Список участников доступен директору или администратору');
       const users = await list('users', '&fields=id,nickname,username');
-      return {people: users.filter(person => Number(person.id) !== Number(user.id)).map(person => ({
+      return {people: users.map(person => ({
         id: person.id, name: person.nickname || person.username || '#' + person.id
       })).sort((a, b) => a.name.localeCompare(b.name, 'ru'))};
     }

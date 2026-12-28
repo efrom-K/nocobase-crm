@@ -17,7 +17,7 @@
 
 ## Native UI layouts (NocoBase 2.2.7+)
 
-After migration 047, apply the narrow idempotent migration `db/migrations/048_records_office_native_layouts.sql` with `psql -X -v ON_ERROR_STOP=1 -f` in the same explicitly selected database. NocoBase plugin-ui-layout filters `desktopRoutes:listAccessible/getAccessible` by layout; direct SQL route creation bypassed the normal create middleware. The fix copies only the intersection of the original page and contract registry tab layout memberships to the two new tabs, and derives their materialized route paths from the existing parent path in main_desktopRoutes_path. It rejects inconsistent ancestry. No role, business ACL, or original route is changed. The new tabs can then be checked through ordinary authenticated navigation after refreshing the page. CI checks the migration twice in a temporary database.
+After migration 047, apply the narrow idempotent migration `db/migrations/049_records_office_native_layouts.sql` with `psql -X -v ON_ERROR_STOP=1 -f` in the same explicitly selected database. NocoBase plugin-ui-layout filters `desktopRoutes:listAccessible/getAccessible` by layout; direct SQL route creation bypassed the normal create middleware. The fix copies only the intersection of the original page and contract registry tab layout memberships to the two new tabs, and derives their materialized route paths from the existing parent path in main_desktopRoutes_path. It rejects inconsistent ancestry. No role, business ACL, or original route is changed. The new tabs can then be checked through ordinary authenticated navigation after refreshing the page. CI checks the migration twice in a temporary database.
 
 ## Проверки
 

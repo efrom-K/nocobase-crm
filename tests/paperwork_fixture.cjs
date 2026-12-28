@@ -16,7 +16,7 @@ async function nb(url,opts){
  const token=opts.headers.Authorization.slice(7),actor=users[token],role=opts.headers['X-Role'];
  if(!actor||!actor.knowledgeAudiences.includes(role))return Response.json({}, {status:403});
  const objects=(token==='viewer'?[{id:2,name:'Тестовый склад'}]:[{id:1,name:'Тестовый двор'},{id:2,name:'Тестовый склад'}]);
- if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:{'contract_objects:view':{fields:['id','name']},'forming_contracts:view':{own:false,filter:{}},'rental_contracts:view':{own:false,filter:{}},'completed_contracts:view':{own:false,filter:{}},...(token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}})}}});
+ if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:{'crm_legal_entities:view':{fields:['id','name']},'contract_objects:view':{fields:['id','name']},'forming_contracts:view':{own:false,filter:{}},'rental_contracts:view':{own:false,filter:{}},'completed_contracts:view':{own:false,filter:{}},...(token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}})}}});
  if(pathname.endsWith('/desktopRoutes:listAccessible')){
   if(s.get('tree')!=='true'||s.get('sort')!=='sort'||s.get('layout')!=='admin-layout-model')return Response.json({}, {status:400});
   return Response.json({data:token==='guest'?[]:token==='clerk'?[routes[0],...routes[0].children].map(({children,...r})=>r):routes});
@@ -28,6 +28,7 @@ async function nb(url,opts){
  }
  const [name,act]=pathname.split('/').pop().split(':');
  if(name==='contract_objects')return Response.json({data:objects,meta:{totalPage:1}});
+ if(name==='crm_legal_entities')return Response.json({data:token==='viewer'?[{id:22,name:'ООО Тестовый отправитель Б'}]:[{id:11,name:'ООО Тестовый отправитель А'},{id:22,name:'ООО Тестовый отправитель Б'}],meta:{totalPage:1}});
  if(!Object.hasOwn(contracts,name))throw Error('Unexpected synthetic request: '+name);
  let rows=contracts[name].filter(r=>objects.some(o=>o.id===r.object_id));
  if(act==='get')return Response.json({data:rows.find(r=>r.id===Number(s.get('filterByTk')))||null});

@@ -17,7 +17,7 @@
   if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'Не удалось выполнить запрос');
   return raw?r.blob():r.json();
  }
- const headings=journal?{object:'Объект',day:'Дата',number:'Номер договора',inn:'ИНН',party:'Контрагент'}:{object:'Объект',number:'Номер',day:'Дата',party:'Организация / адресат',summary:'Содержание',contract:'Договор',scan:'Скан письма'};
+ const headings=journal?{object:'Объект',day:'Дата',number:'Номер договора',inn:'ИНН',party:'Контрагент'}:{sender:'Юрлицо-отправитель',object:'Объект',number:'Номер',day:'Дата',party:'Организация / адресат',summary:'Содержание',contract:'Договор',scan:'Скан письма'};
  const keys=Object.keys(headings),extra={kpp:'КПП',ogrn:'ОГРН / ОГРНИП',legal_address:'Юридический адрес',director:'Руководитель',director_post:'Должность руководителя',tenant_type:'Тип контрагента'};
  const css=`
 /* Canonical registry-tabs.js + objects-sidebar.js + global-search.js colors/geometry.
@@ -33,7 +33,7 @@
 .pw-toolbar-card{margin-bottom:16px}.pw-search{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .pw-search .pw-search-input{flex:1 1 240px;min-width:0;max-width:420px;min-height:38px;border-color:#c3cad8;border-radius:6px}
 .pw-search .ant-btn{min-height:38px;font:inherit;font-size:13px;font-weight:600;padding:6px 12px}.pw-reg-tools{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.pw-reg-tools .ant-btn{min-height:34px}
-.pw-layout .ant-btn,.pw-editor .ant-btn{border-radius:6px}.pw-layout .ant-btn-default,.pw-editor .ant-btn-default{border-color:#c3cad8;color:#1c2d58}
+.pw-layout .ant-btn,.pw-editor .ant-btn,.pw-cols-modal .ant-btn{border-radius:6px;box-shadow:none!important}.pw-layout .ant-btn-default,.pw-editor .ant-btn-default{border-color:#c3cad8;color:#1c2d58}
 .pw-layout .ant-btn-primary,.pw-editor .ant-btn-primary{background:#1c2d58;border-color:#1c2d58;color:#fff;font-weight:600}
 .pw-layout .ant-btn-primary:not(:disabled):hover,.pw-editor .ant-btn-primary:not(:disabled):hover{background:#2f4a8a;border-color:#2f4a8a}
 .pw-native .ant-table-thead > tr > th{background:#e9edf5!important;color:#1f2433!important;font-weight:600!important;font-size:12.5px;border-bottom:1px solid #c3cad8!important}
@@ -73,12 +73,12 @@
  const entityOptions=(config,journal)=>[...(config.global&&!journal?[{value:'',label:'Общеофисное (без объекта)'}]:[]),...config.objects.map(o=>({value:String(o.id),label:o.name}))];
  const field=(name,label,component,rules=[],wide=false)=>h(Form.Item,{name,label,rules,key:name,className:wide?'pw-editor-wide':undefined},component);
  const required=message=>[{required:true,message}];
- function Editor({config,record,object,close,changed}){
+ function Editor({config,record,filterValue,close,changed}){
   const [form]=Form.useForm(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[parties,setParties]=useState([]),[contracts,setContracts]=useState([]),[files,setFiles]=useState([]);
   const [confirmDelete,setConfirmDelete]=useState(false),aliveRef=useRef(true),lookup=useRef(0),lastInn=useRef(record?.party.inn||''),auto=useRef({...record?.party});
   const name=Form.useWatch('tenant_name',form),inn=Form.useWatch('inn',form),oid=Form.useWatch('object_id',form);
   useEffect(()=>()=>{aliveRef.current=false;lookup.current++;},[]);
-  const initial={...record?.party,object_id:record?String(record.object_id??''):object==='none'?'':object||(config.global&&!journal?'':undefined),day:dayjs(record?.day||undefined),number:record?.number||'',summary:record?.summary||'',contract:record?.contract_stage&&record?.contract_id?record.contract_stage+':'+record.contract_id:undefined};
+  const initial={...record?.party,object_id:record?String(record.object_id??''):(journal?filterValue:undefined)||(config.global&&!journal?'':undefined),sender_entity_id:record?.sender_entity_id!=null?String(record.sender_entity_id):!record&&!journal&&filterValue&&filterValue!=='none'?filterValue:undefined,day:dayjs(record?.day||undefined),number:record?.number||'',summary:record?.summary||'',contract:record?.contract_stage&&record?.contract_id?record.contract_stage+':'+record.contract_id:undefined};
   // Keep old manually-entered values while only clearing stale provider/record values.
   const valuesChanged=(changed)=>{
    if(journal&&Object.hasOwn(changed,'inn')&&changed.inn!==lastInn.current){
@@ -116,6 +116,8 @@
     const c=contracts.find(x=>x.value===v.contract)?.data;
     if(v.contract&&!c)throw Error('Выберите актуальный договор или «Без договора»');
     const data={object_id:v.object_id?Number(v.object_id):null,day:v.day.format('YYYY-MM-DD'),number:v.number,party,summary:v.summary||'',contract:c?{stage:c.stage,id:c.id}:null,version:record?.version};
+    if(!journal&&v.sender_entity_id!=null&&v.sender_entity_id!=='')data.sender_entity_id=Number(v.sender_entity_id);
+    else if(!journal&&!record&&config.entitiesReady&&config.entities?.length)throw Error('Выберите юрлицо-отправитель');
     const file=files[0]?.originFileObj||files[0];
     if(!journal&&!record&&!file)throw Error('Приложите скан письма');
     if(file){if(file.size>5*1024*1024)throw Error('Скан больше 5 МБ');const base64=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result.split(',')[1]);reader.onerror=()=>no(Error('Не удалось прочитать скан'));reader.readAsDataURL(file);});data.scan={name:file.name,data:base64};}
@@ -127,6 +129,9 @@
   return h(Modal,{open:true,title:record?'Изменить запись':journal?'Присвоить номер договору':'Зарегистрировать письмо',wrapClassName:'pw-editor',width:720,onCancel:busy?()=>{}:close,maskClosable:!busy,keyboard:!busy,footer:null,destroyOnClose:true},
    h(Form,{form,initialValues:initial,layout:'vertical',onValuesChange:valuesChanged,onFinish:save,requiredMark:true},
     h('div',{className:'pw-editor-grid'},
+     !journal&&config.entitiesReady&&field('sender_entity_id','Юрлицо-отправитель',h(Select,{showSearch:true,filterOption,options:(config.entities||[]).map(x=>({value:String(x.id),label:x.name})),placeholder:'Выберите юрлицо-отправитель','aria-label':'Юрлицо-отправитель'}),!record&&config.entities?.length?required('Выберите юрлицо-отправитель'):[],true),
+     !journal&&record?.sender_hidden&&h(Alert,{className:'pw-editor-wide',type:'info',message:'Сохранённое юрлицо недоступно для текущей роли; если не выбрать новое, оно останется без изменений.',style:{marginBottom:12}}),
+     !journal&&!config.entitiesReady&&h(Alert,{className:'pw-editor-wide',type:'warning',message:'Справочник юрлиц недоступен. Поле отправителя останется без изменений.',style:{marginBottom:12}}),
      field('object_id','Объект',h(Select,{showSearch:true,filterOption,options:opts,placeholder:'Выберите объект','aria-label':'Объект'}),journal||!config.global?required('Выберите объект'):[]),
      field('day','Дата',h(DatePicker,{format:'DD.MM.YYYY',allowClear:false,'aria-label':'Дата'}),required('Укажите дату')),
      field('number',journal?'Номер договора':'Номер письма',h(Input,{maxLength:100,placeholder:'Введите номер'}),required('Укажите номер')),
@@ -147,40 +152,40 @@
   );
  }
  function App(){
-  const [config,setConfig]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[rows,setRows]=useState([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[term,setTerm]=useState(''),[object,setObject]=useState(''),[order,setOrder]=useState(keys),[hidden,setHidden]=useState([]),[page,setPage]=useState(1),[size,setSize]=useState(20),[sort,setSort]=useState('object'),[dir,setDir]=useState('asc'),[revision,refresh]=useState(0),[editor,setEditor]=useState(null),[colsOpen,setColsOpen]=useState(false),[active,setActive]=useState(true);
+  const [config,setConfig]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[rows,setRows]=useState([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[term,setTerm]=useState(''),[filterValue,setFilterValue]=useState(''),[order,setOrder]=useState(keys),[hidden,setHidden]=useState([]),[page,setPage]=useState(1),[size,setSize]=useState(20),[sort,setSort]=useState(journal?'object':'sender'),[dir,setDir]=useState('asc'),[revision,refresh]=useState(0),[editor,setEditor]=useState(null),[colsOpen,setColsOpen]=useState(false),[active,setActive]=useState(true);
   const scope=useRef(null);
   useEffect(()=>{
    let current=true;
-   req('/options').then(o=>{if(!current)return;scope.current='crm.paperwork.settings.'+o.userId+'.'+kind;try{const saved=JSON.parse(localStorage.getItem(scope.current)||'{}');if(Array.isArray(saved.order))setOrder([...new Set([...saved.order.filter(k=>keys.includes(k)),...keys])]);if(Array.isArray(saved.hidden)&&saved.hidden.filter(k=>keys.includes(k)).length<keys.length)setHidden(saved.hidden.filter(k=>keys.includes(k)));if([10,20,50,100].includes(saved.pageSize))setSize(saved.pageSize);}catch{}setConfig(o);}).catch(e=>{if(current){setError(e.message);setBusy(false);}});
+   req('/options').then(o=>{if(!current)return;scope.current='crm.paperwork.settings.'+o.userId+'.'+kind;try{const saved=JSON.parse(localStorage.getItem(scope.current)||'{}');if(Array.isArray(saved.order))setOrder([...new Set([...(!journal&&!saved.order.includes('sender')?['sender']:[]),...saved.order.filter(k=>keys.includes(k)),...keys])]);if(Array.isArray(saved.hidden)&&saved.hidden.filter(k=>keys.includes(k)).length<keys.length)setHidden(saved.hidden.filter(k=>keys.includes(k)));if([10,20,50,100].includes(saved.pageSize))setSize(saved.pageSize);}catch{}setConfig(o);}).catch(e=>{if(current){setError(e.message);setBusy(false);}});
    return()=>{current=false;};
   },[]);
   useEffect(()=>{const t=setTimeout(()=>{setTerm(search);setPage(1);},200);return()=>clearTimeout(t);},[search]);
   useEffect(()=>{if(scope.current)try{localStorage.setItem(scope.current,JSON.stringify({order,hidden,pageSize:size}));}catch{}},[order,hidden,size,config]);
   useEffect(()=>{
    if(!config||!active)return;let current=true;setBusy(true);setError('');
-   req('?'+query({q:term,object,sort,dir,page,size})).then(x=>{if(!current)return;setRows(x.rows);setTotal(x.total);if(!x.rows.length&&page>1)setPage(page-1);}).catch(e=>{if(current){setRows([]);setTotal(0);setError(e.message);}}).finally(()=>{if(current)setBusy(false);});
+   req('?'+query({q:term,...(journal?{object:filterValue}:{sender:filterValue}),sort,dir,page,size})).then(x=>{if(!current)return;setRows(x.rows);setTotal(x.total);if(!x.rows.length&&page>1)setPage(page-1);}).catch(e=>{if(current){setRows([]);setTotal(0);setError(e.message);}}).finally(()=>{if(current)setBusy(false);});
    return()=>{current=false;};
-  },[config,active,term,object,sort,dir,page,size,revision]);
+  },[config,active,term,filterValue,sort,dir,page,size,revision]);
   useEffect(()=>{const t=setInterval(()=>{if(!alive()){setActive(false);setRows([]);setEditor(null);clearInterval(t);return;}if(journal&&!document.hidden&&!editor&&(!ctx.element.getClientRects||ctx.element.getClientRects().length)&&rows.some(r=>!r.href))refresh(n=>n+1);},45000);return()=>clearInterval(t);},[rows,editor]);
   useEffect(()=>{const t=setInterval(()=>{if(!alive()){setActive(false);setRows([]);setEditor(null);clearInterval(t);}},1000);return()=>clearInterval(t);},[]);
   if(!active)return h(Alert,{type:'warning',message:'Обновите вкладку для текущей роли'});
   if(!config)return error?h(Alert,{type:'error',message:error}):h(Spin,{tip:'Загрузка…'},h('div',{style:{height:120}}));
-  const selectObject=v=>{setObject(v);setPage(1);};
+  const selectFilter=v=>{setFilterValue(v);setPage(1);};
   const getObject=id=>config.objects.find(o=>o.id===id)?.name||'Общеофисное';
   const download=async r=>{try{const blob=await req('/'+r.id+'/scan',undefined,true),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=r.scan_name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}catch(e){setError(e.message);}};
   const visible=order.filter(k=>!hidden.includes(k));
   const columns=visible.map((key,i)=>({title:headings[key],dataIndex:key,key,sorter:!['contract','scan'].includes(key),sortOrder:sort===key?(dir==='asc'?'ascend':'descend'):null,onCell:()=>({'data-l':headings[key],className:i===0?'crm-m-title':undefined}),render:(_,r)=>{
-   const value={object:getObject(r.object_id),number:r.number,day:r.day.split('-').reverse().join('.'),inn:r.party.inn,party:r.party.tenant_name,summary:r.summary,contract:r.contract_label}[key]||'';
+   const value={sender:r.sender_hidden?'Юрлицо недоступно':r.sender_label||'Не указано',object:getObject(r.object_id),number:r.number,day:r.day.split('-').reverse().join('.'),inn:r.party.inn,party:r.party.tenant_name,summary:r.summary,contract:r.contract_label}[key]||'';
    if(key==='scan')return h(Button,{type:'link',icon:icon('DownloadOutlined'),onClick:()=>download(r)},'Скачать');
    if(r.href&&((key==='number'&&journal)||key==='contract'))return h('a',{href:r.href},value||r.number);
    return value||'—';
   }}));
   if(config.write)columns.push({key:'actions',title:'Действия',onCell:()=>({'data-l':'Действия'}),render:(_,r)=>h(Button,{type:'link',onClick:()=>setEditor({record:r}),icon:icon('EditOutlined')},'Изменить')});
-  const columnSettings=h('div',{style:{minWidth:245,maxWidth:360}},h('div',{className:'pw-cols-title'},'Столбцы таблицы «'+title+'»'),h('div',{className:'pw-cols-note'},'Отметьте нужные и расставьте порядок стрелками. Настройка личная.'),
+  const columnSettings=h('div',{className:'pw-cols-modal',style:{minWidth:245,maxWidth:360}},h('div',{className:'pw-cols-title'},'Столбцы таблицы «'+title+'»'),h('div',{className:'pw-cols-note'},'Отметьте нужные и расставьте порядок стрелками. Настройка личная.'),
    ...order.map((k,i)=>h('div',{className:'pw-cols-row',key:k},h(Checkbox,{checked:!hidden.includes(k),disabled:!hidden.includes(k)&&visible.length===1,onChange:e=>setHidden(old=>e.target.checked?old.filter(x=>x!==k):[...old,k])},headings[k]),h(Button,{size:'small',disabled:i===0,icon:icon('ArrowUpOutlined'),'aria-label':'Переместить выше: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i-1],n[i]]=[n[i],n[i-1]];return n;})}),h(Button,{size:'small',disabled:i===order.length-1,icon:icon('ArrowDownOutlined'),'aria-label':'Переместить ниже: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i+1],n[i]]=[n[i],n[i+1]];return n;})}))),h('div',{className:'pw-cols-footer'},h(Space,null,h(Button,{onClick:()=>{setHidden([]);setOrder(keys);}},'Сбросить'),h(Button,{type:'primary',onClick:()=>setColsOpen(false)},'Готово'))));
-  const objectRows=[{value:'',label:'Все объекты'},...config.objects.map(o=>({value:String(o.id),label:o.name})),...(!journal&&config.global?[{value:'none',label:'Общеофисное'}]:[])];
+  const filterRows=journal?[{value:'',label:'Все объекты'},...config.objects.map(o=>({value:String(o.id),label:o.name}))]:[{value:'',label:'Все юрлица'},...(config.entities||[]).map(x=>({value:String(x.id),label:x.name})),{value:'none',label:'Не указано'}];
   return h(React.Fragment,null,h('style',null,css),h('section',{className:'pw-layout','aria-label':title},
-    h('aside',{className:'pw-sidebar'},h('details',{open:window.innerWidth>700?true:undefined},h('summary',null,'Фильтры по объектам',object&&h('small',{style:{color:'#3a4256',fontWeight:400}},' · '+selectedLabel(objectRows,object))),h('div',{className:'pw-filter-title'},'Объекты'),h('div',{className:'pw-objects'},...objectRows.map(o=>h('button',{key:o.value,type:'button',className:'pw-object'+(o.value===object?' active':''),'aria-pressed':o.value===object,onClick:()=>selectObject(o.value)},o.label))))),
+    h('aside',{className:'pw-sidebar'},h('details',{open:window.innerWidth>700?true:undefined},h('summary',null,journal?'Фильтры по объектам':'Фильтр по юрлицам',filterValue&&h('small',{style:{color:'#3a4256',fontWeight:400}},' · '+selectedLabel(filterRows,filterValue))),h('div',{className:'pw-filter-title'},journal?'Объекты':'Юрлица-отправители'),h('div',{className:'pw-objects'},...filterRows.map(o=>h('button',{key:o.value,type:'button',className:'pw-object'+(o.value===filterValue?' active':''),'aria-pressed':o.value===filterValue,onClick:()=>selectFilter(o.value)},o.label))))),
     h('div',{className:'pw-main'},
      h(Card,{size:'small',className:'pw-toolbar-card'},h('div',{className:'pw-search'},h(Input,{type:'search',className:'pw-search-input',allowClear:true,placeholder:journal?'Поиск по договорам, ИНН и контрагентам':'Поиск по номерам, адресатам и содержанию',prefix:icon('SearchOutlined'),value:search,onChange:e=>setSearch(e.target.value),'aria-label':'Поиск'}),config.write&&h(Button,{type:'primary',icon:icon('PlusOutlined'),onClick:()=>setEditor({})},journal?'Присвоить номер':'Зарегистрировать письмо'))),
      h(Card,{size:'small',className:'pw-toolbar-card'},h('div',{className:'pw-reg-tools'},h(Button,{icon:icon('ReloadOutlined'),onClick:()=>refresh(n=>n+1)},'Обновить'),h(Popover,{content:columnSettings,trigger:'click',open:colsOpen,onOpenChange:setColsOpen,placement:'bottomRight'},h(Button,{icon:icon('SettingOutlined')},'Столбцы'))),
@@ -188,7 +193,7 @@
      error&&h(Alert,{type:'error',message:error,showIcon:true,style:{marginBottom:8}}),
      h(Card,{size:'small',className:'pw-native'},h(Table,{rowKey:'id',rowClassName:(_,index)=>index%2===0?'pw-zebra':'',className:'pw-native-table','aria-label':title,columns,dataSource:rows,loading:busy,size:'middle',locale:{emptyText:'Записей нет',triggerDesc:'Сортировать по убыванию',triggerAsc:'Сортировать по возрастанию',cancelSort:'Отменить сортировку'},sortDirections:['ascend','descend','ascend'],scroll:window.innerWidth>700?{x:'max-content'}:undefined,pagination:{current:page,pageSize:size,total,showSizeChanger:true,pageSizeOptions:[10,20,50,100],showTotal:n=>'Всего: '+n,locale:{items_per_page:'/ стр.',prev_page:'Назад',next_page:'Далее'}},onChange:(pagination,_,sorter,info)=>{if(info.action==='sort'){if(sorter.columnKey){setSort(sorter.columnKey);setDir(sorter.order==='descend'?'desc':'asc');}setPage(1);}else{setPage(pagination.pageSize!==size?1:pagination.current);setSize(pagination.pageSize);}}}))
     )
-   ),editor&&h(Editor,{key:editor.record?.id||'new',config,record:editor.record,object,close:()=>setEditor(null),changed:()=>{setPage(1);refresh(n=>n+1);}}));
+   ),editor&&h(Editor,{key:editor.record?.id||'new',config,record:editor.record,filterValue,close:()=>setEditor(null),changed:()=>{setPage(1);refresh(n=>n+1);}}));
  }
  ctx.render(h(App));
 })();

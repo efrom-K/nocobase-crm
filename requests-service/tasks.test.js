@@ -120,7 +120,7 @@ test('reject unrelated, read-only, empty-reason and stale transitions before rec
 });
 
 function fixture(seriesFile=':memory:') {
-  const actor = {id:2,name:'Автор'};
+  const actor = {id:2,knowledgeAudiences:['staff_basic'],name:'Автор'};
   const task = {title:'Проверка', description:'Тест', kind:'Общая', urgency:'normal',
     executor_id:3,executor_name:'Исполнитель',controller_id:4,controller_name:'Проверяющий',
     author_id:30, status:'closed',object_name:'Объект', contract_id:8, due_date:'2028-01-31', observers:[4,5]};
@@ -203,7 +203,7 @@ test('all supported cadences, bounds, permissions and attachment ownership',asyn
     ...['2027-02-29','2099-12-31',''].map(due_date=>({task:{...f.input.task,due_date}}))]) {
     await assert.rejects(f.run(f.actor,{...f.input,...patch},f.asActor),{status:400});
   }
-  await assert.rejects(f.run({...f.actor,readOnly:true},f.input,f.asActor),{status:403});
+  await assert.rejects(f.run({...f.actor,readOnly:true,knowledgeAudiences:['guest']},f.input,f.asActor),{status:403});
   await assert.rejects(f.run(f.actor,{...f.input,fileId:85},f.asActor),{status:403});
   assert.equal(f.rows.length,0);
 });
@@ -229,10 +229,36 @@ test('director task creation history notifies actual recipients through service 
   const {run,writes}=setup('new');
   const input={kind:'create',text:'Task created',notifyCreated:true};
   await assert.rejects(run(3,'event',input,{isDirector:true}),{status:403});
-  await assert.rejects(run(2,'event',input,{readOnly:true}),{status:403});
+  await assert.rejects(run(2,'event',input,{readOnly:true,knowledgeAudiences:['guest']}),{status:403});
   assert.equal(writes.length,0);
-  await run(2,'event',input,{isDirector:true});
+  await run(2,'event',input,{isDirector:true,knowledgeAudiences:['company_director']});
   assert.equal(writes[0].path,'crm_task_events:create');
   assert.equal(writes[0].data.author_id,2);
   assert.deepEqual(writes.slice(1).map(w=>[w.path,w.data.user_id,w.data.url]),[3,4,5].map(id=>['task_notifications:create',id,'/admin/tskpage01?open=task:8']));
+});
+
+test('read-only staff can record a new authored task and notify actual members, not outsiders', async () => {
+  for (const role of ['company_director_readonly','crm_readonly']) {
+    const {run,writes}=setup('new');
+    await run(2,'event',{kind:'create',text:'Task created',notifyCreated:true},{readOnly:true,knowledgeAudiences:[role]});
+    assert.equal(writes.length,4);
+    await assert.rejects(run(2,'event',{kind:'status',text:'Changed',notifyCreated:true},{readOnly:true,knowledgeAudiences:[role]}),{status:403});
+    assert.equal(writes.length,4);
+  }
+  for(const role of ['guest','anonymous','requests_service','mail_service','service']) {
+    const {run,writes}=setup('new');
+    await assert.rejects(run(2,'event',{kind:'create',text:'Task created',notifyCreated:true},{knowledgeAudiences:[role]}),{status:403});
+    assert.equal(writes.length,0);
+  }
+});
+
+test('read-only staff can create a recurring task through native ACL; existing tasks remain read-only',async()=>{
+  for(const role of ['crm_readonly','company_director_readonly']){
+    const f=fixture();
+    await f.run({...f.actor,readOnly:true,knowledgeAudiences:[role]},f.input,f.asActor);
+    assert.equal(f.rows.length,3);
+    const {run,writes}=setup('new');
+    for(const action of ['assign','observe','close','reopen','comment']) await assert.rejects(run(2,action,{}, {readOnly:true,knowledgeAudiences:[role],isDirector:true}),{status:403});
+    assert.equal(writes.length,0);
+  }
 });

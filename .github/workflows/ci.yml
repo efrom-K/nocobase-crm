@@ -94,7 +94,7 @@ jobs:
       - name: Director ordinary operating ACL (isolated temporary tables)
         run: |
           psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
-          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_task_create_acl.sql
+          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/staff_task_create_acl.sql
         env:
           PGHOST: localhost
           PGUSER: postgres

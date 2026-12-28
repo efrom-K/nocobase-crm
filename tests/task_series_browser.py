@@ -50,10 +50,7 @@ def check(browser, width, mode):
         page.add_script_tag(content="(async (mode) => {"+SHELL.replace("l:'Обычная',c:", "l:'Обычная',d:2,c:")+FIXTURE+source('tasks')+"\n})('"+mode+"');")
         page.locator('[data-tk-card]').wait_for()
         reopen = page.get_by_role('button',name='Вернуть в работу',exact=True)
-        if mode=='director-readonly':
-            assert not page.locator('[data-act="new"]').count()
-            return
-        if mode=='director':
+        if mode in ('director','director-readonly','readonly'):
             page.locator('[data-tk-card] .tk-x').click()
             page.locator('[data-act="new"]').click()
             page.locator('[data-n="title"]').fill('Задача директора')
@@ -62,7 +59,7 @@ def check(browser, width, mode):
             page.locator('[data-save]').click()
             page.locator('[data-open="15"]').wait_for()
             assert page.evaluate("fx.single.author_id===2 && fx.single.executor_id===1")
-            assert page.evaluate("fx.sent.some(v=>v.action==='event' && v.role==='company_director' && v.kind==='create' && v.notifyCreated===true)")
+            assert page.evaluate("fx.sent.some(v=>v.action==='event' && v.kind==='create' && v.notifyCreated===true)")
             return
         if mode!='writer':
             assert not reopen.count()

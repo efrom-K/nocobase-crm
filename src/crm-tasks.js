@@ -291,7 +291,7 @@ tkStart();
 function tkRender() {
   const open = tk.data.tasks.filter(tkIsOpen).length;
   const tabs = [['list', 'Задачи', open], ['stats', 'Отчёты', '']];
-  tkRoot().innerHTML = '<div class="tk-head"><h2 class="tk-title">Задачи</h2>' + crmSettingsGear('Задачи') + (tk.me?.roles?.some(r => r.name === 'company_director_readonly') ? '' : '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button>') + '</div>'
+  tkRoot().innerHTML = '<div class="tk-head"><h2 class="tk-title">Задачи</h2>' + crmSettingsGear('Задачи') + '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button></div>'
     + '<div class="tk-sub">Поставьте задачу → исполнитель получит уведомление → отметит «Выполнена» → вы проверите и закроете.</div>'
     + '<div class="tk-tabs" role="group" aria-label="Разделы задач">' + tabs.map(function(t) { return '<button class="tk-tab' + (tk.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '" aria-pressed="' + (tk.tab === t[0]) + '">' + t[1] + (t[2] !== '' ? '<b>' + t[2] + '</b>' : '') + '</button>'; }).join('') + '</div>'
     + '<div data-tk-body></div>';
@@ -529,7 +529,7 @@ function tkOpenNew(preset) {
     + '<div class="tk-f"><label>Кому <i>*</i></label>' + tkPersonPicker('data-n="executor"', 'Исполнитель', preset.executor || '', 'Выберите сотрудника') + '</div>'
     + '<div class="tk-f"><label>Срок</label><input type="date" data-n="due_date" min="2000-01-01" max="2099-12-31" value="' + tkAddWorkDays(TK_URG.normal.d) + '">'
     + '<div class="tk-quickdue"><button type="button" data-due="0">сегодня</button><button type="button" data-due="1">завтра</button><button type="button" data-due="7">через неделю</button><button type="button" data-due="">без срока</button></div></div>'
-    + (tkRoleReadOnly() ? '' : '<div class="tk-f"><label>Повтор</label><select data-n="repeat" aria-label="Повтор">'
+    + ('<div class="tk-f"><label>Повтор</label><select data-n="repeat" aria-label="Повтор">'
       + Object.keys(TK_REPEAT).map(k => '<option value="' + k + '">' + TK_REPEAT[k] + '</option>').join('') + '</select></div>'
       + '<div class="tk-f" data-repeat-count hidden><label>Количество задач, включая первую</label><input data-n="count" aria-label="Количество задач" type="number" step="1" min="2" max="24" value="6"></div>'
       + '<div class="tk-hint full" data-series-hint aria-live="polite" hidden></div>')

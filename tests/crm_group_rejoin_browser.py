@@ -93,7 +93,7 @@ def main():
             if path in ('/meetings/call-roster','/rqsvc/meetings/call-roster'):
                 request=json.loads(self.rfile.read(int(self.headers['content-length'])))
                 if who not in IDS or who in revoked or request.get('conversationId')!=-71:self.reply(404,{});return
-                self.reply(200,{'members':list(IDS),'names':{i:USERS[i]['nickname'] for i in IDS},'conversationId':-71,'title':'Синтетическое совещание'});return
+                self.reply(200,{'members':[i for i in IDS if i not in revoked],'names':{i:USERS[i]['nickname'] for i in IDS if i not in revoked},'conversationId':-71,'title':'Синтетическое совещание'});return
             if not path.startswith('/messenger/'):
                 err.append('Unexpected fixture HTTP path '+path);self.reply(404,{});return
             request=json.loads(self.rfile.read(int(self.headers['content-length'])))
@@ -339,17 +339,60 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
                 'incumbent_peer_unchanged':True,'rejoin_strip_cleared_on_end':True,'outsider_denied':True,'revoked_member_denied':not reload,'ended_call_status':stale,'connections':again,
                 'rtp_directions':6,'video_frames_decoded':mode=='video'}
         if args.meeting_card:
+            from card_conversations_browser import SHELL,source
+            for uid in IDS:
+                p=pages[uid]
+                fixture='''Object.assign(mtData.meeting,{id:71,organizer:11,organizer_name:'Организатор',title:'Синтетическое совещание',day:'2099-01-03'});
+Object.assign(mtData,{currentUserId:UID,canWrite:true,canManage:UID===11,canProtocol:UID===11,canPersonal:true,people:[11,22,33].map(id=>({user_id:id,name:'Тест '+id}))});
+localStorage.setItem('NOCOBASE_TOKEN','fixture-'+UID);
+const cardFetch=window.fetch;
+window.fetch=(path,options)=>String(path).includes('/rtc/')||String(path).includes('/meetings/call-roster')||String(path).includes('/messenger/')?realFetch(path,options):cardFetch(path,options);
+'''.replace('UID',str(uid))
+                p.evaluate("document.body.insertAdjacentHTML('beforeend','<div id=meeting-fixture-root></div>')")
+                p.add_script_tag(content="(async (mode)=>{const realFetch=window.fetch.bind(window);"+SHELL.replace("document.querySelector('main')","document.getElementById('meeting-fixture-root')")+fixture+source('meetings')+";window.fixtureOpenMeeting=ids=>{mtData.people=ids.map(id=>({user_id:id,name:'Тест '+id}));mtOpen(71);};})('writer');")
+                p.evaluate('fixtureOpenMeeting([11,22,33])')
+                expect(p.locator('dialog [data-mt-call]')).to_be_visible()
             page=pages[11]
-            page.add_script_tag(content=(ROOT/'src/_crm-meeting-call.js').read_text())
-            detail={'meeting':{'id':71,'organizer':11,'status':'planned','title':'Синтетическое совещание'},'people':[{'user_id':i} for i in IDS], 'currentUserId':11,'canWrite':True}
-            page.evaluate('''detail=>{const box=document.createElement('dialog');box.innerHTML='<div class="mt-modal"></div>';document.body.appendChild(box); const root=box.firstChild; root.innerHTML=mtMeetingCallHtml(detail);box.showModal();mtBindMeetingCall(root,detail);}''', detail)
+            # Stale displayed roster must prevent a new call, not silently drop/invite members.
+            revoked.add(33)
             page.locator('dialog [data-mt-call]').click()
-            for i in (22,33):pages[i].locator('.rtc-in [data-a=video]').click()
+            expect(page.locator('[data-mt-call-status]')).to_contain_text('Состав изменился')
+            assert page.evaluate('!fixtureActiveCall()')
+            revoked.clear()
+            # Normal video call from the complete meeting card, two then three peers.
+            page.locator('dialog [data-mt-call]').click()
+            pages[22].locator('.rtc-in [data-a=video]').click()
+            initial=flows((11,22),{'audio','video'})
+            original=initial[11]['id'];assert original.startswith('meeting-')
+            pages[33].locator('.rtc-in [data-a=video]').click()
             initial=flows(IDS,{'audio','video'})
-            original=initial[11]['id'];assert original.startswith('meeting-') and {d['id'] for d in initial.values()}=={original}
+            assert {d['id'] for d in initial.values()}=={original}
             code,_=room_post(OUTSIDER,'status',{'conversationId':-71});assert code in (403,404),code
             assert not page.locator('dialog[open]').count(), 'Call controls must not be hidden behind modal meeting card'
-            proof['meeting_card']={'three_party_video':True,'rtp_directions':6,'video_frames_decoded':True,'outsider_denied':True}
+            hang(33);flows((11,22),{'audio','video'})
+            pages[33].evaluate('fixtureOpenMeeting([11,22,33])')
+            pages[33].locator('dialog [data-mt-call]').click()
+            again=flows(IDS,{'audio','video'});assert {d['id'] for d in again.values()}=={original}
+            hang(33);preserve_for_close(22);hang(11);assert_closed()
+            # Start again with changed authorized roster (2 participants), then answer audio-only.
+            revoked.add(33)
+            page.evaluate('fixtureOpenMeeting([11,22])')
+            page.locator('dialog [data-mt-call]').click()
+            pages[22].locator('.rtc-in [data-a=audio]').click()
+            # Video host may still transmit video; audio-only recipient has no camera.
+            pages[22].wait_for_function('fixtureActiveCall() && fixtureActiveCall().local.getAudioTracks().length===1 && fixtureActiveCall().local.getVideoTracks().length===0')
+            deadline=time.monotonic()+13
+            while True:
+                before=snapshots((11,22));pages[11].wait_for_timeout(650);after=snapshots((11,22))
+                def audio_progress(uid,peer):
+                    a=(before[uid] or {}).get('peers',{}).get(str(peer),{});b=(after[uid] or {}).get('peers',{}).get(str(peer),{})
+                    return b.get('state')=='connected' and all(b.get('volumes',{}).get(kind,{}).get('packets',0)>a.get('volumes',{}).get(kind,{}).get('packets',0)>0 for kind in ('in_audio','out_audio'))
+                if audio_progress(11,22) and audio_progress(22,11):break
+                if time.monotonic()>deadline:raise AssertionError('Audio-only recipient did not exchange RTP: '+str(after))
+            assert pages[11].evaluate('fixtureActiveCall().id')!=original
+            assert not pages[33].locator('.rtc-in').count()
+            preserve_for_close(22);hang(11);assert_closed()
+            proof['meeting_card']={'three_party_video':True,'two_party_video':True,'rtp_directions':6,'video_frames_decoded':True,'outsider_denied':True,'same_call_rejoin':True,'stale_roster_denied':True,'updated_roster_call':True,'audio_only_recipient':True,'closed_tracks_and_peers':True}
         else:
             one_cycle('audio',False)
             one_cycle('video',True)

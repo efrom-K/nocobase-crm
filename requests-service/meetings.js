@@ -386,6 +386,16 @@ function createMeetings({file, nb, list, q, ApiError}) {
       }
     } finally { sending = false; }
   }
-  return {read, action, deliver};
+  // RTC probes repeat during negotiation. Never load messages, notes or the audit trail here.
+  function callRoster(user, meetingId) {
+    const actor = Number(user.id);
+    if (!canWrite(user)) fail(404, 'Видеосовещание недоступно');
+    const meeting = query(`SELECT id,organizer,organizer_name,title,status FROM meeting m WHERE id=? AND
+      (organizer=? OR EXISTS (SELECT 1 FROM meeting_person p WHERE p.meeting_id=m.id AND p.user_id=?))`).get(id(meetingId), actor, actor);
+    if (!meeting) fail(404, 'Видеосовещание недоступно');
+    const roster = query('SELECT user_id,name FROM meeting_person WHERE meeting_id=?').all(meeting.id);
+    return require('./meeting-call').meetingCallRoster(user,{meeting,people:roster,canWrite:true},ApiError);
+  }
+  return {read, action, deliver, callRoster};
 }
 module.exports = {createMeetings, monthlyDate, occurrenceDate};

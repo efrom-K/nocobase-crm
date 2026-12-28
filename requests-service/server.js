@@ -857,8 +857,7 @@ http.createServer(async (req, res) => {
       const body = await readJson(req, 1024);
       const conversationId = body?.conversationId;
       if (!Number.isSafeInteger(conversationId) || conversationId >= 0) throw new ApiError(404, 'Видеосовещание недоступно');
-      const detail = await meetingStore().read(user, new URLSearchParams({id:String(-conversationId)}));
-      return send(res, 200, require('./meeting-call').meetingCallRoster(user, detail, ApiError), origin);
+      return send(res, 200, meetingStore().callRoster(user, -conversationId), origin);
     }
     if (p === '/meetings' && req.method === 'GET') {
       limit('meetings-read:' + user.id, 120, 60000);

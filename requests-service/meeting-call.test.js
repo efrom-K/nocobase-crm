@@ -50,3 +50,16 @@ test('current guest can enter established meeting without prior ring answer; ord
   assert.equal((await c.status(user(33),42,'33')).active,null);
   await assert.rejects(c.rejoin(user(33),42,'chat-live','33'),{status:409});
 });
+
+test('RTC store projects meeting metadata without reading minutes or comments', async()=>{
+  const {createMeetings}=require('./meetings');
+  const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,list:async()=>[{id:22,nickname:'Synthetic participant'}],nb:async()=>{}});
+  const host={id:11,name:'Synthetic host',isDirector:true};
+  const day=new Date(Date.now()+604800000).toISOString().slice(0,10);
+  const {id}=await store.action(host,{action:'create',day,start:'10:00',end:'11:00',title:'Fixture',people:[22],protocolOwner:11});
+  await store.action(host,{action:'comment',id,body:'private-synthetic-comment'});
+  await store.action(host,{action:'personalProtocol',id,body:'private-synthetic-note'});
+  const room=store.callRoster(user(22),id);assert.deepEqual(room.members,[11,22]);
+  assert.doesNotMatch(JSON.stringify(room),/private-synthetic|entries|personalProtocols/);
+  assert.throws(()=>store.callRoster({...user(99),isAdmin:true},id),{status:404});
+});

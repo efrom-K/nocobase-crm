@@ -6,6 +6,8 @@ const fail=(s,m)=>{throw new PaperError(s,m);};
 const id=x=>Number.isSafeInteger(Number(x)) && Number(x)>0 ? Number(x) : 0;
 const inp=(x,n,required=false)=>{ if(x==null&&!required)return ''; if(typeof x!=='string'||x.length>n||(required&&!x.trim()))fail(400,'Проверьте обязательные поля'); return x.trim(); };
 const identity=s=>s.trim().normalize('NFC').toLowerCase();
+// Journal reservation is global across objects; do not apply this key to letters or searches.
+const journalNumberKey=s=>identity(s).replace(/\s+/gu,' ').replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/gu,'-');
 const stages={active:'rental_contracts',forming:'forming_contracts',completed:'completed_contracts'};
 const tabs={journal:'paperjrntab1',outgoing:'paperouttab1'};
 function includesRoute(list,uid){return Array.isArray(list)&&list.some(r=>r.schemaUid===uid||includesRoute(r.children,uid));}
@@ -53,7 +55,8 @@ function createStore(path){
  created_by INTEGER NOT NULL,updated_by INTEGER NOT NULL,
  CHECK(kind!='journal' OR object_id IS NOT NULL),
  CHECK(kind!='outgoing' OR (scan_name IS NOT NULL AND scan IS NOT NULL AND length(scan)>0)));
- CREATE UNIQUE INDEX IF NOT EXISTS journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal';
+ -- Retire the object-scoped constraint without rewriting historical rows.
+ DROP INDEX IF EXISTS journal_reserved;
  CREATE INDEX IF NOT EXISTS paperwork_group ON paperwork(kind,object_id,day,id);`);
  const base='id,kind,object_id,day,number,party,summary,contract_stage,contract_id,scan_name,version';
  const expand=row=>({...row,party:JSON.parse(row.party)});
@@ -70,6 +73,7 @@ function createStore(path){
   return {rows,total,page,size};
  }
  db.function('search_text',{deterministic:true},s=>identity(String(s)));
+ db.function('journal_number_key',{deterministic:true},journalNumberKey);
  function save(kind,a,input,userId,prior){
   if(!a.write)fail(403,'Доступ только для просмотра');
   const oid=input.object_id==null||input.object_id===''?null:id(input.object_id);
@@ -79,14 +83,29 @@ function createStore(path){
   let file=null;if(input.scan)file=attachment(input.scan,0);
   if(kind==='outgoing'&&!prior&&!file)fail(400,'Приложите скан письма');
   if(kind==='journal'&&file)fail(400,'Скан относится только к исходящему письму');
-  const vals=[oid,date,number,identity(number),JSON.stringify(party),summary,input.contract?.stage??null,input.contract?.id??null,file?.name??null,file?.bytes??null,userId];
-  try{
+  const numberKey=kind==='journal'?journalNumberKey(number):identity(number);
+  const vals=[oid,date,number,numberKey,JSON.stringify(party),summary,input.contract?.stage??null,input.contract?.id??null,file?.name??null,file?.bytes??null,userId];
+  function write(){
    if(prior){
     const changed=db.prepare('UPDATE paperwork SET object_id=?,day=?,number=?,number_key=?,party=?,summary=?,contract_stage=?,contract_id=?,scan_name=COALESCE(?,scan_name),scan=COALESCE(?,scan),updated_by=?,version=version+1 WHERE id=? AND version=?').run(...vals,prior.id,input.version);
     if(!changed.changes)fail(409,'Запись изменилась. Обновите таблицу');return prior.id;
    }
    return Number(db.prepare('INSERT INTO paperwork(object_id,day,number,number_key,party,summary,contract_stage,contract_id,scan_name,scan,updated_by,created_by,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...vals,userId,kind).lastInsertRowid);
-  }catch(e){if(String(e.message).includes('UNIQUE constraint'))fail(409,'Номер уже занят в этом объекте');throw e;}
+  }
+  if(kind!=='journal')return write();
+  // Serialize the global check and write across SQLite connections/processes. Compare the
+  // original number, not the older stored key, to include rows written before this rule.
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   const current=prior?get(prior.id,kind,a):null;
+   if(current&&current.version!==input.version)fail(409,'Запись изменилась. Обновите таблицу');
+   if(!current||journalNumberKey(current.number)!==numberKey){
+    const occupied=db.prepare("SELECT 1 FROM paperwork WHERE kind='journal' AND id!=? AND journal_number_key(number)=? LIMIT 1").get(current?.id??0,numberKey);
+    if(occupied)fail(409,'Номер договора уже занят');
+   }
+   const result=write();
+   db.exec('COMMIT');return result;
+  }catch(e){db.exec('ROLLBACK');throw e;}
  }
  function file(key,a){const row=get(key,'outgoing',a);return {name:row.scan_name,bytes:Buffer.from(db.prepare('SELECT scan FROM paperwork WHERE id=?').get(key).scan)};}
  function del(key,kind,a,version){if(!a.remove)fail(403,'Доступ только для просмотра');get(key,kind,a);if(!db.prepare('DELETE FROM paperwork WHERE id=? AND version=?').run(key,version).changes)fail(409,'Запись изменилась. Обновите таблицу');}

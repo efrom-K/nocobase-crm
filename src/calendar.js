@@ -190,7 +190,7 @@ async function cLoad() {
     avail.meetings = 1;
     for (const meeting of meetings.meetings) {
       if (meeting.status !== 'cancelled') add('meetings', meeting.day, meeting.title, '/admin/meetpage01?meeting=' + Number(meeting.id),
-        {sub: meeting.start + '–' + meeting.end + ' МСК', canLate: false});
+        {sub: meeting.start + '–' + meeting.end + ' МСК', canLate: false, mine: Boolean(meeting.organized || meeting.response != null)});
     }
   }
   items.forEach(function(x) { x.late = x.canLate && x.date < t; });

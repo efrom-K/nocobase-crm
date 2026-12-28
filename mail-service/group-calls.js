@@ -55,7 +55,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     }
   }
   async function current(user, conv, token) {
-    if (!validId(conv) || user.readOnly) throw unavailable();
+    if (!Number.isSafeInteger(conv) || conv === 0 || user.readOnly) throw unavailable();
     const roster = await members(user, conv, token);
     if (!Array.isArray(roster) || roster.length < 2 || roster.some(n => !validId(n)) || !roster.includes(Number(user.userId))) throw unavailable();
     return new Set(roster);
@@ -69,7 +69,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
   }
   function mayReturn(r, uid) {
     return r && r.established && r.active.size >= 2 && r.invited.has(uid) &&
-      r.joined.has(uid) && !r.active.has(uid) && [...r.active.values()].every(Boolean);
+      (r.conv < 0 || r.joined.has(uid)) && !r.active.has(uid) && [...r.active.values()].every(Boolean);
   }
   async function ring(user, call, to, data, token) {
     if (!enabled || data?.groupRejoinV !== 1) return null;
@@ -77,7 +77,10 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     const roster = await current(user, conv, token);
     // Initial invitations must match an authoritative group, never a partial or forged roster.
     if (to.some(n => !roster.has(n))) throw unavailable();
-    if (roster.size > LIMIT) return {...data, members:sort([uid,...to]), groupConvId:null, groupRejoinV:0};
+    if (roster.size > LIMIT) {
+      if (conv < 0) throw unavailable(); // never fall back to unscoped signaling for meetings
+      return {...data, members:sort([uid,...to]), groupConvId:null, groupRejoinV:0};
+    }
     if (sort(roster).join(',') !== sort([uid, ...to]).join(',')) throw unavailable();
     sweep();
     if (calls.has(call) || recentlyEnded.has(call) || conversations.has(conv) || calls.size >= MAX_ROOMS)
@@ -103,6 +106,11 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     }
     const uid = Number(user.userId);
     if (!r.invited.has(uid)) throw unavailable();
+    if (r.conv < 0 && !['join','hangup','cancel'].includes(type)) {
+      const roster = await current(user, r.conv, token);
+      sweep();
+      if (calls.get(call) !== r || !reconcile(r, roster) || !r.invited.has(uid)) throw gone();
+    }
     if (type === 'join') {
       // A regular join is for someone answering the first ring, never a rejoin.
       if (r.joined.has(uid) || now() >= r.ringUntil) throw gone();
@@ -131,7 +139,8 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     const roster = await current(user, conv, token);
     sweep();
     const r = conversations.get(conv), uid = Number(user.userId);
-    return {supported:true,active:r && reconcile(r, roster) && mayReturn(r, uid) ? {call:r.call,video:r.video} : null};
+    const live = r && reconcile(r, roster);
+    return {supported:true,active:live && mayReturn(r, uid) ? {call:r.call,video:r.video} : null, ...(conv < 0 ? {inProgress:!!live} : {})};
   }
   async function rejoin(user, conv, call, token) {
     if (!enabled || !validCall(call)) throw unavailable();
@@ -141,6 +150,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     if (!r || r.call !== call || !reconcile(r, roster) || !mayReturn(r, uid)) throw gone();
     const peers = sort(r.active.keys());
     r.active.set(uid,true);
+    if (r.conv < 0) r.joined.add(uid);
     const payload = {groupConvId:conv, members:sort(r.active.keys()), video:r.video};
     for (const other of peers) push(other, {type:'rejoin', call, from:uid, fromName:user.name, data:payload});
     return {call,...payload,title:r.title};

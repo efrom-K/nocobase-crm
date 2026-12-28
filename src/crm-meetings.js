@@ -5,6 +5,8 @@
 // @include src/_crm-config.js
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
+// @include src/_crm-meeting-call.js
+// @include src/_crm-meeting-transcript.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // @include src/_crm-mobile.js
@@ -306,7 +308,8 @@ async function mtCreate() {
       + mtField('Количество встреч', '<input name="months" type="number" min="2" max="24" value="6">', false, ' data-repeat-count hidden')
       + '<fieldset class="tk-card-section full"><legend>Участники <span data-mt-count class="tk-hint">0 выбрано</span></legend>'
       + '<div class="mt-person-row">' + window.crmTaskPersonPicker(people.map(p => ['u' + Number(p.id), p.name, '']), 'data-meeting-person', 'Участник', '', 'Выберите сотрудника')
-      + '<button type="button" class="tk-btn" data-add-person>Добавить</button></div><div class="mt-selected-people" data-selected-people aria-live="polite"></div><input type="hidden" name="people" value=""></fieldset></div>'
+      + '<button type="button" class="tk-btn" data-add-person>Добавить</button></div><div class="mt-selected-people" data-selected-people aria-live="polite"></div><input type="hidden" name="people" value=""></fieldset>'
+      + mtField('Ответственный за главный протокол <i>*</i>', '<select name="protocolOwner" required><option value="">Выберите ответственного</option><option value="' + Number(result.currentUserId) + '">Организатор (я)</option></select>', true) + '</div>'
       + '<div class="tk-actions"><button class="tk-btn pri" type="submit">Назначить</button><button class="tk-btn link" type="button" data-close>Отмена</button></div></form>');
     window.crmBindTaskPeople(mtModal, (input, menu) => {
       const field = input.getBoundingClientRect();
@@ -326,6 +329,13 @@ function mtBindMeetingPeople(root) {
   function sync() {
     hidden.value = [...selected.keys()].join(',');
     root.querySelector('[data-mt-count]').textContent = selected.size + ' выбрано';
+    const owner = root.querySelector('select[name=protocolOwner]');
+    const chosen = owner.value, organizer = Number(owner.options[1].value);
+    while (owner.options.length > 2) owner.remove(2);
+    for (const [id, name] of selected) if (id !== organizer) owner.add(new Option(name, String(id)));
+    owner.value = chosen;
+    if (owner.selectedIndex < 0) owner.value = '';
+
   }
   add.addEventListener('click', () => {
     const key = window.crmTaskPersonKey(picker);
@@ -357,7 +367,7 @@ function mtPlace(value) {
 }
 function mtCard(data) {
   mtState.card = data;
-  const {meeting, people, entries, canManage, canWrite} = data;
+  const {meeting, people, entries, canManage, canWrite, canProtocol, canPersonal, canTask} = data;
   const textBlock = (label, text) => text ? '<div><strong>' + label + '</strong><p class="mt-text">' + mtEsc(text) + '</p></div>' : '';
   const statusClass = meeting.status === 'done' ? 'st-ok' : meeting.status === 'cancelled' ? 'st-badt' : '';
   const status = '<small><span class="tk-pill ' + statusClass + '">' + mtEsc(mtStatuses[meeting.status]) + '</span> · №' + Number(meeting.id) + '</small>';
@@ -378,25 +388,56 @@ function mtCard(data) {
   if (canWrite && onRoster && meeting.status === 'planned') {
     content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
   }
-  content += '</section><section class="tk-card-section"><h3>Протокол</h3>';
-  if (!canManage || meeting.status === 'cancelled') content += textBlock('Что сделано', meeting.progress) + textBlock('Решения', meeting.decisions);
-  if (!meeting.progress && !meeting.decisions && (!canManage || meeting.status === 'cancelled')) content += '<small>Итоги пока не внесены</small>';
+  content += '</section>' + mtMeetingCallHtml(data) + '<section class="tk-card-section"><h3>Главный протокол</h3>';
+  content += '<div class="tk-hint">Ответственный: ' + mtEsc(data.protocolOwnerName || 'Не указан') + '</div>';
   if (canManage && meeting.status !== 'cancelled') {
+    const owners = [{user_id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => p.user_id !== meeting.organizer)];
+    content += '<form data-form="protocolOwner" class="tk-form mt-section-form">'
+      + mtField('Ответственный', '<select name="protocolOwner" required>' + owners.map(person => '<option value="' + Number(person.user_id) + '"' + (person.user_id === meeting.protocol_owner ? ' selected' : '') + '>' + mtEsc(person.name) + '</option>').join('') + '</select>', true)
+      + '<div class="tk-actions full"><button class="tk-btn">Сменить ответственного</button></div></form>';
+  }
+  if (!canProtocol || meeting.status === 'cancelled') content += textBlock('Что сделано', meeting.progress) + textBlock('Решения', meeting.decisions);
+  if (!meeting.progress && !meeting.decisions && (!canProtocol || meeting.status === 'cancelled')) content += '<small>Итоги пока не внесены</small>';
+  if (canProtocol && meeting.status !== 'cancelled') {
     content += '<form data-form="protocol" class="tk-form mt-section-form">' + mtField('Что сделано', '<textarea name="progress" maxlength="8000">' + mtEsc(meeting.progress) + '</textarea>', true)
       + mtField('Важные решения', '<textarea name="decisions" maxlength="8000">' + mtEsc(meeting.decisions) + '</textarea>', true)
       + '<fieldset class="full"><legend>Присутствовали</legend>' + mtChecklist(people, 'present', true) + '</fieldset>'
       + '<div class="tk-actions full"><button class="tk-btn pri">' + (meeting.status === 'done' ? 'Обновить протокол' : 'Отметить проведённым') + '</button></div></form>';
+  }
+  if (canProtocol && canWrite && meeting.status !== 'cancelled') content += mtTranscriptPanelHtml();
+  if (canTask) {
     const present = people.filter(person => person.present);
     if (meeting.status === 'done' && present.length) {
       content += '<form data-form="task" class="tk-form mt-section-form"><h3 class="full">Поручение</h3><div class="tk-f full"><label>Что сделать<input name="title" maxlength="180" required></label></div>'
         + '<div class="tk-f"><label>Исполнитель<select name="person">' + present.map(person => '<option value="' + Number(person.user_id) + '">' + mtEsc(person.name) + '</option>').join('')
         + '</select></label></div><div class="tk-f"><label>Срок<input type="date" name="due"></label></div><div class="tk-actions full"><button class="tk-btn pri">Поставить задачу</button></div></form>';
     }
+  }
+  if (canManage) {
     if (meeting.status === 'planned') content += '<div class="tk-actions mt-cancel"><button type="button" class="tk-btn warn" data-cancel="one">Отменить встречу</button>'
       + (meeting.series ? '<button type="button" class="tk-btn warn" data-cancel="series">Отменить эту и следующие</button>' : '') + '</div>';
   }
+  content += '</section><section class="tk-card-section"><h3>Личные протоколы участников</h3>';
+  const notes = data.personalProtocols || [], own = notes.find(note => note.author_id === data.currentUserId);
+  if (canPersonal && meeting.status !== 'cancelled') {
+    content += '<form data-form="personalProtocol" class="tk-form mt-section-form">'
+      + mtField('Мой протокол', '<textarea name="body" maxlength="8000" placeholder="Ваши итоги и заметки, видимые участникам совещания">' + mtEsc(own?.body || '') + '</textarea>', true)
+      + '<div class="tk-actions full"><button class="tk-btn pri">Сохранить личный протокол</button></div></form>';
+  }
+  for (const note of notes.filter(n => n.body)) {
+    content += '<div><strong>' + mtEsc(note.author_name) + '</strong> <small class="tk-hint">' + mtEsc(new Date(note.updated).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + '</small><p class="mt-text">' + mtEsc(note.body) + '</p></div>';
+  }
+  if (!notes.some(n => n.body)) content += '<div class="tk-hint">Личных протоколов пока нет</div>';
+  content += '</section><section class="tk-card-section"><h3>История протоколов</h3>';
+  const labels = {assign:'Назначение ответственного',master:'Изменение главного протокола',personal:'Изменение личного протокола'};
+  for (const row of data.protocolAudit || []) {
+    const name = uid => uid === meeting.organizer ? meeting.organizer_name : people.find(p => p.user_id === uid)?.name || '#' + uid;
+    content += '<div class="mt-text">' + mtEsc(new Date(row.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow'})) + ' · ' + mtEsc(row.actor_name) + ' · ' + mtEsc(labels[row.action] || row.action) + (row.new_owner ? ': ' + mtEsc(name(row.new_owner)) : '') + '</div>';
+  }
   content += '</section></div><section class="tk-tl"></section></div>';
   mtShow(meeting.title, content, status);
+  mtBindMeetingCall(mtModal,data);
+  mtBindTranscriptPanel(mtModal);
   const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => Number(p.user_id) !== Number(meeting.organizer)).map(p => ({id:p.user_id, name:p.name}))];
   const me = window.__crmProf?.me;
   const threadRoot = mtModal.querySelector('.tk-tl');
@@ -496,9 +537,11 @@ mt.addEventListener('submit', event => {
   const value = name => form.elements.namedItem(name).value;
   const payload = {action};
   if (action === 'create') Object.assign(payload, {title: value('title'), day: value('day'), start: value('start'), end: value('end'),
-    place: value('place'), agenda: value('agenda'), people: (value('people') ? value('people').split(',').map(Number) : []), repeat: value('repeat'), months: value('repeat') === 'no' ? 1 : Number(value('months'))});
+    place: value('place'), agenda: value('agenda'), protocolOwner: Number(value('protocolOwner')), people: (value('people') ? value('people').split(',').map(Number) : []), repeat: value('repeat'), months: value('repeat') === 'no' ? 1 : Number(value('months'))});
   else {
     payload.id = mtState.card.meeting.id;
+    if (action === 'protocolOwner') payload.protocolOwner = Number(value('protocolOwner'));
+    if (action === 'personalProtocol') payload.body = value('body');
     if (action === 'protocol') Object.assign(payload, {progress: value('progress'), decisions: value('decisions'), present: values('present')});
     if (action === 'task') Object.assign(payload, {title: value('title'), due: value('due'), person: Number(value('person'))});
   }

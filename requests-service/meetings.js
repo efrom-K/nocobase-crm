@@ -54,12 +54,38 @@ function createMeetings({file, nb, list, q, ApiError}) {
     );
     CREATE INDEX IF NOT EXISTS meeting_notice_due_idx ON meeting_notice(due);
   `);
+  // Existing deployments use this service-owned SQLite database. Add only
+  // additive schema and preserve the organizer's historic protocol permissions.
+  if (!db.prepare('PRAGMA table_info(meeting)').all().some(column => column.name === 'protocol_owner')) {
+    db.exec('ALTER TABLE meeting ADD COLUMN protocol_owner INTEGER');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS meeting_personal_protocol (
+      meeting_id INTEGER NOT NULL REFERENCES meeting(id), author_id INTEGER NOT NULL,
+      author_name TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL,
+      PRIMARY KEY (meeting_id, author_id)
+    );
+    CREATE TABLE IF NOT EXISTS meeting_protocol_audit (
+      id INTEGER PRIMARY KEY, meeting_id INTEGER NOT NULL REFERENCES meeting(id),
+      actor_id INTEGER NOT NULL, actor_name TEXT NOT NULL, action TEXT NOT NULL,
+      previous_owner INTEGER, new_owner INTEGER, created TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS meeting_protocol_audit_idx ON meeting_protocol_audit(meeting_id,id);
+  `);
   const query = sql => db.prepare(sql);
   const fail = (status, message) => { throw new ApiError(status, message); };
   const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
   const canCreate = user => (user.isDirector || user.isAdmin) && !user.readOnly && !user.crmReadOnly;
   const canWrite = user => !user.readOnly && !user.crmReadOnly;
-  const canManage = (user, meeting) => canCreate(user) && (user.isAdmin || Number(user.id) === meeting.organizer);
+  const canManage = (user, meeting) => !!(canCreate(user) && (user.isAdmin || Number(user.id) === meeting.organizer));
+  const protocolOwner = meeting => meeting.protocol_owner || meeting.organizer;
+  const canProtocol = (user, meeting) => canManage(user, meeting) || Number(user.id) === meeting.protocol_owner;
+  const canTask = (user, meeting, roster) => user.isAdmin || Number(user.id) === meeting.organizer || roster.some(person => person.user_id === Number(user.id));
+  const canPersonal = (user, meeting, roster) => Number(user.id) === meeting.organizer || roster.some(person => person.user_id === Number(user.id));
+  function audit(meeting, user, action, previous = null, next = null) {
+    query('INSERT INTO meeting_protocol_audit(meeting_id,actor_id,actor_name,action,previous_owner,new_owner,created) VALUES (?,?,?,?,?,?,?)')
+      .run(meeting.id, Number(user.id), user.name, action, previous, next, new Date().toISOString());
+  }
   function text(value, max, required = false) {
     if (typeof value !== 'string' || value.length > max || (required && !value.trim())) fail(400, 'Проверьте заполнение полей');
     return value.trim();
@@ -88,8 +114,15 @@ function createMeetings({file, nb, list, q, ApiError}) {
   }
   function detail(user, meetingId) {
     const meeting = visible(user, meetingId);
+    const roster = people(meeting.id);
+    const permittedProtocol = canProtocol(user, meeting);
+    meeting.protocol_owner = protocolOwner(meeting);
     return {
-      meeting, currentUserId: Number(user.id), people: people(meeting.id), canManage: canManage(user, meeting), canWrite: canWrite(user),
+      protocolOwnerName: meeting.protocol_owner === meeting.organizer ? meeting.organizer_name : roster.find(p => p.user_id === meeting.protocol_owner)?.name,
+      canTask: !!canTask(user, meeting, roster), canProtocol: permittedProtocol, canPersonal: canPersonal(user, meeting, roster),
+      personalProtocols: query('SELECT author_id,author_name,body,updated FROM meeting_personal_protocol WHERE meeting_id=? ORDER BY author_name,author_id').all(meeting.id),
+      protocolAudit: query('SELECT * FROM (SELECT id,actor_id,actor_name,action,previous_owner,new_owner,created FROM meeting_protocol_audit WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id').all(meeting.id),
+      meeting, currentUserId: Number(user.id), people: roster, canManage: canManage(user, meeting), canWrite: canWrite(user),
       entries: query(`SELECT * FROM (SELECT id,author,body,created,task_id FROM meeting_entry
         WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id`).all(meeting.id)
     };
@@ -108,15 +141,18 @@ function createMeetings({file, nb, list, q, ApiError}) {
       fail(400, 'Выберите от одного до 50 участников');
     }
     const ids = [...new Set(input.people.map(id))];
+    const owner = id(input.protocolOwner);
+    if (!owner || (owner !== Number(user.id) && !ids.includes(owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');
     const users = await list('users', '&fields=id,nickname,username&filter=' + q({id: {$in: ids}}));
     if (!Array.isArray(users) || users.length !== ids.length) fail(400, 'Один из участников недоступен');
     return transaction(() => {
       let first;
       for (let offset = 0; offset < count; offset++) {
         const occurrence = occurrenceDate(day, offset, repeat);
-        const result = query(`INSERT INTO meeting(series,organizer,organizer_name,day,start,end,title,place,agenda)
-          VALUES (?,?,?,?,?,?,?,?,?)`).run(count > 1 ? first || null : null, Number(user.id), user.name, occurrence, start, end, title, place, agenda);
+        const result = query(`INSERT INTO meeting(series,organizer,organizer_name,day,start,end,title,place,agenda,protocol_owner)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`).run(count > 1 ? first || null : null, Number(user.id), user.name, occurrence, start, end, title, place, agenda, owner);
         const meeting = {id: Number(result.lastInsertRowid)};
+        audit(meeting, user, 'assign', null, owner);
         if (!first) {
           first = meeting.id;
           if (count > 1) query('UPDATE meeting SET series=? WHERE id=?').run(first, first);
@@ -132,7 +168,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
   }
   async function action(user, input, createTask) {
     if (!input || typeof input !== 'object') fail(400, 'Некорректный запрос');
-    if (!canWrite(user)) fail(403, 'Доступ только для чтения');
+    if (!canWrite(user) && !['task','protocol','personalProtocol'].includes(input.action)) fail(403, 'Доступ только для чтения');
     if (input.action === 'create') return create(user, input);
     const meeting = visible(user, input.id);
     const actor = Number(user.id);
@@ -156,8 +192,21 @@ function createMeetings({file, nb, list, q, ApiError}) {
         if (actor !== meeting.organizer) enqueue(meeting, [meeting.organizer], 'Ответ на приглашение',
           meeting.title + ' · ' + user.name + ': ' + responses[input.response]);
       });
+    } else if (input.action === 'personalProtocol') {
+      if (!canPersonal(user, meeting, roster)) fail(403, 'Личный протокол доступен участникам и организатору');
+      if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
+      const body = text(input.body ?? '', 8000);
+      if (input.author_id != null || input.authorId != null) fail(400, 'Можно редактировать только свой протокол');
+      transaction(() => {
+        const previous = query('SELECT body FROM meeting_personal_protocol WHERE meeting_id=? AND author_id=?').get(meeting.id, actor);
+        if (previous?.body === body || (!previous && !body)) return;
+        query(`INSERT INTO meeting_personal_protocol(meeting_id,author_id,author_name,body,updated) VALUES (?,?,?,?,?)
+          ON CONFLICT(meeting_id,author_id) DO UPDATE SET body=excluded.body,author_name=excluded.author_name,updated=excluded.updated`)
+          .run(meeting.id, actor, user.name, body, new Date().toISOString());
+        audit(meeting, user, 'personal');
+      });
     } else {
-      if (!canManage(user, meeting)) fail(403, 'Изменять совещание может организатор или администратор');
+      if (input.action === 'task' ? !canTask(user, meeting, roster) : input.action === 'protocol' ? !canProtocol(user, meeting) : !canManage(user, meeting)) fail(403, 'Изменять совещание может организатор или администратор');
       if (meeting.status === 'cancelled') fail(409, 'Совещание отменено');
       if (input.action === 'joinSelf') {
         if (meeting.status !== 'planned') fail(409, 'Добавиться можно только к запланированному совещанию');
@@ -172,6 +221,14 @@ function createMeetings({file, nb, list, q, ApiError}) {
             enqueue(meeting, [actor], 'Совещание через 30 минут', meeting.title + ' · ' + meeting.start + ' МСК', remindAt, 1);
           }
         });
+      } else if (input.action === 'protocolOwner') {
+        const owner = id(input.protocolOwner);
+        if (!owner || (owner !== meeting.organizer && !roster.some(person => person.user_id === owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');
+        transaction(() => {
+          if (owner === meeting.protocol_owner) return;
+          query('UPDATE meeting SET protocol_owner=? WHERE id=?').run(owner, meeting.id);
+          audit(meeting, user, 'assign', protocolOwner(meeting), owner);
+        });
       } else if (input.action === 'protocol') {
         const progress = text(input.progress || '', 8000), decisions = text(input.decisions || '', 8000);
         if (!Array.isArray(input.present) || input.present.length > 50 || input.present.some(value => !roster.some(person => person.user_id === id(value)))) {
@@ -184,6 +241,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
           query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(meeting.id);
           const attendanceChanged = roster.some(person => Boolean(person.present) !== input.present.some(value => id(value) === person.user_id));
           if (meeting.status !== 'done' || progress !== meeting.progress || decisions !== meeting.decisions || attendanceChanged) {
+            audit(meeting, user, 'master');
             enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor), 'Итоги совещания', meeting.title);
           }
         });
@@ -237,7 +295,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (params.has('people')) {
       if (!canCreate(user)) fail(403, 'Список участников доступен директору или администратору');
       const users = await list('users', '&fields=id,nickname,username');
-      return {people: users.map(person => ({
+      return {currentUserId: Number(user.id), people: users.map(person => ({
         id: person.id, name: person.nickname || person.username || '#' + person.id
       })).sort((a, b) => a.name.localeCompare(b.name, 'ru'))};
     }

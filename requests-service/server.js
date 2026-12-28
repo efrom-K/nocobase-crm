@@ -605,7 +605,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action' || p === '/messenger/group-call-members');
+    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/meetings/call-roster' || p === '/task-action' || p === '/messenger/group-call-members');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p.startsWith('/paperwork/')) return await paperHttp(req,res,p,{user,token,origin});
     if (p === '/registry/counterparty-review' && req.method === 'POST') {
@@ -851,6 +851,14 @@ http.createServer(async (req, res) => {
         return j.data;
       });
       return send(res, 200, route, origin);
+    }
+    if (p === '/meetings/call-roster' && req.method === 'POST') {
+      limit('meeting-call-roster:' + user.id, 180, 60000);
+      const body = await readJson(req, 1024);
+      const conversationId = body?.conversationId;
+      if (!Number.isSafeInteger(conversationId) || conversationId >= 0) throw new ApiError(404, 'Видеосовещание недоступно');
+      const detail = await meetingStore().read(user, new URLSearchParams({id:String(-conversationId)}));
+      return send(res, 200, require('./meeting-call').meetingCallRoster(user, detail, ApiError), origin);
     }
     if (p === '/meetings' && req.method === 'GET') {
       limit('meetings-read:' + user.id, 120, 60000);

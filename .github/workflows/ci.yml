@@ -163,7 +163,8 @@ jobs:
         run: node --test tests/crm_call_echo.test.js
       - name: Meeting calendar permissions and lifecycle
         run: |
-          node --test tests/crm_meetings.test.js tests/calendar_sources.test.js
+          node --test tests/crm_meetings.test.js tests/calendar_sources.test.js tests/meeting_transcript_draft.test.js requests-service/meeting-call.test.js
+          CHROME_BIN="$(command -v google-chrome)" python3 tests/crm_group_rejoin_browser.py --meeting-card
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meetings_self_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/task_series_browser.py
       - name: Contract document closing

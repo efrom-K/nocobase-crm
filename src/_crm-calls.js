@@ -195,13 +195,17 @@ if (!window.__crmRtc) {
   const startOutgoing = async function(ids, o) {
     let local;
     try { local = await getMedia(!!o.video); } catch (e) { rtcToast(e.message); return; }
-    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const meetingRoom = o.isGroup === true && o.freshChat && Number.isSafeInteger(o.conv) && o.conv < 0;
+    if (meetingRoom && !o.isCurrent?.()) { local.getTracks().forEach(t => t.stop()); return; }
+    const id = (meetingRoom ? 'meeting-' : '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const ice = await iceServers();
+    if (meetingRoom && !o.isCurrent?.()) { local.getTracks().forEach(t => t.stop()); return; }
     R.call = { id: id, title: o.title || '', video: !!o.video, members: [R.me].concat(ids), peers: {}, local: local, ice: ice, state: 'calling', startedAt: 0, out: true, left: {}, conv: o.conv || null };
     setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
+    if (meetingRoom) watchMeetingACL(R.call);
     tone('back');
-    const enhanced = o.isGroup === true && o.freshChat && Number.isSafeInteger(o.conv) && o.conv > 0;
+    const enhanced = o.isGroup === true && o.freshChat && Number.isSafeInteger(o.conv) && o.conv !== 0;
     const ringData = { members:R.call.members, title:R.call.title, video:R.call.video, names:Object.assign({}, R.names, R.me ? { [R.me]:R.myName || '' } : {}),
       ...(enhanced ? {groupConvId:o.conv, groupRejoinV:1} : {}) };
     let res;
@@ -243,6 +247,7 @@ if (!window.__crmRtc) {
       R.call = { id:o.call, title:o.title || '', video:!!o.video, conv:o.conv, members:members.slice(),
         peers:{}, local:local, ice:ice, state:'active', startedAt:0, out:false, left:{}, resuming:true };
       entered = true;
+      if (R.call.conv < 0) watchMeetingACL(R.call);
       setSpeaker(R.call, !!local.getVideoTracks().length);
       render();
       // Keep buffering until the replay (including any subsequent ICE) drains.
@@ -295,11 +300,30 @@ if (!window.__crmRtc) {
     R.call = { id: m.call, title: (m.data && m.data.title) || m.fromName, video: video, members: members, peers: {}, local: local, ice: ice, state: 'active', startedAt: 0, out: false, left: {}, conv: Number(m.data?.groupConvId) || null };
     setSpeaker(R.call, !!local.getVideoTracks().length);
     render();
-    sendCall(m.call, members.filter(function(u) { return u !== R.me; }), 'join', { members: members, video: video, ...(m.data?.groupRejoinV === 1 ? {groupRejoinV:1} : {}) });
+    const targets = members.filter(function(u) { return u !== R.me; });
+    const join = {members,video,...(m.data?.groupRejoinV === 1 ? {groupRejoinV:1} : {})};
+    if (R.call.conv < 0) {
+      watchMeetingACL(R.call);
+      try { await api('/rtc/send', {to:targets,type:'join',call:m.call,data:join}); }
+      catch (e) { if (R.call?.id === m.call) end('Видеосовещание недоступно'); }
+    } else sendCall(m.call, targets, 'join', join);
+  };
+  const watchMeetingACL = function(c) {
+    const token = tok(); let checking = false;
+    c.meetingACL = setInterval(async function() {
+      if (R.call !== c || checking) return;
+      checking = true;
+      try {
+        if (tok() !== token) throw new Error('session changed');
+        const response = await fetch(BASE + '/rtc/group/status',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({conversationId:c.conv}),signal:AbortSignal.timeout(6000)});
+        if (!response.ok || !(await response.json()).supported || tok() !== token) throw new Error('access revoked');
+      } catch (e) { if (R.call === c) end('Доступ к видеосовещанию недоступен'); }
+      finally { checking = false; }
+    },20000);
   };
   const end = function(note) {
     const c = R.call; if (!c) return;
-    clearTimeout(c.ringTimer); clearInterval(c.tick);
+    clearTimeout(c.ringTimer); clearInterval(c.tick); clearInterval(c.meetingACL);
     Object.keys(c.peers).forEach(dropPeer);
     c.local.getTracks().forEach(function(t) { t.stop(); });
     if (c.screen) c.screen.getTracks().forEach(function(t) { t.stop(); });
@@ -312,7 +336,7 @@ if (!window.__crmRtc) {
   };
   // никто не ответил — сообщение в чат (видно в списке чатов и с телефона), колокольчик шлёт сервер
   const missed = function(c) {
-    if (!c || !c.conv || !c.out) return;
+    if (!c || !c.conv || c.conv < 0 || !c.out) return;
     const base = location.port ? location.protocol + '//' + location.hostname + ':8097' : '/rqsvc';
     fetch(base + '/messenger/send', {
       method: 'POST',
@@ -426,7 +450,12 @@ if (!window.__crmRtc) {
       if (m.type === 'ring') {
         if (R.incoming && R.incoming.call === m.call) return;
         if (c || R.incoming || R.acquiringMedia) { sendCall(m.call, [m.from], 'busy'); return; }
-        showIncoming(m); return;
+        showIncoming(m);
+        if (m.data?.groupConvId < 0) {
+          const detail = document.querySelector('#crm-meetings dialog[open] [data-mt-call]');
+          if (detail && Number(detail.dataset.mtCall) === m.data.groupConvId) detail.closest('dialog').close();
+        }
+        return;
       }
       if (m.type === 'cancel') {
         if (R.incoming && R.incoming.call === m.call) { closeIncoming(); rtcToast('Пропущенный звонок: ' + m.fromName); }

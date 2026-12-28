@@ -35,7 +35,7 @@ test('meeting visibility, invitations, protocol and tasks follow CRM roles', asy
   const year = new Date().getUTCFullYear() + 1;
   const day = year + '-01-31';
   const dateRange = new URLSearchParams({from: year + '-01-01', to: year + '-03-31'});
-  const data = {action: 'create', title: 'Planning', people: [2, 3], day, start: '11:00', end: '12:00', months: 3};
+  const data = {action: 'create', protocolOwner: 1, title: 'Planning', people: [2, 3], day, start: '11:00', end: '12:00', months: 3};
   await assert.rejects(store.action(employee, data), {status: 403});
   await assert.rejects(store.action(readonly, data), {status: 403});
   await assert.rejects(store.action(director, {...data, day: year + '-02-31'}), {status: 400});
@@ -91,7 +91,7 @@ test('administrators manage every meeting while other roles keep their scoped ac
   const year = new Date().getUTCFullYear() + 1;
   const day = year + '-04-15';
   const range = new URLSearchParams({from: year + '-01-01', to: year + '-12-31'});
-  const created = await store.action(director, {action: 'create', title: 'Director meeting', people: [2], day, start: '11:00', end: '12:00'});
+  const created = await store.action(director, {action: 'create', protocolOwner: 1, title: 'Director meeting', people: [2], day, start: '11:00', end: '12:00'});
   assert.equal((await store.read(admin, range)).meetings.length, 1);
   assert.equal((await store.read(admin, new URLSearchParams({people: '1'}))).people.length, 2);
   const protocol = await store.action(admin, {action: 'protocol', id: created.id, progress: 'Discussed', decisions: 'Decided', present: [2]});
@@ -99,13 +99,13 @@ test('administrators manage every meeting while other roles keep their scoped ac
   assert.equal(protocol.canManage, true);
   await assert.rejects(store.action(otherDirector, {action: 'protocol', id: created.id, present: []}), {status: 404});
   await assert.rejects(store.action({...admin, readOnly: true}, {action: 'cancel', id: created.id}), {status: 403});
-  const directorPlan = await store.action(director, {action: 'create', title: 'Director follow-up', people: [2], day, start: '12:00', end: '13:00', months: 2});
+  const directorPlan = await store.action(director, {action: 'create', protocolOwner: 1, title: 'Director follow-up', people: [2], day, start: '12:00', end: '13:00', months: 2});
   assert.equal((await store.action(admin, {action: 'cancel', id: directorPlan.id, series: true})).meeting.status, 'cancelled');
   assert.deepEqual((await store.read(admin, range)).meetings.map(meeting => meeting.status), ['done', 'cancelled', 'cancelled']);
-  const adminMeeting = await store.action(admin, {action: 'create', title: 'Admin meeting', people: [2, 3], day, start: '13:00', end: '14:00'});
+  const adminMeeting = await store.action(admin, {action: 'create', protocolOwner: 9, title: 'Admin meeting', people: [2, 3], day, start: '13:00', end: '14:00'});
   assert.equal((await store.action(admin, {action: 'cancel', id: adminMeeting.id})).meeting.status, 'cancelled');
   const future = new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
-  await store.action(admin, {action: 'create', title: 'Future admin meeting', people: [3], day: future, start: '13:00', end: '14:00'});
+  await store.action(admin, {action: 'create', protocolOwner: 9, title: 'Future admin meeting', people: [3], day: future, start: '13:00', end: '14:00'});
   await assert.rejects(store.action(director, {action: 'cancel', id: adminMeeting.id}), {status: 404});
   assert.equal((await store.read(otherDirector, range)).meetings.length, 0);
   assert.equal((await store.read(employee, range)).meetings.length, 4);
@@ -131,7 +131,7 @@ test('self-selection and self-enrolment use the authenticated actor and preserve
     nb:async (_m, _p, v) => notices.push(v)});
   const director = {id:1, name:'Synthetic 1', isDirector:true}, outsider = {...director,id:2};
   const employee = {id:3, name:'Synthetic 3'}, admin = {id:4,name:'Synthetic 4',isAdmin:true};
-  const create = people => store.action(director, {action:'create', title:'Synthetic',
+  const create = people => store.action(director, {action:'create', protocolOwner: 1, title:'Synthetic',
     day:(new Date().getUTCFullYear()+1)+'-03-01',start:'10:00',end:'11:00',people});
   const read = id => store.read(director,new URLSearchParams({id}));
   const join = (actor,id,extra={}) => store.action(actor,{action:'joinSelf',id,...extra});
@@ -172,7 +172,7 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   const start='2039-03-01T10:00:00+03:00';
   let now=Date.parse(start)-86400000;
   t.mock.method(Date,'now',()=>now);
-  const create=(o={})=>store.action(owner,{action:'create',title:'Synthetic',day:'2039-03-01',start:'10:00',end:'11:00',people:[1,2,2,3],...o});
+  const create=(o={})=>store.action(owner,{action:'create',protocolOwner:1,title:'Synthetic',day:'2039-03-01',start:'10:00',end:'11:00',people:[1,2,2,3],...o});
   const {id}=await create({repeat:'daily',months:3});
   const url=id=>'/admin/meetpage01?meeting='+id;
   const drain=async()=>{await store.deliver();const items=sent.splice(0);await store.deliver();assert.equal(sent.length,0);return items;};
@@ -206,4 +206,65 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   const pastSoon=(await create({day:'2039-03-05'})).id;await drain();
   now=Date.parse('2039-03-05T10:01:00+03:00');assert.equal((await drain()).length,0);
   assert.equal((await store.read(owner,new URLSearchParams({id:pastSoon}))).meeting.status,'planned');
+});
+
+test('responsible person, personal minutes and narrow read-only task permissions', async () => {
+  class ApiError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const people = [2,3,4].map(id=>({id,nickname:'Person '+id}));
+  const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,list:async()=>people,nb:async()=>{}});
+  const owner={id:1,name:'Organizer',isDirector:true}, recorder={id:2,name:'Recorder',readOnly:true}, attendee={id:3,name:'Attendee',crmReadOnly:true}, other={id:4,name:'Other'}, outsider={id:5,name:'Outsider'}, admin={id:9,name:'Admin',isAdmin:true,readOnly:true};
+  const data={action:'create',title:'Synthetic scope',day:'2039-01-01',start:'10:00',end:'11:00',people:[2,3,4]};
+  await assert.rejects(store.action(owner,{...data,protocolOwner:null}),{status:400});
+  await assert.rejects(store.action(owner,{...data,protocolOwner:5}),{status:400});
+  const {id}=await store.action(owner,{...data,protocolOwner:2});
+  const d=await store.read(recorder,new URLSearchParams({id}));
+  assert.equal(d.canProtocol,true);
+  assert.equal(d.canPersonal,true);
+  assert.equal(d.canManage,false);
+  await assert.rejects(store.action(outsider,{action:'personalProtocol',id,body:'Unauthorized'}),{status:404});
+  await assert.rejects(store.action(admin,{action:'personalProtocol',id,body:'Not in roster'}),{status:403});
+  await assert.rejects(store.action(attendee,{action:'personalProtocol',id,body:'Spoof',authorId:2}),{status:400});
+  await store.action(recorder,{action:'personalProtocol',id,body:'My notes'});
+  await store.action(attendee,{action:'personalProtocol',id,body:'Their notes'});
+  await assert.rejects(store.action(attendee,{action:'comment',id,body:'No'}),{status:403});
+  await assert.rejects(store.action(attendee,{action:'protocol',id,present:[2]}),{status:403});
+  await assert.rejects(store.action(recorder,{action:'protocolOwner',id,protocolOwner:3}),{status:403});
+  await store.action(recorder,{action:'protocol',id,present:[2,3],decisions:'Approved'});
+  const task=await store.action(attendee,{action:'task',id,person:2,title:'Follow-up'},async values=>{
+    assert.equal(values.author_id,3); assert.equal(values.executor_id,2); return {id:123};
+  });
+  assert.equal(task.personalProtocols.length,2);
+  assert.equal(task.protocolAudit.length,4);
+  assert.equal(task.entries[0].task_id,123);
+  await assert.rejects(store.action(attendee,{action:'task',id,person:4,title:'Not present'},async()=>{throw new Error('not called');}),{status:400});
+  await assert.rejects(store.action(outsider,{action:'task',id,person:2,title:'No'}),{status:404});
+  await store.action(owner,{action:'protocolOwner',id,protocolOwner:3});
+  await assert.rejects(store.action(recorder,{action:'protocol',id,present:[2]}),{status:403});
+  assert.equal((await store.read(attendee,new URLSearchParams({id}))).canProtocol,true);
+  await assert.rejects(store.action(admin,{action:'protocol',id,present:[]}),{status:403});
+});
+
+test('legacy mobile create omits owner; only omission assigns authenticated organizer in every occurrence', async () => {
+  class ApiError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,
+    list:async()=>[{id:2,nickname:'Participant'}],nb:async()=>{}});
+  const organizer={id:1,name:'Organizer',isDirector:true}, guest={id:2,name:'Participant'};
+  const data={action:'create',title:'Mobile legacy',day:'2039-03-01',start:'10:00',end:'11:00',people:[2],repeat:'daily',months:2};
+  for (const invalid of [null,undefined,'',0,-1,false,true,[],[1],{},' ',1.5,999]) {
+    await assert.rejects(store.action(organizer,{...data,protocolOwner:invalid}),{status:400});
+  }
+  const created=await store.action(organizer,data);
+  const meetings=(await store.read(organizer,new URLSearchParams({from:'2039-03-01',to:'2039-03-02'}))).meetings;
+  assert.equal(meetings.length,2);
+  assert.equal(meetings[0].id,created.id);
+  for (const {id} of meetings) {
+    const detail=await store.read(organizer,new URLSearchParams({id}));
+    assert.equal(detail.meeting.protocol_owner,1);
+    assert.equal(detail.protocolOwnerName,'Organizer');
+    assert.equal(detail.canProtocol,true);
+    assert.equal(detail.protocolAudit[0].new_owner,1);
+    assert.equal((await store.read(guest,new URLSearchParams({id}))).canProtocol,false);
+    await assert.rejects(store.action(organizer,{action:'protocolOwner',id}),{status:400});
+    await assert.rejects(store.action(organizer,{action:'protocolOwner',id,protocolOwner:true}),{status:400});
+  }
 });

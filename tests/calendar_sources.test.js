@@ -7,6 +7,7 @@ const source = name => fs.readFileSync(path.join(__dirname, '../src/', name), 'u
 const apiData = data => ({data: {data}});
 const calls = [];
 const denied = [];
+let meetingFixtures = [];
 const collections = {
   rental_contracts: [{id: 1, tenant_name: 'Tenant', end_date: '2099-01-02'}],
   contract_price_periods: [{contract_ref_id: 1, date_from: '2099-01-01'}, {contract_ref_id: 9, date_from: '2099-01-03'}],
@@ -38,7 +39,7 @@ const context = {
   crmSettingsGear: () => "",
   window: {},
   localStorage: {getItem: key => key === 'NOCOBASE_TOKEN' ? 'test-token' : null},
-  fetch: async url => ({ok:true, json:async () => url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
+  fetch: async url => ({ok:true, json:async () => url.includes('/meetings?') ? {meetings:meetingFixtures} : url.endsWith('/acts') ? {me:{depts:['Allowed']}} : {rows:[
     {id:6, status:4, due:'2099-01-01', needsAction:true}, {id:7, status:5, due:'2099-01-01'},
     {id:8, status:3, due:'2099-01-01', isAuthor:true},
     {id:9, status:4, due:'2099-01-01'},
@@ -79,6 +80,16 @@ const app = vm.runInNewContext(source('_crm-calendar-view.js') + source('_crm-pe
   await app.cLoad();
   assert.ok(!calls.includes('rental_contracts'));
   assert.ok(!app.cal.avail.contracts);
+  meetingFixtures = [
+    {id:71, organized:1}, {id:72, organized:0, response:'pending'},
+    {id:73, organized:0, response:null}, {id:74, organized:1,status:'cancelled'},
+  ].map(m => ({status:'planned',day:'2099-01-03',start:'10:00',end:'11:00',title:'Fixture', ...m}));
+  await app.cLoad();
+  const meetingLinks = () => Array.from(app.cVisible()).filter(e => e.group === 'meetings').map(e => e.url);
+  app.cal.mine = true;
+  assert.deepEqual(meetingLinks(), ['/admin/meetpage01?meeting=71','/admin/meetpage01?meeting=72']);
+  app.cal.mine = false;
+  assert.deepEqual(meetingLinks(), ['/admin/meetpage01?meeting=71','/admin/meetpage01?meeting=72','/admin/meetpage01?meeting=73']);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 const meetingContent = {};

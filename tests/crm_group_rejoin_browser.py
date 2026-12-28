@@ -49,7 +49,7 @@ GET_STATS="""async () => {
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--calls',type=Path,default=ROOT/'src/_crm-calls.js');p.add_argument('--out',type=Path);p.add_argument('--android-dir',type=Path,help='APK checkout (optional browser-based Android JS peer)');p.add_argument('--android-user',type=int,choices=IDS,default=33);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--calls',type=Path,default=ROOT/'src/_crm-calls.js');p.add_argument('--out',type=Path);p.add_argument('--android-dir',type=Path,help='APK checkout (optional browser-based Android JS peer)');p.add_argument('--android-user',type=int,choices=IDS,default=33);p.add_argument('--meeting-card',action='store_true',help='Start three-party video from the actual meeting call panel');args=p.parse_args()
     err=[];stats_proof={};requests=[];initiated=[];revoked=set()
     node_path=os.environ.get('CRM_MAIL_NODE_MODULES')
     if not node_path:
@@ -90,6 +90,10 @@ def main():
             if path=='/api/auth:check':self.reply(200,{'data':USERS[who]});return
             if path=='/api/crm_config:list':self.reply(200,{'data':[]});return
             if path=='/api/notificationInAppMessages:updateMyOwn':self.reply(200,{'data':[]});return
+            if path in ('/meetings/call-roster','/rqsvc/meetings/call-roster'):
+                request=json.loads(self.rfile.read(int(self.headers['content-length'])))
+                if who not in IDS or who in revoked or request.get('conversationId')!=-71:self.reply(404,{});return
+                self.reply(200,{'members':list(IDS),'names':{i:USERS[i]['nickname'] for i in IDS},'conversationId':-71,'title':'Синтетическое совещание'});return
             if not path.startswith('/messenger/'):
                 err.append('Unexpected fixture HTTP path '+path);self.reply(404,{});return
             request=json.loads(self.rfile.read(int(self.headers['content-length'])))
@@ -334,8 +338,21 @@ def room_call_test(args,requests,err,proof,initiated,revoked):
             proof[mode+'_rejoin']={'same_call_id':original,'reload_before_rejoin':reload,'no_new_ring':True,
                 'incumbent_peer_unchanged':True,'rejoin_strip_cleared_on_end':True,'outsider_denied':True,'revoked_member_denied':not reload,'ended_call_status':stale,'connections':again,
                 'rtp_directions':6,'video_frames_decoded':mode=='video'}
-        one_cycle('audio',False)
-        one_cycle('video',True)
+        if args.meeting_card:
+            page=pages[11]
+            page.add_script_tag(content=(ROOT/'src/_crm-meeting-call.js').read_text())
+            detail={'meeting':{'id':71,'organizer':11,'status':'planned','title':'Синтетическое совещание'},'people':[{'user_id':i} for i in IDS], 'currentUserId':11,'canWrite':True}
+            page.evaluate('''detail=>{const box=document.createElement('dialog');box.innerHTML='<div class="mt-modal"></div>';document.body.appendChild(box); const root=box.firstChild; root.innerHTML=mtMeetingCallHtml(detail);box.showModal();mtBindMeetingCall(root,detail);}''', detail)
+            page.locator('dialog [data-mt-call]').click()
+            for i in (22,33):pages[i].locator('.rtc-in [data-a=video]').click()
+            initial=flows(IDS,{'audio','video'})
+            original=initial[11]['id'];assert original.startswith('meeting-') and {d['id'] for d in initial.values()}=={original}
+            code,_=room_post(OUTSIDER,'status',{'conversationId':-71});assert code in (403,404),code
+            assert not page.locator('dialog[open]').count(), 'Call controls must not be hidden behind modal meeting card'
+            proof['meeting_card']={'three_party_video':True,'rtp_directions':6,'video_frames_decoded':True,'outsider_denied':True}
+        else:
+            one_cycle('audio',False)
+            one_cycle('video',True)
         if android_user:proof['android_js_peer']={'user':android_user,'native_bridge':'synthetic acknowledgment, no physical routing measurement'}
         for context in contexts.values():context.close()
         browser.close()

@@ -357,6 +357,7 @@ if (!window.crmRefreshNotificationPopups) {
       button.type = 'button';
       button.className = 'crm-notice-item';
       button.dataset.noticeReceived = String(message.receiveTimestamp ?? '');
+      button.dataset.noticeId = String(message.id);
       const title = document.createElement('strong');
       title.textContent = message.title;
       const content = document.createElement('span');
@@ -561,6 +562,19 @@ if (!window.crmRefreshNotificationPopups) {
           if (active?.id === id) closePopup();
         }
       });
+      showNext();
+    };
+    window.crmDismissReadMeetingPopups = function (ids, requestToken) {
+      if (!belongs(requestToken)) return;
+      const readIds = new Set(ids.map(String));
+      readRevision++;
+      pending.forEach(function (message, id) { if (readIds.has(String(id))) {pending.delete(id); if (active?.id === id) closePopup();} });
+      if (!inbox.hidden) {
+        Array.from(inboxList.children).forEach(button => {if (readIds.has(button.dataset.noticeId)) button.remove();});
+        readAll.disabled = !inboxList.childElementCount || !!bulkLease;
+        if (!inboxList.childElementCount) inboxStatus.textContent = 'Нет непрочитанных уведомлений';
+      }
+      window.crmShowNoticeReadSnapshot?.(null,requestToken);
       showNext();
     };
     window.crmRefreshNotificationPopups = refresh;

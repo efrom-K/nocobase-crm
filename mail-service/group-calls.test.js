@@ -110,3 +110,20 @@ test('standard deploy ships every mail-service Docker COPY input in service orde
   }
   assert.ok(services['requests-service'].files.includes('messenger.js'));
 });
+
+test('native meeting and messenger scope at 15; 16 rejected without a legacy downgrade',async()=>{
+  const all=Array.from({length:15},(_,i)=>i+1), roster=new Set(all);
+  const c=createGroupCalls({ApiError,enabled:true,push:()=>{},members:async()=>[...roster]});
+  for(const [conv,call] of [[-9,'meeting-full'],[9,'chat-full']]){
+    const ring=await c.ring(user(1),call,all.slice(1),{groupConvId:conv,groupRejoinV:1,video:true},'1');
+    assert.equal(ring.groupConvId,conv);assert.equal(ring.groupRejoinV,1);assert.deepEqual(ring.members,all);
+    for(const n of all.slice(1)) await c.signal(user(n),call,all,'join',v1,String(n));
+    assert.deepEqual((await c.signal(user(1),call,[15,99],'media',{},'1')).to,[15]);
+    await assert.rejects(c.signal(user(99),call,[1],'offer',{},'99'),{status:404});
+  }
+  roster.add(16);
+  for(const conv of [-10,10]){
+    await assert.rejects(c.ring(user(1),'over-'+conv,[...roster].slice(1),{groupConvId:conv,groupRejoinV:1},'1'),{status:404});
+    await assert.rejects(c.status(user(1),conv,'1'),{status:404});
+  }
+});

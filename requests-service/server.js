@@ -601,7 +601,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action' || p === '/messenger/group-call-members');
+    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/meetings/call-roster' || p === '/task-action' || p === '/messenger/group-call-members');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p.startsWith('/paperwork/')) return await paperHttp(req,res,p,{user,token,origin});
     if (p === '/registry/counterparty-review' && req.method === 'POST') {
@@ -847,6 +847,14 @@ http.createServer(async (req, res) => {
         return j.data;
       });
       return send(res, 200, route, origin);
+    }
+    if (p === '/meetings/call-roster' && req.method === 'POST') {
+      // Larger mesh: up to 14 peers with offer/answer and ICE bursts; each lookup still freshly scoped.
+      limit('meeting-call-roster:' + user.id, 480, 60000);
+      const body = await readJson(req, 1024);
+      const conversationId = body?.conversationId;
+      if (!Number.isSafeInteger(conversationId) || conversationId >= 0) throw new ApiError(404, 'Видеосовещание недоступно');
+      return send(res, 200, meetingStore().callRoster(user, -conversationId), origin);
     }
     if (p === '/meetings' && req.method === 'GET') {
       limit('meetings-read:' + user.id, 120, 60000);

@@ -14,7 +14,7 @@ const iconv = require('iconv-lite');
 const libqp = require('libqp');
 const { convert: htmlToText } = require('html-to-text');
 const { ZipArchive } = require('archiver');
-const { createGroupCalls } = require('./group-calls');
+const { createGroupCalls, LIMIT: GROUP_CALL_LIMIT } = require('./group-calls');
 
 const env = process.env;
 const PORT = Number(env.PORT) || 8096;
@@ -805,12 +805,13 @@ const groupMembersUrl = groupRequestsUrl();
 const groupCalls = createGroupCalls({
   ApiError, enabled: !!groupMembersUrl, push: rtcPush,
   async members(user, conversationId, token) {
-    const response = await fetch(groupMembersUrl, {
+    const url = conversationId < 0 ? groupMembersUrl.replace(/\/messenger\/group-call-members$/, '/meetings/call-roster') : groupMembersUrl;
+    const response = await fetch(url, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(3500),
       headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json' },
       body:JSON.stringify({conversationId})
     }).catch(() => null);
-    if (response && [401,403,404].includes(response.status)) return null;
+    if (response && [401,403,404,409].includes(response.status)) return null;
     if (!response?.ok) throw new ApiError(503, 'GROUP_MEMBERS_UNAVAILABLE');
     const body = await response.json().catch(() => null);
     return body?.members;
@@ -825,7 +826,7 @@ function rtcPush(uid, msg) {
   for (const r of set) { try { r.write(line); } catch (e) { /* закрытый поток уберёт 'close' */ } }
   return set.size;
 }
-function rtcStream(req, res, user, origin) {
+function rtcStream(req, res, user, origin, token) {
   res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }, corsHeaders(origin)));
   res.write('retry: 3000\n\ndata: ' + JSON.stringify({ type: 'hello', me: user.userId }) + '\n\n');
   const uid = Number(user.userId);
@@ -833,7 +834,13 @@ function rtcStream(req, res, user, origin) {
   rtcStreams.get(uid).add(res);
   groupCalls.connection(uid, true);
   // открыл CRM, пока ему звонят — вызов приходит сразу
-  for (const pr of rtcPending.values()) if (pr.to.get(uid) === 'ringing') { try { res.write('data: ' + JSON.stringify(pr.msg) + '\n\n'); } catch (e) { /* */ } }
+  for (const pr of rtcPending.values()) if (pr.to.get(uid) === 'ringing') {
+    const replay = () => { if (!res.destroyed && pr.to.get(uid) === 'ringing' && rtcPending.get(pr.msg.call) === pr) {
+      try { res.write('data: ' + JSON.stringify(pr.msg) + '\n\n'); } catch (e) { /* */ }
+    }};
+    if (pr.msg.data?.groupConvId < 0) groupCalls.status(user, pr.msg.data.groupConvId, token).then(replay).catch(() => {});
+    else replay();
+  }
   const ping = setInterval(function() { try { res.write(': ping\n\n'); } catch (e) { /* */ } }, 25000);
   req.on('close', function() { clearInterval(ping); const set = rtcStreams.get(uid); if (set) { set.delete(res); if (!set.size) { rtcStreams.delete(uid); groupCalls.connection(uid, false); } } });
 }
@@ -865,7 +872,8 @@ async function rtcSend(user, b, token) {
   const type = String(b.type || '');
   if (RTC_TYPES.indexOf(type) === -1) throw new ApiError(400, 'BAD_TYPE');
   const me = Number(user.userId);
-  let to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me).slice(0, 20);
+  let to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me);
+  if (to.length >= GROUP_CALL_LIMIT) throw new ApiError(400, 'GROUP_CALL_LIMIT');
   const call = String(b.call || '');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(call)) throw new ApiError(400, 'BAD_CALL');
   const pr = rtcPending.get(call);
@@ -876,6 +884,10 @@ async function rtcSend(user, b, token) {
   }
   let data = b.data == null ? null : b.data, signalType = type;
   if (type === 'ring') {
+    // Meeting identifiers cannot silently downgrade to the legacy unscoped call path.
+    const meetingRoom = Number.isSafeInteger(data?.groupConvId) && data.groupConvId < 0;
+    if (call.startsWith('meeting-') !== meetingRoom || (meetingRoom && (!groupMembersUrl || data.groupRejoinV !== 1)))
+      throw new ApiError(404, 'GROUP_CALL_UNAVAILABLE');
     if (groupRingInFlight.has(me)) throw new ApiError(429, 'CALL_PENDING');
     if (groupMembersUrl && data?.groupRejoinV === 1) {
       groupRingInFlight.add(me); groupRingIdsInFlight.add(call);
@@ -889,6 +901,7 @@ async function rtcSend(user, b, token) {
   } else {
     const scoped = await groupCalls.signal(user, call, to, type, data, token);
     if (scoped) { to = scoped.to; data = scoped.data; signalType = scoped.type || type; }
+    else if (call.startsWith('meeting-')) throw new ApiError(409, 'GROUP_CALL_ENDED');
   }
   const msg = { type:signalType, call, from:me, fromName:user.name, data };
   const delivered = {};
@@ -978,7 +991,7 @@ const server = http.createServer(async (req, res) => {
     }
     requireMailboxAccess(user);
     // звонки мессенджера — всем вошедшим (не только тем, кому включена почта)
-    if (p === '/rtc/stream') return rtcStream(req, res, user, origin);
+    if (p === '/rtc/stream') return rtcStream(req, res, user, origin, token);
     if (p === '/rtc/send' && req.method === 'POST') return send(res, 200, await rtcSend(user, await readJson(req), token), origin);
     if (p === '/rtc/group/status' && req.method === 'POST') {
       const body = await readJson(req, 1024);

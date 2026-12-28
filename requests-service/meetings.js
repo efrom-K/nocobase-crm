@@ -73,6 +73,10 @@ function createMeetings({file, nb, list, q, ApiError}) {
     CREATE INDEX IF NOT EXISTS meeting_protocol_audit_idx ON meeting_protocol_audit(meeting_id,id);
   `);
   if (!db.prepare('PRAGMA table_info(meeting_notice)').all().some(column => column.name === 'entry_id')) db.exec('ALTER TABLE meeting_notice ADD COLUMN entry_id INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS meeting_reminder_slot (
+    meeting_id INTEGER NOT NULL REFERENCES meeting(id), user_id INTEGER NOT NULL, scheduled_at INTEGER NOT NULL,
+    PRIMARY KEY(meeting_id,user_id,scheduled_at)
+  ); CREATE TABLE IF NOT EXISTS meeting_notice_migration (version INTEGER PRIMARY KEY);`);
   const query = sql => db.prepare(sql);
   const fail = (status, message) => { throw new ApiError(status, message); };
   const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
@@ -114,6 +118,33 @@ function createMeetings({file, nb, list, q, ApiError}) {
     const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder,entry_id) VALUES (?,?,?,?,?,?,?)');
     for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder, entryId);
   }
+  // Slot reservation and queued delivery are committed together; the durable
+  // slot is retained after successful delivery, preventing replay on restart.
+  function reminders(meeting, ids, now = Date.now()) {
+    const starts = Date.parse(meeting.day+'T'+meeting.start+':00+03:00');
+    const morning = Date.parse(meeting.day+'T09:00:00+03:00');
+    const hour = starts-60*60000;
+    const slots = new Map([[morning,'Совещание сегодня'],[hour,'Совещание через час']]);
+    for (const [at,title] of slots) {
+      if (!Number.isFinite(at) || at<=now || at>=starts) continue;
+      for (const recipient of new Set(ids)) {
+        const reserved = query('INSERT OR IGNORE INTO meeting_reminder_slot(meeting_id,user_id,scheduled_at) VALUES (?,?,?)').run(meeting.id,recipient,at);
+        if (reserved.changes) enqueue(meeting,[recipient],title,meeting.title+' · '+meeting.day+' '+meeting.start+' МСК',at,1);
+      }
+    }
+  }
+  // One migration switches old 30-minute queues to future 09:00/60-minute slots.
+  // Do not generate any historical or creation alert while upgrading.
+  transaction(() => {
+    if (!query('SELECT version FROM meeting_notice_migration WHERE version=2').get()) {
+      query('DELETE FROM meeting_notice WHERE reminder=1').run();
+      query('INSERT INTO meeting_notice_migration(version) VALUES(2)').run();
+    }
+    const now=Date.now();
+    for (const meeting of query("SELECT id,organizer,title,day,start FROM meeting WHERE status='planned' AND day>=?").all(new Date(now+3*3600000).toISOString().slice(0,10))) {
+      reminders(meeting,[meeting.organizer,...people(meeting.id).map(p=>p.user_id)],now);
+    }
+  });
   function detail(user, meetingId) {
     const meeting = visible(user, meetingId);
     const roster = people(meeting.id);
@@ -160,12 +191,13 @@ function createMeetings({file, nb, list, q, ApiError}) {
         if (!first) {
           first = meeting.id;
           if (count > 1) query('UPDATE meeting SET series=? WHERE id=?').run(first, first);
-          enqueue(meeting, ids.filter(value => value !== Number(user.id)), count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title + ' · ' + occurrence + ' ' + start + ' МСК');
         }
         const add = query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)');
         for (const person of users) add.run(meeting.id, id(person.id), person.nickname || person.username || '#' + person.id);
-        const remindAt = Date.parse(occurrence + 'T' + start + ':00+03:00') - 30 * 60000;
-        if (remindAt > Date.now()) enqueue(meeting, [...ids, Number(user.id)], 'Совещание через 30 минут', title + ' · ' + start + ' МСК', remindAt, 1);
+        const scheduled = {...meeting,title,day:occurrence,start};
+        const recipients = [...ids,Number(user.id)];
+        enqueue(scheduled, recipients, count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title+' · '+occurrence+' '+start+' МСК');
+        reminders(scheduled,recipients);
       }
       return {id: first};
     });
@@ -220,10 +252,8 @@ function createMeetings({file, nb, list, q, ApiError}) {
           if (members.some(person => person.user_id === actor)) return;
           if (members.length >= 50) fail(409, 'Можно выбрать до 50 участников');
           query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)').run(meeting.id, actor, user.name);
-          const remindAt = Date.parse(meeting.day + 'T' + meeting.start + ':00+03:00') - 30 * 60000;
-          if (actor !== meeting.organizer && remindAt > Date.now()) {
-            enqueue(meeting, [actor], 'Совещание через 30 минут', meeting.title + ' · ' + meeting.start + ' МСК', remindAt, 1);
-          }
+          if (actor !== meeting.organizer) enqueue(meeting,[actor],'Новое совещание',meeting.title+' · '+meeting.day+' '+meeting.start+' МСК');
+          reminders(meeting,[actor]);
         });
       } else if (input.action === 'addParticipant') {
         if (meeting.status !== 'planned') fail(409, 'Добавлять участников можно только к запланированному совещанию');
@@ -241,10 +271,8 @@ function createMeetings({file, nb, list, q, ApiError}) {
           if (members.some(row => row.user_id === participant)) return;
           if (members.length >= 50) fail(409, 'Можно выбрать до 50 участников');
           query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)').run(meeting.id, participant, person.nickname || person.username || '#' + participant);
-          if (participant === fresh.organizer) return;
-          if (participant !== actor) enqueue(fresh, [participant], 'Новое совещание', fresh.title + ' · ' + fresh.day + ' ' + fresh.start + ' МСК');
-          const remindAt = Date.parse(fresh.day + 'T' + fresh.start + ':00+03:00') - 30 * 60000;
-          if (remindAt > Date.now()) enqueue(fresh, [participant], 'Совещание через 30 минут', fresh.title + ' · ' + fresh.start + ' МСК', remindAt, 1);
+          if (participant !== fresh.organizer) enqueue(fresh,[participant],'Новое совещание',fresh.title+' · '+fresh.day+' '+fresh.start+' МСК');
+          reminders(fresh,[participant]);
         });
       } else if (input.action === 'protocolOwner') {
         const owner = ownerId(input.protocolOwner);
@@ -388,13 +416,11 @@ function createMeetings({file, nb, list, q, ApiError}) {
           const member = query('SELECT response FROM meeting_person WHERE meeting_id=? AND user_id=?').get(notice.meeting_id,notice.user_id);
           const starts = Date.parse(meeting.day + 'T' + meeting.start + ':00+03:00');
           if (meeting.status !== 'planned' || starts <= Date.now() ||
-              (notice.user_id !== meeting.organizer && (!member || member.response === 'no')) ||
-              member?.response === 'no') {
+              (notice.user_id !== meeting.organizer && !member)) {
             query('DELETE FROM meeting_notice WHERE id=?').run(notice.id);
             continue;
           }
-          const minutes = Math.ceil((starts - Date.now()) / 60000);
-          notice.title = 'Совещание через ' + minutes + ' мин.';
+          if (notice.title === 'Совещание через час' && starts-Date.now()<59*60000) notice.title='Совещание через '+Math.ceil((starts-Date.now())/60000)+' мин.';
         }
         try {
           await nb('POST', 'task_notifications:create', {

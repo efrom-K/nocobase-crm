@@ -70,6 +70,8 @@ jobs:
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
       - name: Records office SQLite backup and restore (isolated WAL)
         run: node --test tests/paperwork_backup.test.js
+      - name: Embedded card conversation live refresh (synthetic browser)
+        run: CHROMIUM_BIN="$(command -v google-chrome)" CRM_EMBEDDED_LIVE_ONLY=1 python3 tests/card_conversations_browser.py
       - name: Records office (synthetic forms, scopes and migration)
         run: |
           node --test tests/paperwork.test.js

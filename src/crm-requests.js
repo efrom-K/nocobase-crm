@@ -823,12 +823,7 @@ async function rqRenderCard(m, r) {
   }
   panes.forEach(button => { button.onclick = () => selectPane(button.dataset.rqPane); });
   selectPane(box.getAttribute('data-task-pane') || 'details');
-  let revision = 0;
-  async function refreshThread() {
-    const current = ++revision;
-    try {
-      const evs = rqRows(await ctx.api.resource('request_events').list(eventParams));
-      if (current !== revision || !history.isConnected) return;
+  const live = window.crmThreadLive(history.closest('.crm-card-chat'), async () => rqRows(await ctx.api.resource('request_events').list(eventParams)), evs => {
       chat.update(evs.map(x => {
         const f = allowAttachments && x.file, pub = x.visibility === 'public';
         return {
@@ -837,8 +832,8 @@ async function rqRenderCard(m, r) {
           file:f && {name:(f.title || 'файл') + (f.extname || ''), url:f.url, size:f.size, type:f.mimetype}
         };
       }));
-    } catch { if (current === revision) chat.failed(); }
-  }
+  }, {failed:chat.failed});
+  function refreshThread() { return live.refresh(); }
   await refreshThread();
 }
 // личная ссылка арендатора на портал заявок: даёт управляющий объекта или руководитель; новая отменяет прежнюю

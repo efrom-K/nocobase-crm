@@ -30,7 +30,7 @@ async function mtApi(query, body) {
     body: body && JSON.stringify(body)
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || result.message || 'Не удалось загрузить совещания');
+  if (!response.ok) throw Object.assign(new Error(result.error || result.message || 'Не удалось загрузить совещания'), {status:response.status});
   return result;
 }
 
@@ -399,7 +399,8 @@ function mtCard(data) {
   mtShow(meeting.title, content, status);
   const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => Number(p.user_id) !== Number(meeting.organizer)).map(p => ({id:p.user_id, name:p.name}))];
   const me = window.__crmProf?.me;
-  const chat = window.crmCardChat(mtModal.querySelector('.tk-tl'), {
+  const threadRoot = mtModal.querySelector('.tk-tl');
+  const chat = window.crmCardChat(threadRoot, {
     title:'Переписка по совещанию', members, me:me?.id, limit:8000,
     send:canWrite ? async text => {
       if (mtState.saving) throw new Error('Дождитесь сохранения изменений');
@@ -408,7 +409,7 @@ function mtCard(data) {
         const updated = await mtApi('', {action:'comment',id:meeting.id,body:text});
         if (mtState.card !== data || !mtDialog.open) return;
         data.entries = updated.entries;
-        refreshThread(updated.entries);
+        live.accept(updated.entries);
       } finally { mtState.saving = false; }
     } : null
   });
@@ -424,6 +425,7 @@ function mtCard(data) {
     }));
   }
   refreshThread(entries);
+  const live = window.crmThreadLive(threadRoot, async () => (await mtApi('id=' + Number(meeting.id))).entries, refreshThread, {failed:chat.failed});
 }
 function mtScrollThread() {
   const thread = mtModal.querySelector('[data-cc-thread]');

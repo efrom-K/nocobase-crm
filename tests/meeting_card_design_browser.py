@@ -18,7 +18,7 @@ def run(browser,width,baseline=None):
     expect(page.locator('[data-card]')).to_be_visible(timeout=5000)
     expect(page.locator('[data-form=protocol]')).to_have_count(1)
     if not baseline:
-        assert page.locator('[data-response=yes]').get_attribute('aria-pressed')=='true'
+        expect(page.locator('[data-response]')).to_have_count(0)
         assert page.locator('[data-mt-call]').evaluate("el=>getComputedStyle(el).boxShadow")=='none'
         assert page.locator('.tk-card-data').evaluate("el=>el.scrollWidth<=el.clientWidth+1")
     output=os.getenv('MEETING_CARD_SCREENSHOTS')
@@ -37,4 +37,4 @@ if __name__=='__main__':
             if os.getenv('MEETING_CARD_BASELINE'):run(browser,width,os.environ['MEETING_CARD_BASELINE'])
             run(browser,width)
         browser.close()
-    print('PASS meeting card 320/390/1440, form, selected response, shadowless buttons, no overflow, mobile chat')
+    print('PASS meeting card 320/390/1440, form, no RSVP controls, shadowless buttons, no overflow, mobile chat')

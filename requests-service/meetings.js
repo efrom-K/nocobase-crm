@@ -225,6 +225,27 @@ function createMeetings({file, nb, list, q, ApiError}) {
             enqueue(meeting, [actor], 'Совещание через 30 минут', meeting.title + ' · ' + meeting.start + ' МСК', remindAt, 1);
           }
         });
+      } else if (input.action === 'addParticipant') {
+        if (meeting.status !== 'planned') fail(409, 'Добавлять участников можно только к запланированному совещанию');
+        const participant = ownerId(input.person);
+        if (!participant) fail(400, 'Выберите сотрудника');
+        if (roster.some(person => person.user_id === participant)) return detail(user, meeting.id);
+        const users = await list('users', '&fields=id,nickname,username&filter=' + q({id:{$in:[participant]}}));
+        const person = Array.isArray(users) && users.find(row => id(row.id) === participant);
+        if (!person) fail(400, 'Сотрудник недоступен');
+        transaction(() => {
+          const fresh = visible(user, meeting.id);
+          if (!canManage(user, fresh)) fail(403, 'Изменять совещание может организатор или администратор');
+          if (fresh.status !== 'planned') fail(409, 'Совещание больше не запланировано');
+          const members = people(meeting.id);
+          if (members.some(row => row.user_id === participant)) return;
+          if (members.length >= 50) fail(409, 'Можно выбрать до 50 участников');
+          query('INSERT INTO meeting_person(meeting_id,user_id,name) VALUES (?,?,?)').run(meeting.id, participant, person.nickname || person.username || '#' + participant);
+          if (participant === fresh.organizer) return;
+          if (participant !== actor) enqueue(fresh, [participant], 'Новое совещание', fresh.title + ' · ' + fresh.day + ' ' + fresh.start + ' МСК');
+          const remindAt = Date.parse(fresh.day + 'T' + fresh.start + ':00+03:00') - 30 * 60000;
+          if (remindAt > Date.now()) enqueue(fresh, [participant], 'Совещание через 30 минут', fresh.title + ' · ' + fresh.start + ' МСК', remindAt, 1);
+        });
       } else if (input.action === 'protocolOwner') {
         const owner = ownerId(input.protocolOwner);
         if (!owner || (owner !== meeting.organizer && !roster.some(person => person.user_id === owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');

@@ -10,7 +10,7 @@ from card_conversations_browser import ROOT, SHELL, source
 BACKEND = r"""
 const {createMeetings}=require('./requests-service/meetings');
 class ApiError extends Error { constructor(status,msg){super(msg);this.status=status;} }
-const directory=[{id:1,nickname:'Тест Один'},{id:2,nickname:'Тест Два'}];
+const directory=[{id:1,nickname:'Тест Один'},{id:2,nickname:'Тест Два'},{id:3,nickname:'Тест Три'}];
 const user={id:2,name:directory[1].nickname,isDirector:true};
 const s=createMeetings({file:':memory:',ApiError,q:JSON.stringify,nb:async()=>{},
   list:async(_,p)=>p.includes('filter=')?directory.filter(x=>JSON.parse(p.split('filter=')[1]).id.$in.includes(x.id)):directory});
@@ -51,7 +51,10 @@ def run(browser, svc):
     page.locator('[data-create]').click()
     form=page.locator('form[data-form=create]')
     form.locator('[name=title]').fill('Новая встреча')
+    form.locator('[name=day]').fill(str(date.today()-timedelta(days=1)))
+    expect(page.locator('[data-modal-error]')).to_have_text('Выберите время в будущем')
     form.locator('[name=day]').fill(day)
+    expect(page.locator('[data-modal-error]')).to_be_hidden()
     form.locator('[data-meeting-person]').fill('Тест Два')
     form.locator('[role=option][data-key=u2]').click()
     form.locator('[data-add-person]').click()
@@ -76,11 +79,33 @@ def run(browser, svc):
     page.get_by_role('button',name='Добавить себя').click()
     expect(page.locator('.mt-people li')).to_have_count(2)
     expect(page.locator('[data-join-self]')).to_have_count(0)
-    page.locator('[data-response=yes]').click()
-    expect(page.locator('.mt-people li').filter(has_text='Тест Два')).to_contain_text('Приду')
+    expect(page.locator('[data-response]')).to_have_count(0)
+    assert backend('',dict(action='response',id=seed['data']['id'],response='yes'))['status']==200
+    page.locator('[data-show-add-participant]').click()
+    picker=page.locator('[data-add-participant-picker]')
+    picker.fill('Тест Три')
+    page.locator('[role=option][data-key=u3]').click()
+    page.locator('[data-confirm-add-participant]').click()
+    expect(page.locator('.mt-people li')).to_have_count(3)
+    expect(page.locator('.mt-people li').filter(has_text='Тест Три')).to_have_text('Тест Три')
     page.reload()
     open_page('?meeting='+str(seed['data']['id']))
-    expect(page.locator('.mt-people li').filter(has_text='Тест Два')).to_contain_text('Приду')
+    expect(page.locator('.mt-people li')).to_have_count(3)
+    expect(page.locator('.mt-people li').filter(has_text='Тест Два')).to_have_text('Тест Два')
+    assert next(p for p in backend('?id='+str(seed['data']['id']))['data']['people'] if p['user_id']==2)['response']=='yes'
+    page.on('dialog',lambda dialog:dialog.accept())
+    page.locator('[data-cancel=one]').click()
+    expect(page.locator('.mt-card-meta')).to_contain_text('Отменено')
+    page.locator('[data-close]').click()
+    page.locator('[data-tab=archive]').click()
+    # The seed is in the next month around month boundaries; navigate using the same month controls.
+    if day[:7]!=str(date.today())[:7]:page.locator('[data-act=mnext]').click()
+    expect(page.locator('[data-meeting="'+str(seed['data']['id'])+'"]').first).to_be_visible(timeout=5000)
+    page.locator('[data-meeting="'+str(seed['data']['id'])+'"]').first.click()
+    expect(page.locator('.mt-card-meta')).to_contain_text('Отменено')
+    page.locator('[data-close]').click()
+    page.locator('[data-tab=calendar]').click()
+    expect(page.locator('[data-meeting="'+str(seed['data']['id'])+'"]')).to_have_count(0)
     assert not errors,errors
     page.close()
 
@@ -91,6 +116,6 @@ if __name__=='__main__':
                 browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_BIN'),headless=True)
                 run(browser,svc)
                 browser.close()
-            print('PASS: create with self, protocol responsibility, personal and master minutes, attendance, task form, self-join, response and reload')
+            print('PASS: past→future validation, create with self, protocol responsibility, personal and master minutes, attendance, task form, self-join, response, add participant and reload')
         finally:
             svc.stdin.close()

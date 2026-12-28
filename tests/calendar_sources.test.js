@@ -131,10 +131,14 @@ assert.match(meetingContent.innerHTML, /В ближайшие 30 дней сов
 assert.doesNotMatch(meetingContent.innerHTML, /data-meeting="77"/);
 meetingApp.mtState.view = 'month';
 meetingApp.mtRender();
+assert.doesNotMatch(meetingContent.innerHTML, /data-meeting="77"/);
+meetingApp.mtState.tab = 'archive';
+meetingApp.mtRender();
 assert.match(meetingContent.innerHTML, /data-tone="cancelled">Отменено/);
+assert.match(meetingContent.innerHTML, /data-meeting="77"/);
 Object.assign(meetingApp.mtState, {tab: 'stats', statsDays: 0, stats: {total: 1, responses: {yes: 1}}});
 meetingApp.mtRender();
-assert.match(meetingContent.innerHTML, /tabindex="0" role="region" aria-label="Ответы участников"/);
+assert.doesNotMatch(meetingContent.innerHTML, /Ответы участников|Приду|Под вопросом|Не приду/);
 assert.match(meetingContent.innerHTML, /за всё время/);
 assert.match(meetingContent.innerHTML, /Данных за период нет/);
 meetingApp.mtState.loading = true;

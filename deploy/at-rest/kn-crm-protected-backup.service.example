@@ -13,5 +13,4 @@ User=ubuntu
 PrivateMounts=yes
 BindPaths=/home/ubuntu/nb_backup/daily
 BindReadOnlyPaths=/home/ubuntu/nb_deploy/backups
-ExecStartPre=+/usr/local/sbin/kn-verify-crm-storage
-ExecStart=/home/ubuntu/nb_bik/backup_nocobase.sh
+ExecStart=/bin/sh -ec "/usr/bin/sudo -n /usr/local/sbin/kn-verify-crm-storage && exec /home/ubuntu/nb_bik/backup_nocobase.sh"

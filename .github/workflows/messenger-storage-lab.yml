@@ -17,6 +17,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check merged Compose mount targets on synthetic configuration
+        env:
+          APP_KEY: fixture
+          DB_PASSWORD: fixture
+          CRM_UPLOAD_TMPFS_SIZE: 256m
+        run: |
+          docker compose -f docker-compose.yml -f deploy/at-rest/compose.luks.yml config --format json |
+            jq -e '([.services.postgres.volumes[] | select(.target == "/var/lib/postgresql/data")] == [{type:"bind",target:"/var/lib/postgresql/data",source:"/srv/crmsecure/pgdata",bind:{create_host_path:false}}] or ([.services.postgres.volumes[] | select(.type == "bind" and .source == "/srv/crmsecure/pgdata" and .bind.create_host_path != true)] | length == 1)) and .services.postgres.restart == "no" and .services.app.restart == "no" and ([.services.app.volumes[] | select(.type == "bind" and .source == "/srv/crmsecure/storage" and .target == "/app/nocobase/storage" and .bind.create_host_path != true)] | length == 1)'
       - name: Gate contract
         run: python3 tests/at-rest/test_gate.py
       - name: Install distribution cryptsetup and prepare stock PostgreSQL

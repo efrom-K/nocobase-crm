@@ -10,7 +10,7 @@ services:
         bind:
           create_host_path: false
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+      - /tmp:rw,nosuid,nodev,size=${CRM_UPLOAD_TMPFS_SIZE:?set after measuring simultaneous uploads},mode=1777
   postgres:
     restart: "no"
     volumes:

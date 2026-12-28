@@ -10,7 +10,7 @@ Type=simple
 # Adjust to authoritative production compose directory. Preserve the existing
 # COMPOSE_PROJECT_NAME, networks, service names, volumes, .env and pinned images.
 WorkingDirectory=/opt/nocobase
-ExecStartPre=/usr/bin/python3 /usr/local/lib/kn-crm/verify.py --uuid-file /etc/kn-crm/luks.uuid --mount /srv/crmsecure --pgdata /srv/crmsecure/pgdata --storage /srv/crmsecure/storage --backup /home/ubuntu/nb_backup/daily
+ExecStartPre=/usr/local/sbin/kn-verify-crm-storage
 ExecStart=/usr/bin/docker compose -f docker-compose.yml -f /etc/kn-crm/compose.luks.yml up --no-build --pull never --abort-on-container-exit app postgres
 ExecStop=/usr/bin/docker compose -f docker-compose.yml -f /etc/kn-crm/compose.luks.yml stop -t 90 app postgres
 Restart=always

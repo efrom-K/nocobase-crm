@@ -7,10 +7,11 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 secrets=$(mktemp -d /dev/shm/crm-luks-ci.XXXXXXXX)
 img="$work/new-volume.img"; vol="$work/mount"; tag="crm-luks-ci-$$"
-opened=0; mounted=0; container=0
+opened=0; mounted=0; container=0; nested=0
 cleanup() {
   set +e
   if (( container )); then docker rm -f "$tag" >/dev/null; fi
+  if (( nested )); then umount "$vol/storage/uploads/sub"; fi
   if (( mounted )); then umount "$vol"; fi
   if (( opened )); then cryptsetup close "$tag"; fi
   # Only remove files below the original temporary directories, never a mounted filesystem.
@@ -47,9 +48,9 @@ docker exec "$tag" pg_dump -U postgres -d postgres --table=chat_messages > "$vol
 tar -cf "$vol/backup/uploads.tar" -C "$vol/storage" uploads
 # Refuse an ordinary directory injected underneath an otherwise correct mount.
 mkdir "$work/outside" "$vol/storage/uploads/sub"
-mount --bind "$work/outside" "$vol/storage/uploads/sub"
+mount --bind "$work/outside" "$vol/storage/uploads/sub"; nested=1
 set +e; guard; rejection=$?; set -e
-umount "$vol/storage/uploads/sub"; (( rejection != 0 ))
+umount "$vol/storage/uploads/sub"; nested=0; (( rejection != 0 ))
 stop
 sync; umount "$vol"; mounted=0
 cryptsetup close "$tag"; opened=0

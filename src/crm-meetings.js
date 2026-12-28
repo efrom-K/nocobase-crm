@@ -568,15 +568,16 @@ function mtScrollThread() {
 let mtOpenRevision=0;
 async function mtOpen(id) {
   const revision=++mtOpenRevision, token=localStorage.getItem('NOCOBASE_TOKEN'), role=ctx.api.auth?.role;
+  mtModal.setAttribute('data-task-pane','details');
   mtShow('Совещание', crmLoadingShape('detail', 'Загрузка сведений о совещании…'));
   const lease=mtModal.firstElementChild;
   const current=()=>revision===mtOpenRevision && token===localStorage.getItem('NOCOBASE_TOKEN') && role===ctx.api.auth?.role && mtDialog.open && lease?.isConnected && mtModal.contains(lease);
   const visible=()=>current() && !document.hidden;
   try {
-    const legacy = await mtNoticeBefore(id,token,visible);
+    const [legacy,cardNotices] = await Promise.all([mtNoticeBefore(id,token,visible),mtCardNoticeBefore(id,token,visible)]);
     if (!current()) return;
     const result = await mtApi('id=' + Number(id));
-    if (current()) mtCard(result,legacy);
+    if (current()) {mtCard(result,legacy);const root=mtModal.querySelector('.tk-card-data');if(root)mtAcknowledgeCard(root,result,cardNotices);}
   } catch (error) { if (current()) {mtShow('Совещание', ''); mtError(error);} }
 }
 async function mtAddParticipant(button) {

@@ -90,6 +90,16 @@ def run():
                 with page.expect_download() as downloaded: row.get_by_role('button',name='Скачать').click()
                 assert Path(downloaded.value.path()).read_bytes()==b'%PDF-test'
                 if width==1280:
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_have_count(0)
+                    page.get_by_role('button',name='Столбцы').click()
+                    page.get_by_role('checkbox',name='Объект',exact=True).check()
+                    page.get_by_role('button',name='Готово').click()
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_be_visible()
+                    page.reload();expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_be_visible()
+                    page.get_by_role('button',name='Столбцы').click()
+                    page.get_by_role('button',name='Сбросить').click()
+                    page.get_by_role('button',name='Готово').click()
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_have_count(0)
                     expect(page.get_by_text('Фильтр по юрлицам')).to_be_visible()
                     assert page.get_by_role('button',name='Все объекты',exact=True).count()==0
                     page.get_by_role('button',name='ООО Тестовый отправитель Б',exact=True).click()

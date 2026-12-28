@@ -18,7 +18,7 @@
   return raw?r.blob():r.json();
  }
  const headings=journal?{object:'Объект',day:'Дата',number:'Номер договора',inn:'ИНН',party:'Контрагент'}:{sender:'Юрлицо-отправитель',object:'Объект',number:'Номер',day:'Дата',party:'Организация / адресат',summary:'Содержание',contract:'Договор',scan:'Скан письма'};
- const keys=Object.keys(headings),extra={kpp:'КПП',ogrn:'ОГРН / ОГРНИП',legal_address:'Юридический адрес',director:'Руководитель',director_post:'Должность руководителя',tenant_type:'Тип контрагента'};
+ const keys=Object.keys(headings),defaultHidden=journal?[]:['object'],legacyOutgoingKeys=['object','number','day','party','summary','contract','scan'],extra={kpp:'КПП',ogrn:'ОГРН / ОГРНИП',legal_address:'Юридический адрес',director:'Руководитель',director_post:'Должность руководителя',tenant_type:'Тип контрагента'};
  const css=`
 /* Canonical registry-tabs.js + objects-sidebar.js + global-search.js colors/geometry.
    Native Ant Design owns components, focus handling, table sorter and pagination. */
@@ -152,11 +152,16 @@
   );
  }
  function App(){
-  const [config,setConfig]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[rows,setRows]=useState([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[term,setTerm]=useState(''),[filterValue,setFilterValue]=useState(''),[order,setOrder]=useState(keys),[hidden,setHidden]=useState([]),[page,setPage]=useState(1),[size,setSize]=useState(20),[sort,setSort]=useState(journal?'object':'sender'),[dir,setDir]=useState('asc'),[revision,refresh]=useState(0),[editor,setEditor]=useState(null),[colsOpen,setColsOpen]=useState(false),[active,setActive]=useState(true);
+  const [config,setConfig]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[rows,setRows]=useState([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[term,setTerm]=useState(''),[filterValue,setFilterValue]=useState(''),[order,setOrder]=useState(keys),[hidden,setHidden]=useState(defaultHidden),[page,setPage]=useState(1),[size,setSize]=useState(20),[sort,setSort]=useState(journal?'object':'sender'),[dir,setDir]=useState('asc'),[revision,refresh]=useState(0),[editor,setEditor]=useState(null),[colsOpen,setColsOpen]=useState(false),[active,setActive]=useState(true);
   const scope=useRef(null);
   useEffect(()=>{
    let current=true;
-   req('/options').then(o=>{if(!current)return;scope.current='crm.paperwork.settings.'+o.userId+'.'+kind;try{const saved=JSON.parse(localStorage.getItem(scope.current)||'{}');if(Array.isArray(saved.order))setOrder([...new Set([...(!journal&&!saved.order.includes('sender')?['sender']:[]),...saved.order.filter(k=>keys.includes(k)),...keys])]);if(Array.isArray(saved.hidden)&&saved.hidden.filter(k=>keys.includes(k)).length<keys.length)setHidden(saved.hidden.filter(k=>keys.includes(k)));if([10,20,50,100].includes(saved.pageSize))setSize(saved.pageSize);}catch{}setConfig(o);}).catch(e=>{if(current){setError(e.message);setBusy(false);}});
+   req('/options').then(o=>{if(!current)return;scope.current='crm.paperwork.settings.'+o.userId+'.'+kind;try{const saved=JSON.parse(localStorage.getItem(scope.current)||'{}');if(Array.isArray(saved.order))setOrder([...new Set([...(!journal&&!saved.order.includes('sender')?['sender']:[]),...saved.order.filter(k=>keys.includes(k)),...keys])]);if(Array.isArray(saved.hidden)&&saved.hidden.filter(k=>keys.includes(k)).length<keys.length){
+     // Old versions auto-saved the untouched default on every visit. Only migrate
+     // that exact default, preserving customized legacy and all newer preferences.
+     const legacyUntouched=!journal&&Array.isArray(saved.order)&&JSON.stringify(saved.order)===JSON.stringify(legacyOutgoingKeys)&&saved.hidden.length===0;
+     if(!legacyUntouched)setHidden(saved.hidden.filter(k=>keys.includes(k)));
+    }if([10,20,50,100].includes(saved.pageSize))setSize(saved.pageSize);}catch{}setConfig(o);}).catch(e=>{if(current){setError(e.message);setBusy(false);}});
    return()=>{current=false;};
   },[]);
   useEffect(()=>{const t=setTimeout(()=>{setTerm(search);setPage(1);},200);return()=>clearTimeout(t);},[search]);
@@ -182,7 +187,7 @@
   }}));
   if(config.write)columns.push({key:'actions',title:'Действия',onCell:()=>({'data-l':'Действия'}),render:(_,r)=>h(Button,{type:'link',onClick:()=>setEditor({record:r}),icon:icon('EditOutlined')},'Изменить')});
   const columnSettings=h('div',{className:'pw-cols-modal',style:{minWidth:245,maxWidth:360}},h('div',{className:'pw-cols-title'},'Столбцы таблицы «'+title+'»'),h('div',{className:'pw-cols-note'},'Отметьте нужные и расставьте порядок стрелками. Настройка личная.'),
-   ...order.map((k,i)=>h('div',{className:'pw-cols-row',key:k},h(Checkbox,{checked:!hidden.includes(k),disabled:!hidden.includes(k)&&visible.length===1,onChange:e=>setHidden(old=>e.target.checked?old.filter(x=>x!==k):[...old,k])},headings[k]),h(Button,{size:'small',disabled:i===0,icon:icon('ArrowUpOutlined'),'aria-label':'Переместить выше: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i-1],n[i]]=[n[i],n[i-1]];return n;})}),h(Button,{size:'small',disabled:i===order.length-1,icon:icon('ArrowDownOutlined'),'aria-label':'Переместить ниже: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i+1],n[i]]=[n[i],n[i+1]];return n;})}))),h('div',{className:'pw-cols-footer'},h(Space,null,h(Button,{onClick:()=>{setHidden([]);setOrder(keys);}},'Сбросить'),h(Button,{type:'primary',onClick:()=>setColsOpen(false)},'Готово'))));
+   ...order.map((k,i)=>h('div',{className:'pw-cols-row',key:k},h(Checkbox,{checked:!hidden.includes(k),disabled:!hidden.includes(k)&&visible.length===1,onChange:e=>setHidden(old=>e.target.checked?old.filter(x=>x!==k):[...old,k])},headings[k]),h(Button,{size:'small',disabled:i===0,icon:icon('ArrowUpOutlined'),'aria-label':'Переместить выше: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i-1],n[i]]=[n[i],n[i-1]];return n;})}),h(Button,{size:'small',disabled:i===order.length-1,icon:icon('ArrowDownOutlined'),'aria-label':'Переместить ниже: '+headings[k],onClick:()=>setOrder(old=>{const n=[...old];[n[i+1],n[i]]=[n[i],n[i+1]];return n;})}))),h('div',{className:'pw-cols-footer'},h(Space,null,h(Button,{onClick:()=>{setHidden(defaultHidden);setOrder(keys);}},'Сбросить'),h(Button,{type:'primary',onClick:()=>setColsOpen(false)},'Готово'))));
   const filterRows=journal?[{value:'',label:'Все объекты'},...config.objects.map(o=>({value:String(o.id),label:o.name}))]:[{value:'',label:'Все юрлица'},...(config.entities||[]).map(x=>({value:String(x.id),label:x.name})),{value:'none',label:'Не указано'}];
   return h(React.Fragment,null,h('style',null,css),h('section',{className:'pw-layout','aria-label':title},
     h('aside',{className:'pw-sidebar'},h('details',{open:window.innerWidth>700?true:undefined},h('summary',null,journal?'Фильтры по объектам':'Фильтр по юрлицам',filterValue&&h('small',{style:{color:'#3a4256',fontWeight:400}},' · '+selectedLabel(filterRows,filterValue))),h('div',{className:'pw-filter-title'},journal?'Объекты':'Юрлица-отправители'),h('div',{className:'pw-objects'},...filterRows.map(o=>h('button',{key:o.value,type:'button',className:'pw-object'+(o.value===filterValue?' active':''),'aria-pressed':o.value===filterValue,onClick:()=>selectFilter(o.value)},o.label))))),

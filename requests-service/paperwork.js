@@ -10,7 +10,33 @@ const identity=s=>s.trim().normalize('NFC').toLowerCase();
 const journalNumberKey=s=>identity(s).replace(/\s+/gu,' ').replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/gu,'-');
 const stages={active:'rental_contracts',forming:'forming_contracts',completed:'completed_contracts'};
 const tabs={journal:'paperjrntab1',outgoing:'paperouttab1'};
-function includesRoute(list,uid){return Array.isArray(list)&&list.some(r=>r.schemaUid===uid||includesRoute(r.children,uid));}
+function findRoute(list,uid){
+ if(!Array.isArray(list))return null;
+ for(const route of list){if(route?.schemaUid===uid)return route;const child=findRoute(route?.children,uid);if(child)return child;}
+ return null;
+}
+const registryPage='b5znz7yxpy3',registryTab='n3u0ryxmh0a',layoutUid='admin-layout-model';
+async function routesAllowed(get,kind){
+ // Same route lookup and layout as native client-v2 RouteRepository.
+ const menu=await get('desktopRoutes:listAccessible?tree=true&sort=sort&layout='+layoutUid);
+ const page=findRoute(menu.data,registryPage);
+ const old=page&&findRoute(page.children,registryTab),next=page&&findRoute(page.children,tabs[kind]);
+ if(page&&old&&next)return {journalVisible:!!findRoute(page.children,tabs.journal)};
+ // Native list can return an incomplete tree. Require three independent positive
+ // getAccessible decisions, by the same caller and selected role, and exact ancestry.
+ // A missing child, denied route, incorrect UID, or wrong parent NEVER grants access.
+ const exact=async uid=>{
+  try{
+   const q=new URLSearchParams({filter:JSON.stringify({schemaUid:uid}),layout:layoutUid});
+   const row=(await get('desktopRoutes:getAccessible?'+q)).data;
+   return row&&row.schemaUid===uid?row:null;
+  }catch(e){if([403,404].includes(e.status))return null;throw e;}
+ };
+ const [base,legacy,target]=await Promise.all([registryPage,registryTab,tabs[kind]].map(exact));
+ const childOf=row=>row?.type==='tabs'&&base?.id!=null&&row.parentId!=null&&String(row.parentId)===String(base.id);
+ if(!base||!['page','flowPage'].includes(base.type)||!childOf(legacy)||!childOf(target))return null;
+ return {journalVisible:kind==='journal'||!!(page&&findRoute(page.children,tabs.journal))};
+}
 const globalRoles=new Set(['root','admin','document_clerk','company_director','chief_manager','chief_accountant','contract_editor','financial_accounting','property_agency']);
 const writerRoles=new Set(['root','admin','document_clerk','company_director','contract_editor']);
 const fields=['tenant_name','inn','kpp','ogrn','legal_address','director_post','director','tenant_type'];
@@ -22,24 +48,38 @@ function qs(resource,filter,fields,page=1,size=100){
 }
 // All directory/contract data is obtained with the caller's token AND active role.
 // Never resolve a reference under the requests-service account.
-async function access({user,role,kind,get,globalGrant}){
- if(!Object.hasOwn(tabs,kind)||!role||!user.knowledgeAudiences?.includes(role))fail(403,'Обновите активную роль');
- const menu=await get('desktopRoutes:listAccessible?paginate=false');
- if(!includesRoute(menu.data,'b5znz7yxpy3')||!includesRoute(menu.data,tabs[kind])||!includesRoute(menu.data,'n3u0ryxmh0a'))fail(403,'Вкладка недоступна');
+async function access({user,role,kind,get,report=()=>{}}){
+ const deny=(stage,message)=>{report(stage,403);fail(403,message);};
+ if(!Object.hasOwn(tabs,kind)||!role||!user.knowledgeAudiences?.includes(role))deny('role','Обновите активную роль');
+ const route=await routesAllowed(get,kind);
+ if(!route)deny('routes','Вкладка недоступна для текущей роли');
  const objects=new Map();
  for(let p=1;p<=1000;p++){
   const result=await get(qs('contract_objects',{},['id','name'],p)),rows=result.data;
-  if(!Array.isArray(rows))fail(503,'Справочник объектов недоступен');
+  if(!Array.isArray(rows)){report('objects',503);fail(503,'Справочник объектов недоступен');}
   for(const row of rows){if(id(row.id))objects.set(id(row.id),String(row.name||''));}
   if(!rows.length || (result.meta?.totalPage!=null?p>=result.meta.totalPage:rows.length<100))break;
-  if(p===1000)fail(503,'Слишком большой справочник объектов');
+  if(p===1000){report('objects',503);fail(503,'Слишком большой справочник объектов');}
  }
  const acl=(await get('roles:check')).data||{};
  const permitted=(resource,action)=>{const verb=acl.actionAlias?.[action]||action;return acl.allowAll===true||Object.hasOwn(acl.actions||{},resource+':'+verb)||(!acl.resources?.includes(resource)&&acl.strategy?.actions?.includes(verb));};
- if(!Object.values(stages).some(c=>permitted(c,'view')||permitted(c,'list')))fail(403,'Нет доступа к данным реестра');
- const global=globalRoles.has(role)&&(acl.allowAll===true||await globalGrant(role));
+ if(!Object.values(stages).some(c=>permitted(c,'view')||permitted(c,'list')))deny('registry-data','Нет доступа к данным реестра');
+ // Native NocoBase RoleResourceActionModel writes scope as an action's own/filter.
+ // Built-in scope "all" serializes to {}, whereas NULL scope omits filter.
+ // Interpret only those exact unscoped cases; never widen a nonempty or unknown scope.
+ const unrestricted=resource=>{
+  if(acl.allowAll===true)return true;
+  const key=resource+':'+(acl.actionAlias?.view||'view'),actions=acl.actions||{};
+  if(Object.hasOwn(actions,key)){
+   const rule=actions[key];if(!rule||typeof rule!=='object'||Array.isArray(rule)||rule.own===true)return false;
+   if(!Object.hasOwn(rule,'filter'))return true;
+   const f=rule.filter;return !!f&&typeof f==='object'&&!Array.isArray(f)&&Object.keys(f).length===0;
+  }
+  return !acl.resources?.includes(resource)&&!!acl.strategy?.actions?.includes('view');
+ };
+ const global=globalRoles.has(role)&&['contract_objects',...Object.values(stages)].every(unrestricted);
  const write=writerRoles.has(role)&&!user.readOnly&&!user.crmReadOnly&&['draft_contracts','forming_contracts'].some(c=>permitted(c,'create')||permitted(c,'update'));
- return {userId:user.id, journalVisible:includesRoute(menu.data,tabs.journal),objects,global,write,remove:write&&permitted('forming_contracts','destroy'),get,
+ return {userId:user.id,journalVisible:route.journalVisible,objects,global,write,remove:write&&permitted('forming_contracts','destroy'),get,
   can:oid=>oid===null?global:objects.has(oid)};
 }
 function normParty(v){const dest={}; for(const key of fields)dest[key]=inp(v?.[key],key==='legal_address'?1024:300,key==='tenant_name');

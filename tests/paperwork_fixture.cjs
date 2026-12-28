@@ -3,7 +3,7 @@
 const http=require('node:http'), fs=require('node:fs'),path=require('node:path');
 const P=require('../requests-service/paperwork'),make=require('../requests-service/paperwork-http');
 const db=P.createStore(':memory:');
-const routes=[{schemaUid:'b5znz7yxpy3',children:['n3u0ryxmh0a','paperjrntab1','paperouttab1'].map(schemaUid=>({schemaUid}))}];
+const routes=[{schemaUid:'b5znz7yxpy3',id:'100',type:'flowPage',children:['n3u0ryxmh0a','paperjrntab1','paperouttab1'].map((schemaUid,i)=>({schemaUid,id:String(101+i),parentId:'100',type:'tabs'}))}];
 const contracts={rental_contracts:[],forming_contracts:[],completed_contracts:[]};
 const added={id:5,object_id:1,contract_number:'TEST-61',tenant_name:'Тестовая мастерская',inn:'0000000000'};
 const known={...added,id:8,contract_number:'TEST-OLD'};
@@ -16,8 +16,16 @@ async function nb(url,opts){
  const token=opts.headers.Authorization.slice(7),actor=users[token],role=opts.headers['X-Role'];
  if(!actor||!actor.knowledgeAudiences.includes(role))return Response.json({}, {status:403});
  const objects=(token==='viewer'?[{id:2,name:'Тестовый склад'}]:[{id:1,name:'Тестовый двор'},{id:2,name:'Тестовый склад'}]);
- if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:{'forming_contracts:view':{},...(token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}})}}});
- if(pathname.endsWith('/desktopRoutes:listAccessible'))return Response.json({data:token==='guest'?[]:routes});
+ if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:{'contract_objects:view':{fields:['id','name']},'forming_contracts:view':{own:false,filter:{}},'rental_contracts:view':{own:false,filter:{}},'completed_contracts:view':{own:false,filter:{}},...(token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}})}}});
+ if(pathname.endsWith('/desktopRoutes:listAccessible')){
+  if(s.get('tree')!=='true'||s.get('sort')!=='sort'||s.get('layout')!=='admin-layout-model')return Response.json({}, {status:400});
+  return Response.json({data:token==='guest'?[]:token==='clerk'?[routes[0],...routes[0].children].map(({children,...r})=>r):routes});
+ }
+ if(pathname.endsWith('/desktopRoutes:getAccessible')){
+  if(token==='guest')return new Response(null,{status:204});
+  const uid=JSON.parse(s.get('filter')).schemaUid,row=[routes[0],...routes[0].children].find(r=>r.schemaUid===uid);
+  return row?Response.json({data:row}):new Response(null,{status:204});
+ }
  const [name,act]=pathname.split('/').pop().split(':');
  if(name==='contract_objects')return Response.json({data:objects,meta:{totalPage:1}});
  if(!Object.hasOwn(contracts,name))throw Error('Unexpected synthetic request: '+name);
@@ -27,7 +35,7 @@ async function nb(url,opts){
  return Response.json({data:rows,meta:{totalPage:1}});
 }
 const send=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(obj));};
-const handler=make({nbUrl:'http://fixture.invalid',fetchImpl:nb,store:()=>db,globalGrant:async role=>role==='document_clerk',limit:()=>{},send,
+const handler=make({nbUrl:'http://fixture.invalid',fetchImpl:nb,store:()=>db,limit:()=>{},send,
  readJson:async req=>{const parts=[];for await(const p of req)parts.push(p);return JSON.parse(Buffer.concat(parts));}});
 const src=fs.readFileSync(path.join(__dirname,'../src/_crm-paperwork.js'),'utf8');
 const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://fixture'),user=String(req.headers.authorization||'').slice(7);

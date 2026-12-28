@@ -90,19 +90,63 @@ test('private scan mandatory, format checked, edit keeps scan, read/delete use s
  db.del(key,'outgoing',all,2);assert.throws(()=>db.file(key,all),{status:404});
  }finally{db.close();}
 });
-test('auth requires selected membership, original route+tab+new tab, write grants & user mode',async()=>{
- const menu=['b5znz7yxpy3','n3u0ryxmh0a','paperjrntab1'],user={id:1,knowledgeAudiences:['document_clerk','object_manager']};
- const make=(r=menu,can=true)=>async p=>p.startsWith('desktopRoutes')?{data:r.map(schemaUid=>({schemaUid}))}:p==='roles:check'?{data:{actions:{'forming_contracts:view':{},...(can?{'forming_contracts:update':{}}:{})}}}:{data:[{id:2,name:'Склад'}]};
- const req={kind:'journal',user,role:'document_clerk',get:make(),globalGrant:async()=>true};
- assert.equal((await P.access(req)).write,true);
+const fixtureMenu=['b5znz7yxpy3','n3u0ryxmh0a','paperjrntab1','paperouttab1'];
+const clerkAcl={resources:['contract_objects','forming_contracts','rental_contracts','completed_contracts','draft_contracts'],
+ actions:{'contract_objects:view':{fields:['id','name']},
+ 'forming_contracts:view':{own:false,filter:{}},'rental_contracts:view':{own:false,filter:{}},
+ 'completed_contracts:view':{own:false,filter:{}},'forming_contracts:create':{},'forming_contracts:destroy':{}}};
+const routeRows=fixtureMenu.map((schemaUid,i)=>({schemaUid,id:String(10+i),type:i?'tabs':'flowPage',parentId:i?'10':null}));
+const actor={id:1,knowledgeAudiences:['document_clerk','object_manager']};
+function nativeFixture({allowed=fixtureMenu,acl=clerkAcl,flat=false,wrongParent=false,denied=[],calls=[]}={}){
+ const chosen=routeRows.filter(r=>allowed.includes(r.schemaUid)),page=chosen.find(r=>r.schemaUid===fixtureMenu[0]);
+ return async path=>{
+  calls.push(path);
+  if(path.startsWith('desktopRoutes:listAccessible?')){
+   const q=new URLSearchParams(path.split('?')[1]);assert.equal(q.get('tree'),'true');assert.equal(q.get('sort'),'sort');assert.equal(q.get('layout'),'admin-layout-model');
+   return {data:flat?chosen:page?[{...page,children:chosen.filter(r=>r!==page)}]:[]};
+  }
+  if(path.startsWith('desktopRoutes:getAccessible?')){
+   const q=new URLSearchParams(path.split('?')[1]),uid=JSON.parse(q.get('filter')).schemaUid;assert.equal(q.get('layout'),'admin-layout-model');
+   if(denied.includes(uid))throw Object.assign(Error('forbidden'),{status:403});
+   let row=chosen.find(r=>r.schemaUid===uid);
+   if(wrongParent&&uid==='paperjrntab1')row={...row,parentId:'99'};
+   return {data:row||null};
+  }
+  if(path==='roles:check')return {data:acl};
+  return {data:[{id:2,name:'Склад'}]};
+ };
+}
+test('real document_clerk all-scope ACL permits journal and general letters, preserving object/role limits',async()=>{
+ const req={kind:'journal',user:actor,role:'document_clerk',get:nativeFixture()};
+ const allowed=await P.access(req);assert.equal(allowed.write,true);assert.equal(allowed.global,true);assert.equal(allowed.remove,true);
+ assert.equal(allowed.can(2),true);assert.equal(allowed.can(99),false);assert.equal(allowed.can(null),true);
+ assert.equal((await P.access({...req,kind:'outgoing'})).journalVisible,true);
  assert.equal((await P.access({...req,role:'object_manager'})).global,false);
- assert.equal((await P.access({...req,user:{...user,crmReadOnly:true}})).write,false);
- assert.equal((await P.access({...req,get:make(menu,false)})).write,false);
- assert.equal((await P.access({...req,globalGrant:async()=>false})).global,false);
- await assert.rejects(P.access({...req,get:async path=>path==='roles:check'?{data:{actions:{}}}:make()(path)}),{status:403});
- for(const blocked of menu)await assert.rejects(P.access({...req,get:make(menu.filter(r=>r!==blocked))}),{status:403});
+ assert.equal((await P.access({...req,user:{...actor,crmReadOnly:true}})).write,false);
+ const scoped=structuredClone(clerkAcl);scoped.actions['forming_contracts:view']={own:false,filter:{object_id:2}};
+ assert.equal((await P.access({...req,get:nativeFixture({acl:scoped})})).global,false);
+ const own=structuredClone(clerkAcl);own.actions['rental_contracts:view']={own:true,filter:{}};
+ assert.equal((await P.access({...req,get:nativeFixture({acl:own})})).global,false);
+ const missing=structuredClone(clerkAcl);delete missing.actions['completed_contracts:view'];
+ assert.equal((await P.access({...req,get:nativeFixture({acl:missing})})).global,false);
+ const strategy={resources:[],strategy:{actions:['view']}};
+ assert.equal((await P.access({...req,get:nativeFixture({acl:strategy})})).global,true);
+ await assert.rejects(P.access({...req,get:nativeFixture({acl:{actions:{}}})}),{status:403});
+});
+test('native exact route fallback is authenticated; missing/denied/foreign-parent tabs remain inaccessible',async()=>{
+ const req={kind:'journal',user:actor,role:'document_clerk',get:nativeFixture()};
+ const calls=[],report=[];
+ assert.equal((await P.access({...req,get:nativeFixture({flat:true,calls})})).write,true);
+ assert.equal(calls.filter(s=>s.startsWith('desktopRoutes:getAccessible?')).length,3);
+ for(const blocked of fixtureMenu.slice(0,3)){
+  await assert.rejects(P.access({...req,get:nativeFixture({allowed:fixtureMenu.filter(r=>r!==blocked)}),report:(stage,status)=>report.push([stage,status])}),{status:403});
+ }
+ assert.deepEqual(report,[['routes',403],['routes',403],['routes',403]]);
+ await assert.rejects(P.access({...req,get:nativeFixture({flat:true,denied:['paperjrntab1']})}),{status:403});
+ await assert.rejects(P.access({...req,get:nativeFixture({flat:true,wrongParent:true})}),{status:403});
  await assert.rejects(P.access({...req,role:'admin'}),{status:403});
 });
+
 test('contract lookup handles ambiguity, caller-denied collections, wrong object',async()=>{
  const row={...data,kind:'journal'},a={...all,get:async path=>{const type=path.split(':')[0];if(type==='completed_contracts')throw Object.assign(Error(),{status:403});return {data:type==='forming_contracts'?[{id:14,contract_number:'K/1',object_id:1},{id:18,contract_number:'K/1',object_id:2}]:[]};}};
  await P.links(a,[row]);assert.equal(row.href,'/admin/b5znz7yxpy3?open=forming:14');

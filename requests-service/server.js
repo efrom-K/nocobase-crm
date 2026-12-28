@@ -534,11 +534,7 @@ let paperDb;
 const paperHttp = require('./paperwork-http')({
   nbUrl: NB_URL, store: () => paperDb ||= Paperwork.createStore(env.PAPERWORK_DB || '/app/knowledge/paperwork.sqlite'),
   send, readJson, limit,
-  globalGrant: async role => {
-    if (!messengerDb) return false;
-    const r=await messengerDb.query('SELECT 1 FROM public.crm_paperwork_global_roles WHERE role_name=$1',[role]);
-    return r.rowCount===1;
-  }
+  report: (stage,status) => console.warn('paperwork access', stage, status)
 });
 http.createServer(async (req, res) => {
   const origin = req.headers.origin;

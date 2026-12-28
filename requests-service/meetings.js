@@ -54,6 +54,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
     );
     CREATE INDEX IF NOT EXISTS meeting_notice_due_idx ON meeting_notice(due);
   `);
+  if (!db.prepare('PRAGMA table_info(meeting_notice)').all().some(column => column.name === 'entry_id')) db.exec('ALTER TABLE meeting_notice ADD COLUMN entry_id INTEGER');
   const query = sql => db.prepare(sql);
   const fail = (status, message) => { throw new ApiError(status, message); };
   const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
@@ -82,9 +83,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (!meeting) fail(404, 'Совещание не найдено');
     return meeting;
   }
-  function enqueue(meeting, ids, title, body, due = Date.now(), reminder = 0) {
-    const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder) VALUES (?,?,?,?,?,?)');
-    for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder);
+  function enqueue(meeting, ids, title, body, due = Date.now(), reminder = 0, entryId = null) {
+    const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder,entry_id) VALUES (?,?,?,?,?,?,?)');
+    for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder, entryId);
   }
   function detail(user, meetingId) {
     const meeting = visible(user, meetingId);
@@ -142,9 +143,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (input.action === 'comment') {
       const body = text(input.body, 8000, true);
       transaction(() => {
-        addEntry(body);
+        const entryId = Number(addEntry(body).lastInsertRowid);
         enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor),
-          'Обсуждение совещания', meeting.title + ' · ' + user.name + ': ' + body.slice(0, 200));
+          'Обсуждение совещания', meeting.title + ' · ' + user.name + ': ' + body.slice(0, 200), Date.now(), 0, entryId);
       });
     } else if (input.action === 'response') {
       if (!['yes', 'no', 'maybe'].includes(input.response) || meeting.status !== 'planned') fail(400, 'Ответ недоступен');
@@ -316,7 +317,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
         try {
           await nb('POST', 'task_notifications:create', {
             user_id: notice.user_id, title: notice.title, text: notice.body,
-            url: PAGE + '?meeting=' + notice.meeting_id
+            url: PAGE + '?meeting=' + notice.meeting_id + (notice.entry_id ? '&comment=' + notice.entry_id : '')
           });
           query('DELETE FROM meeting_notice WHERE id=?').run(notice.id);
         } catch (error) {

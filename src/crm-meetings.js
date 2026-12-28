@@ -1,4 +1,5 @@
 // @include src/_crm-loading-shapes.js
+// @include src/_crm-meeting-notices.js
 // @include src/_crm-dashboard-pdf.js
 // @include src/_crm-calendar-view.js
 // @include src/_crm-permissions.js
@@ -355,7 +356,7 @@ function mtPlace(value) {
   if (/^https?:\/\/[^\s]+$/i.test(value)) return '<a href="' + mtEsc(value) + '" target="_blank" rel="noopener noreferrer">' + mtEsc(value) + '</a>';
   return mtEsc(value);
 }
-function mtCard(data) {
+function mtCard(data, legacyNoticeIds=[]) {
   mtState.card = data;
   const {meeting, people, entries, canManage, canWrite} = data;
   const textBlock = (label, text) => text ? '<div><strong>' + label + '</strong><p class="mt-text">' + mtEsc(text) + '</p></div>' : '';
@@ -413,6 +414,7 @@ function mtCard(data) {
       } finally { mtState.saving = false; }
     } : null
   });
+  const acknowledge = mtBindNoticeReader(threadRoot,data,legacyNoticeIds);
   function refreshThread(rows) {
     chat.update(rows.map(entry => {
       // Older entries have no author ID. Only a unique roster match is a visual hint.
@@ -423,6 +425,7 @@ function mtCard(data) {
         time:new Date(entry.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})
       };
     }));
+    acknowledge(rows);
   }
   refreshThread(entries);
   const live = window.crmThreadLive(threadRoot, async () => (await mtApi('id=' + Number(meeting.id))).entries, refreshThread, {failed:chat.failed});
@@ -431,12 +434,19 @@ function mtScrollThread() {
   const thread = mtModal.querySelector('[data-cc-thread]');
   if (thread) thread.scrollTop = thread.scrollHeight;
 }
+let mtOpenRevision=0;
 async function mtOpen(id) {
+  const revision=++mtOpenRevision, token=localStorage.getItem('NOCOBASE_TOKEN'), role=ctx.api.auth?.role;
   mtShow('Совещание', crmLoadingShape('detail', 'Загрузка сведений о совещании…'));
+  const lease=mtModal.firstElementChild;
+  const current=()=>revision===mtOpenRevision && token===localStorage.getItem('NOCOBASE_TOKEN') && role===ctx.api.auth?.role && mtDialog.open && lease?.isConnected && mtModal.contains(lease);
+  const visible=()=>current() && !document.hidden;
   try {
+    const legacy = await mtNoticeBefore(id,token,visible);
+    if (!current()) return;
     const result = await mtApi('id=' + Number(id));
-    if (mtDialog.open) mtCard(result);
-  } catch (error) { mtShow('Совещание', ''); mtError(error); }
+    if (current()) mtCard(result,legacy);
+  } catch (error) { if (current()) {mtShow('Совещание', ''); mtError(error);} }
 }
 async function mtSave(control, payload) {
   if (mtState.saving) return;

@@ -31,14 +31,16 @@ const events = empty ? [] : [
     {kind:'comment',text:'Мой текст',createdAt:date,author_id:2}];
 const mtData = {meeting:{...rec,status:'planned',day:date.slice(0,10),start:'11:00',end:'11:30',organizer:1,organizer_name:other.nickname},
     currentUserId:2,canWrite:!readOnly,canManage:false,people:[{user_id:2,name:me.nickname,response:'yes'}],
-    entries:events.slice(1).map((row,i)=>({author:users[1-i].nickname,body:row.text,created:date,task_id:i?null:77}))};
+    entries:events.slice(1).map((row,i)=>({id:i+10,author:users[1-i].nickname,body:row.text,created:date,task_id:i?null:77}))};
 const payment = {record:{...rec,status:2,readOnly,canDiscuss:mode!=='director',author:other.nickname,awaiting:[{id:2,name:me.nickname}],files:[file],
     history:events.map(row=>({kind:row.kind==='comment'?'message':'system',text:row.text,date,authorId:row.author_id,
         author:users.find(p=>p.id===row.author_id).nickname,fileId:row.file?.id}))},statuses:{2:'Проверка'},fileLabels:{}};
-const fx = window.fx = {sent:[], fail:false, reads:[], messenger:[], remoteReads:0, deny:false};
+const fx = window.fx = {sent:[], fail:false, reads:[], messenger:[], remoteReads:0, deny:false, noticeReads:[], notices:mode==='empty'?[]:[{id:100,title:'Обсуждение совещания',channelName:'tasks',options:{url:'/admin/meetpage01?meeting=5&comment=11'},status:'unread'}]};
 fx.remote = text => {
     events.push({author_id:1,text,kind:'comment',createdAt:date});
-    mtData.entries.push({author:other.nickname,body:text,created:date});
+    const id=mtData.entries.length+10;
+    mtData.entries.push({id,author:other.nickname,body:text,created:date});
+    fx.notices.push({id:100+id,title:'Обсуждение совещания',channelName:'tasks',options:{url:'/admin/meetpage01?meeting=5&comment='+id},status:'unread'});
     payment.record.history.push({kind:'message',author:other.nickname,authorId:1,text,date});
 };
 const resource = key => ({list:async params=>{
@@ -71,6 +73,12 @@ window.fetch = async (path,options={})=>{
     }
     if (path==='/rqsvc/payments') return json({rows:[{...payment.record,purpose:rec.title}],statuses:payment.statuses});
     if (path==='/api/auth:check') return json({data:me});
+    if (path.startsWith('/api/myInAppMessages:list?')) return json({data:{messages:fx.notices.filter(n=>n.status==='unread')}});
+    if (path.startsWith('/api/notificationInAppMessages:updateMyOwn?')) {
+      const filter=JSON.parse(new URL(path,location.origin).searchParams.get('filter'));
+      fx.notices.filter(n=>filter.id.$in.includes(n.id)).forEach(n=>{n.status='read';fx.noticeReads.push(n.id);});
+      return json({});
+    }
     if (path==='/rqsvc/acts') return json({acts:{5:readOnly?[]:['comment','reply']},me:{}});
     if (path==='/api/attachments:upload') return json({data:{id:7}});
     if (mode==='photo' && (path==='/rqsvc/payments/5/files/7' || path.endsWith('/files/example.png')))
@@ -98,7 +106,7 @@ const cfg=key=>key.endsWith('.status')?{new:{l:'Новая',c:'#1c2d58'}}:key.en
 
 def source(key, *, pay_register=False, baseline=None):
     includes = {'_crm-request-row', '_crm-object-request-visibility', '_crm-calendar-view',
-                '_crm-profile', '_crm-workspace-ui', '_crm-loading-shapes', '_crm-meeting-call'}
+                '_crm-profile', '_crm-workspace-ui', '_crm-loading-shapes', '_crm-meeting-call', '_crm-meeting-notices'}
     def read(rel):
         if baseline:
             return subprocess.check_output(['git', 'show', baseline+':'+rel], cwd=ROOT, text=True)
@@ -280,7 +288,11 @@ def live_check(browser,key,width):
         page.goto('https://crm-fixture.test/admin/'+ROUTES[key])
         page.add_script_tag(content="(async (mode) => {"+SHELL+source(key)+"\n})('writer');")
         chat=page.locator('.crm-card-chat')
+        if key=='meetings' and width<851:
+            page.locator('.tk-card-switch').wait_for()
+            assert page.evaluate('fx.noticeReads.length')==0
         if width<851: page.locator('.tk-card-switch button').last.click()
+        if key=='meetings': page.wait_for_function('fx.noticeReads.includes(100)',timeout=2000)
         chat.wait_for()
         thread=chat.locator('[data-cc-thread]')
         thread.get_by_text('Мой текст',exact=True).wait_for()
@@ -289,6 +301,7 @@ def live_check(browser,key,width):
         # Simulate another participant's already-authorized server write, not a local send.
         page.evaluate("fx.remote('Сообщение другого сотрудника')")
         thread.get_by_text('Сообщение другого сотрудника').wait_for(timeout=6500)
+        if key=='meetings': page.wait_for_function('fx.noticeReads.length===2',timeout=2000)
         assert composer.input_value()=='Несохраненный черновик'
         assert page.evaluate('fx.sent.length')==0
         # Identical snapshots must not replace the message DOM or redownload images.

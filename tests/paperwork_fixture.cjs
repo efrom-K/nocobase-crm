@@ -16,7 +16,7 @@ async function nb(url,opts){
  const token=opts.headers.Authorization.slice(7),actor=users[token],role=opts.headers['X-Role'];
  if(!actor||!actor.knowledgeAudiences.includes(role))return Response.json({}, {status:403});
  const objects=(token==='viewer'?[{id:2,name:'Тестовый склад'}]:[{id:1,name:'Тестовый двор'},{id:2,name:'Тестовый склад'}]);
- if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}}}});
+ if(pathname.endsWith('/roles:check'))return Response.json({data:{resources:['forming_contracts'],actions:{'forming_contracts:view':{},...(token==='viewer'?{}:{'forming_contracts:create':{},'forming_contracts:destroy':{}})}}});
  if(pathname.endsWith('/desktopRoutes:listAccessible'))return Response.json({data:token==='guest'?[]:routes});
  const [name,act]=pathname.split('/').pop().split(':');
  if(name==='contract_objects')return Response.json({data:objects,meta:{totalPage:1}});

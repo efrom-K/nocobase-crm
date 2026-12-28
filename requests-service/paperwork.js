@@ -32,9 +32,10 @@ async function access({user,role,kind,get,globalGrant}){
   if(!rows.length || (result.meta?.totalPage!=null?p>=result.meta.totalPage:rows.length<100))break;
   if(p===1000)fail(503,'Слишком большой справочник объектов');
  }
- const global=globalRoles.has(role)&&(role==='root'||role==='admin'||await globalGrant(role));
  const acl=(await get('roles:check')).data||{};
  const permitted=(resource,action)=>{const verb=acl.actionAlias?.[action]||action;return acl.allowAll===true||Object.hasOwn(acl.actions||{},resource+':'+verb)||(!acl.resources?.includes(resource)&&acl.strategy?.actions?.includes(verb));};
+ if(!Object.values(stages).some(c=>permitted(c,'view')||permitted(c,'list')))fail(403,'Нет доступа к данным реестра');
+ const global=globalRoles.has(role)&&(acl.allowAll===true||await globalGrant(role));
  const write=writerRoles.has(role)&&!user.readOnly&&!user.crmReadOnly&&['draft_contracts','forming_contracts'].some(c=>permitted(c,'create')||permitted(c,'update'));
  return {userId:user.id, journalVisible:includesRoute(menu.data,tabs.journal),objects,global,write,remove:write&&permitted('forming_contracts','destroy'),get,
   can:oid=>oid===null?global:objects.has(oid)};

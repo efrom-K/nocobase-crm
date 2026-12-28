@@ -35,13 +35,14 @@ test('private scan mandatory, format checked, edit keeps scan, read/delete use s
 });
 test('auth requires selected membership, original route+tab+new tab, write grants & user mode',async()=>{
  const menu=['b5znz7yxpy3','n3u0ryxmh0a','paperjrntab1'],user={id:1,knowledgeAudiences:['document_clerk','object_manager']};
- const make=(r=menu,can=true)=>async p=>p.startsWith('desktopRoutes')?{data:r.map(schemaUid=>({schemaUid}))}:p==='roles:check'?{data:{actions:can?{'forming_contracts:update':{}}:{}}}:{data:[{id:2,name:'Склад'}]};
+ const make=(r=menu,can=true)=>async p=>p.startsWith('desktopRoutes')?{data:r.map(schemaUid=>({schemaUid}))}:p==='roles:check'?{data:{actions:{'forming_contracts:view':{},...(can?{'forming_contracts:update':{}}:{})}}}:{data:[{id:2,name:'Склад'}]};
  const req={kind:'journal',user,role:'document_clerk',get:make(),globalGrant:async()=>true};
  assert.equal((await P.access(req)).write,true);
  assert.equal((await P.access({...req,role:'object_manager'})).global,false);
  assert.equal((await P.access({...req,user:{...user,crmReadOnly:true}})).write,false);
  assert.equal((await P.access({...req,get:make(menu,false)})).write,false);
  assert.equal((await P.access({...req,globalGrant:async()=>false})).global,false);
+ await assert.rejects(P.access({...req,get:async path=>path==='roles:check'?{data:{actions:{}}}:make()(path)}),{status:403});
  for(const blocked of menu)await assert.rejects(P.access({...req,get:make(menu.filter(r=>r!==blocked))}),{status:403});
  await assert.rejects(P.access({...req,role:'admin'}),{status:403});
 });

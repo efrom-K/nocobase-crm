@@ -816,21 +816,16 @@ async function tkRenderCard(m, t) {
   };
   panes.forEach(function(button) { button.addEventListener('click', function() { selectPane(button.getAttribute('data-pane')); }); });
   selectPane(box.getAttribute('data-task-pane') || 'details');
-  let revision = 0;
-  async function refreshThread() {
-    const current = ++revision;
-    try {
-      const evs = tkRows(await ctx.api.resource('crm_task_events').list({
+  const live = window.crmThreadLive(thread.closest('.crm-card-chat'), async () => tkRows(await ctx.api.resource('crm_task_events').list({
         filter: {task_id:t.id}, sort: ['createdAt','id'], appends:['file'], paginate:false
-      }));
-      if (current !== revision || !thread.isConnected) return;
+      })), evs => {
       chat.update(evs.map(x => ({
         id:x.author_id, author:tkWho(x.author_id,x.author_name), text:x.text, time:tkDateTime(x.createdAt),
         system:x.kind !== 'comment' && !x.file,
         file:x.file && {name:(x.file.title || 'файл') + (x.file.extname || ''), url:x.file.url, size:x.file.size, type:x.file.mimetype}
       })));
-    } catch { if (current === revision) chat.failed(); }
-  }
+  }, {failed:chat.failed});
+  function refreshThread() { return live.refresh(); }
   await refreshThread();
 }
 // действие по задаче: где нужен ввод — встроенная форма, без окон браузера

@@ -729,11 +729,11 @@ async function loadChatMessages(contractId, source) {
   const res = await ctx.api.request({ url: 'contract_chat_messages:list', skipNotify: true, params: {
     filter: { owner_contract_id: contractId, source: source || 'active' },
     appends: ['author', 'attachment'],
-    sort: ['created_at'],
+    sort: ['-created_at','-id'],
     pageSize: 200
   } });
   const payload = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
-  return Array.isArray(payload) ? payload : [];
+  return Array.isArray(payload) ? payload.slice().reverse() : [];
 }
 
 function renderChatMessages(container, list, currentUser) {
@@ -935,15 +935,19 @@ async function initChat(contractId, root, currentUser, isMember, contractNumber,
     inputWrap.innerHTML = '<div class="cm-chat-readonly">Писать могут только сотрудники, добавленные к этому договору</div>';
   }
 
-  async function refresh() {
-    try {
-      const list = await loadChatMessages(contractId, source);
-      if (!chatCol.isConnected) return;
-      renderChatMessages(messagesEl, list, currentUser);
-    } catch (e) {
-      messagesEl.innerHTML = '<div class="cm-chat-empty">Ошибка загрузки чата</div>';
-    }
-  }
+  let lastThread = null;
+  const live = window.crmThreadLive(chatCol, () => loadChatMessages(contractId, source), list => {
+    const signature = JSON.stringify(list);
+    if (signature === lastThread) return;
+    const stick = lastThread === null || messagesEl.scrollHeight - messagesEl.clientHeight - messagesEl.scrollTop < 36;
+    const scroll = messagesEl.scrollTop;
+    renderChatMessages(messagesEl, list, currentUser);
+    messagesEl.scrollTop = stick ? messagesEl.scrollHeight : scroll;
+    lastThread = signature;
+  }, {failed() {
+    if (lastThread === null) messagesEl.textContent = 'Ошибка загрузки чата';
+  }});
+  function refresh() { return live.refresh(); }
 
   function notifyOthers(preview) {
     const authorName = currentUser.nickname || currentUser.username || 'Пользователь';

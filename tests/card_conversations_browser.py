@@ -35,10 +35,16 @@ const mtData = {meeting:{...rec,status:'planned',day:date.slice(0,10),start:'11:
 const payment = {record:{...rec,status:2,readOnly,canDiscuss:mode!=='director',author:other.nickname,awaiting:[{id:2,name:me.nickname}],files:[file],
     history:events.map(row=>({kind:row.kind==='comment'?'message':'system',text:row.text,date,authorId:row.author_id,
         author:users.find(p=>p.id===row.author_id).nickname,fileId:row.file?.id}))},statuses:{2:'Проверка'},fileLabels:{}};
-const fx = window.fx = {sent:[], fail:false, reads:[], messenger:[]};
+const fx = window.fx = {sent:[], fail:false, reads:[], messenger:[], remoteReads:0, deny:false};
+fx.remote = text => {
+    events.push({author_id:1,text,kind:'comment',createdAt:date});
+    mtData.entries.push({author:other.nickname,body:text,created:date});
+    payment.record.history.push({kind:'message',author:other.nickname,authorId:1,text,date});
+};
 const resource = key => ({list:async params=>{
     if (['request_events','crm_task_events'].includes(key)) {
-      fx.reads.push(params);
+      fx.reads.push(params); fx.remoteReads++;
+      if (fx.deny) throw Object.assign(Error('forbidden'), {status:403});
       if (mode==='error') throw Error('Read failed');
       if (mode==='loading' && fx.reads.length===1) await new Promise(resolve=>{fx.resume=resolve;});
       return {data:{data:events}};
@@ -80,8 +86,8 @@ window.fetch = async (path,options={})=>{
         if(path==='/rqsvc/payments/5') payment.record.history.push({kind:'message',author:me.nickname,authorId:2,text,date});
         return json({});
     }
-    if(path==='/rqsvc/payments/5') return json(payment);
-    if(path.startsWith('/rqsvc/meetings?id=')) return json(mtData);
+    if(path==='/rqsvc/payments/5') {fx.remoteReads++;return fx.deny?json({error:'forbidden'},403):json(payment);}
+    if(path.startsWith('/rqsvc/meetings?id=')) {fx.remoteReads++;return fx.deny?json({error:'forbidden'},403):json(mtData);}
     if(path.startsWith('/rqsvc/meetings?')) return json({meetings:[],canCreate:false});
     return json({});
 };
@@ -266,9 +272,87 @@ def messenger_pass(browser, width, key=None, baseline=None):
         page.close()
         assert not errors,errors
 
+def live_check(browser,key,width):
+    page=browser.new_page(viewport={'width':width,'height':760});errors=[]
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body='<!doctype html><main></main>'))
+    try:
+        page.goto('https://crm-fixture.test/admin/'+ROUTES[key])
+        page.add_script_tag(content="(async (mode) => {"+SHELL+source(key)+"\n})('writer');")
+        chat=page.locator('.crm-card-chat')
+        if width<851: page.locator('.tk-card-switch button').last.click()
+        chat.wait_for()
+        thread=chat.locator('[data-cc-thread]')
+        thread.get_by_text('Мой текст',exact=True).wait_for()
+        composer=chat.locator('textarea')
+        composer.fill('Несохраненный черновик')
+        # Simulate another participant's already-authorized server write, not a local send.
+        page.evaluate("fx.remote('Сообщение другого сотрудника')")
+        thread.get_by_text('Сообщение другого сотрудника').wait_for(timeout=6500)
+        assert composer.input_value()=='Несохраненный черновик'
+        assert page.evaluate('fx.sent.length')==0
+        # Identical snapshots must not replace the message DOM or redownload images.
+        page.evaluate("window.originalChatRow=document.querySelector('[data-cc-thread] .cc-row')")
+        page.wait_for_timeout(3400)
+        assert page.evaluate("window.originalChatRow===document.querySelector('[data-cc-thread] .cc-row')")
+        page.evaluate('fx.deny=true')
+        page.get_by_text('Переписка недоступна для текущего пользователя').wait_for(timeout=6500)
+        reads=page.evaluate('fx.remoteReads');page.wait_for_timeout(3400)
+        assert page.evaluate('fx.remoteReads')==reads
+        assert not errors,errors
+    finally:
+        page.close()
+
+def live_contract(browser):
+    page=browser.new_page(viewport={'width':1120,'height':760});errors=[]
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/html',body='<!doctype html><main></main>'))
+    try:
+        page.goto('https://crm-fixture.test/admin/b5znz7yxpy3')
+        profile=(ROOT/'src/_crm-profile.js').read_text()
+        helper=profile[profile.index('  window.crmThreadLive = function'):profile.index('  // Common card thread.')]
+        actual=(ROOT/'src/contract-modals.js').read_text()
+        read_render=actual[actual.index('async function loadChatMessages('):actual.index('function presenceLabelCM(')]
+        init=actual[actual.index('async function initChat('):actual.index('async function loadAllUsers(')]
+        page.add_script_tag(content=r"""
+window.localStorage.setItem('NOCOBASE_TOKEN','test-session');
+const api={auth:{role:'test-role'}};
+const fx=window.fx={reads:0,params:null,deny:false,rows:Array.from({length:200},(_,i)=>({id:i+1,message:'Fixture '+(i+1),author_id:1,author:{nickname:'Тест'}}))};
+const ctx={api:{request:async q=>{fx.reads++;fx.params=q.params;
+ if(fx.deny)throw Object.assign(Error('forbidden'),{status:403});
+ const rows=fx.rows.slice().sort((a,b)=>q.params.sort[0].startsWith('-')?b.id-a.id:a.id-b.id);
+ return {data:{data:rows.slice(0,q.params.pageSize)}};}}};
+const crmCanRequest=async(resource,action)=>action==='list';
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const avatarColor=()=> '#aaa',initials=()=> 'Т',linkifyText=esc,fmtDateTime=()=> '00:00',isImageMime=()=>false;
+const canManageContractLifecycle=()=>false,cmHydrateChatImages=()=>{},cmWireChatFileOpen=()=>{};
+document.querySelector('main').innerHTML='<div id="cm-chat-col"><div id="cm-chat-messages" style="height:300px;overflow:auto"></div><div id="cm-chat-input-area"></div></div>';
+"""+helper+read_render+init+r"""
+initChat(5,document.querySelector('main'),{id:2},false,'TEST',{},'active');
+""")
+        page.get_by_text('Fixture 200',exact=True).wait_for(timeout=5000)
+        page.evaluate("fx.rows.push({id:201,message:'Fresh contract message',author_id:1,author:{nickname:'Тест'}})")
+        page.get_by_text('Fresh contract message',exact=True).wait_for(timeout=6500)
+        assert page.evaluate('fx.params.filter.owner_contract_id===5 && fx.params.filter.source==="active"')
+        assert page.get_by_text('Fixture 1',exact=True).count()==0
+        # Closing/navigating cannot trigger another scoped read.
+        page.evaluate("document.getElementById('cm-chat-col').remove()")
+        reads=page.evaluate('fx.reads');page.wait_for_timeout(3400)
+        assert page.evaluate('fx.reads')==reads
+        assert not errors,errors
+    finally:
+        if errors: print('contract fixture errors',errors)
+        page.close()
+
 if __name__=='__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'),headless=True)
+        if os.environ.get('CRM_EMBEDDED_LIVE_ONLY'):
+            for key in ROUTES:
+                live_check(browser,key,320 if key in ['requests','meetings'] else 1120);print('LIVE PASS',key)
+            live_contract(browser);print('LIVE PASS contracts')
+            browser.close()
+            raise SystemExit(0)
         for key in ROUTES:
             for width in (320,1120):
                 for mode in ('writer','reader','empty'):

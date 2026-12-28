@@ -9,6 +9,8 @@
 """
 import glob, json, os, py_compile, re, subprocess, sys, tempfile
 
+from ci_privacy_support import privacy_diagnostic, tracked_paths
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 errors = []
@@ -80,7 +82,13 @@ if os.path.exists('deploy/services.json'):
                     if r.returncode: err(path + ': синтаксическая ошибка в <script>\n' + r.stderr.strip()[:300])
 
 # ---- 3. личные данные и секреты ----
-tracked = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout.split()
+r = subprocess.run([sys.executable, 'tests/ci_privacy_support_test.py'], capture_output=True, text=True)
+if r.returncode: err('Тесты безопасного инвентаря и приватных диагностик не пройдены')
+try:
+    tracked = tracked_paths()
+except (OSError, subprocess.CalledProcessError):
+    err('Не удалось получить список файлов Git; проверка приватности не выполнена')
+    tracked = []
 FORBIDDEN_FILES = re.compile(r'(^|/)(\.env|.*\.pem|.*\.key|id_(rsa|ed25519).*|.*\.dump|.*\.pfx|.*\.kdbx)$')
 PRIVATE_IP = re.compile(r'\b(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b')
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}')
@@ -95,7 +103,11 @@ SECRET = [
     (re.compile(r'\b[0-9a-f]{40,}\b'), 'длинная hex-строка (ключ/хэш?)'),
 ]
 deny = os.environ.get('CI_DENYLIST_REGEX', '').strip()
-denyre = re.compile(deny, re.I) if deny else None
+try:
+    denyre = re.compile(deny, re.I) if deny else None
+except re.error:
+    err('Приватный шаблон CI_DENYLIST_REGEX невалиден; проверка не выполнена')
+    denyre = None
 for f in tracked:
     if FORBIDDEN_FILES.search(f): err('%s: такой файл не должен лежать в репозитории' % f)
     if not os.path.isfile(f) or os.path.getsize(f) > 3_000_000: continue
@@ -105,12 +117,12 @@ for f in tracked:
     for i, line in enumerate(text.splitlines(), 1):
         if f.endswith(('ci_checks.py', 'ci.yml')): continue     # сами шаблоны проверок
         m = PRIVATE_IP.search(line)
-        if m: err('%s:%d: внутренний IP %s' % (f, i, m.group(0)))
+        if m: err(privacy_diagnostic(f, i, 'обнаружен внутренний IP'))
         for em in EMAIL.finditer(line):
-            if not EMAIL_OK.search(em.group(0)): err('%s:%d: e-mail %s' % (f, i, em.group(0)))
+            if not EMAIL_OK.search(em.group(0)): err(privacy_diagnostic(f, i, 'обнаружен e-mail вне белого списка'))
         for rx, what in SECRET:
-            if rx.search(line): err('%s:%d: похоже на %s' % (f, i, what))
-        if denyre and denyre.search(line): err('%s:%d: совпало с приватным списком слов CI_DENYLIST_REGEX' % (f, i))
+            if rx.search(line): err(privacy_diagnostic(f, i, 'похоже на ' + what))
+        if denyre and denyre.search(line): err(privacy_diagnostic(f, i, 'совпадение с приватным списком CI_DENYLIST_REGEX'))
 
 if errors:
     print('ПРОВЕРКИ НЕ ПРОЙДЕНЫ (%d):' % len(errors))

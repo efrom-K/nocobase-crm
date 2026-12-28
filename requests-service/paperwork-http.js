@@ -1,15 +1,21 @@
 'use strict';
 const P=require('./paperwork'), { MAX_FILE }=require('./payments');
-module.exports=function handler({nbUrl,globalGrant,store,send,readJson,limit,fetchImpl=fetch}){
+module.exports=function handler({nbUrl,store,send,readJson,limit,fetchImpl=fetch,report=()=>{}}){
  return async function(req,res,path,{user,token,origin}){
   const m=path.match(/^\/paperwork\/(journal|outgoing)(?:\/(options|parties|contracts|\d+)(?:\/(scan|delete))?)?$/);
   if(!m)P.fail(404,'Неизвестный адрес');
   const [,kind,action,op]=m,role=req.headers['x-role'],params=new URL(req.url,'http://local').searchParams;
   const get=async path=>{
    const r=await fetchImpl(nbUrl+'/api/'+path,{headers:{Authorization:'Bearer '+token,'X-Role':role,'X-Authenticator':'basic'},signal:AbortSignal.timeout(7000)});
-   if(!r.ok)P.fail([401,403,404].includes(r.status)?r.status:503,'Справочник CRM недоступен');return r.json();
+   if(r.status===204&&path.startsWith('desktopRoutes:getAccessible'))return {data:null};
+   if(!r.ok){
+    const status=[401,403,404].includes(r.status)?r.status:503;
+    const stage=path.startsWith('desktopRoutes:')?'native-routes':path.startsWith('contract_objects:list')?'native-objects':path==='roles:check'?'native-role-acl':null;
+    if(stage)report(stage,r.status);
+    P.fail(status,stage==='native-routes'?'Не удалось проверить доступ к вкладке':stage==='native-objects'?'Справочник объектов недоступен для текущей роли':stage==='native-role-acl'?'Не удалось проверить права текущей роли':'Справочник CRM недоступен');
+   }return r.json();
   };
-  const a=await P.access({user,role,kind,get,globalGrant});
+  const a=await P.access({user,role,kind,get,report});
   const reply=obj=>send(res,200,obj,origin);
   if(req.method==='GET'){
    if(action==='options')return reply({userId:a.userId,objects:[...a.objects].map(([id,name])=>({id,name})),global:a.global,write:a.write,remove:a.remove});

@@ -68,6 +68,8 @@ jobs:
           python3 tests/counterparty_import_test.py
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
+      - name: Records office SQLite backup and restore (isolated WAL)
+        run: node --test tests/paperwork_backup.test.js
       - name: Records office (synthetic forms, scopes and migration)
         run: |
           node --test tests/paperwork.test.js

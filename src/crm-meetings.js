@@ -6,7 +6,6 @@
 // @include src/_crm-settings-ui.js
 // @include src/_crm-calls.js
 // @include src/_crm-meeting-call.js
-// @include src/_crm-meeting-transcript.js
 // @include src/_crm-bell.js
 // @include src/_crm-profile.js
 // @include src/_crm-mobile.js
@@ -132,10 +131,7 @@ ctx.render(`<section class="cal" id="crm-meetings"><div class="cal-head"><h2 cla
 
 const mt = (ctx.element && ctx.element.querySelector('#crm-meetings')) || document.getElementById('crm-meetings');
 const mtDialog = mt.querySelector('dialog');
-mtDialog?.addEventListener?.('close', () => {
-  const panel = mtDialog.querySelector('[data-meeting-transcript]');
-  if (panel) { panel.querySelectorAll('textarea').forEach(field => { field.value = ''; }); panel.remove(); }
-});
+
 const mtModal = mt.querySelector('.mt-modal');
 function mtTag(label, tone = '') {
   return label ? '<span class="mt-tag" data-tone="' + mtEsc(tone) + '">' + mtEsc(label) + '</span>' : '';
@@ -408,7 +404,6 @@ function mtCard(data) {
       + '<fieldset class="full"><legend>Присутствовали</legend>' + mtChecklist(people, 'present', true) + '</fieldset>'
       + '<div class="tk-actions full"><button class="tk-btn pri">' + (meeting.status === 'done' ? 'Обновить протокол' : 'Отметить проведённым') + '</button></div></form>';
   }
-  if (canProtocol && canWrite && meeting.status !== 'cancelled') content += mtTranscriptPanelHtml();
   if (canTask) {
     const present = people.filter(person => person.present);
     if (meeting.status === 'done' && present.length) {
@@ -441,7 +436,6 @@ function mtCard(data) {
   content += '</section></div><section class="tk-tl"></section></div>';
   mtShow(meeting.title, content, status);
   mtBindMeetingCall(mtModal,data);
-  mtBindTranscriptPanel(mtModal);
   const members = [{id:meeting.organizer, name:meeting.organizer_name}, ...people.filter(p => Number(p.user_id) !== Number(meeting.organizer)).map(p => ({id:p.user_id, name:p.name}))];
   const me = window.__crmProf?.me;
   const threadRoot = mtModal.querySelector('.tk-tl');

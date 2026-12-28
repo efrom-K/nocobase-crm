@@ -92,7 +92,9 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_aho_special_browser.py
       - name: Director ordinary operating ACL (isolated temporary tables)
-        run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+        run: |
+          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_task_create_acl.sql
         env:
           PGHOST: localhost
           PGUSER: postgres
@@ -145,6 +147,7 @@ jobs:
         run: |
           node --test tests/crm_meetings.test.js tests/calendar_sources.test.js
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meetings_self_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/task_series_browser.py
       - name: Contract document closing
         run: |
           python3 tests/contract_closing_test.py

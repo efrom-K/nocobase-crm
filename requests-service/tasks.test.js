@@ -224,3 +224,15 @@ test('directory-only read mode does not remove independent native task rights', 
     async (_method, _path, values) => [{id:9,...values}]);
   assert.equal(result.status,'in_work');
 });
+
+test('director task creation history notifies actual recipients through service without arbitrary notice grants', async () => {
+  const {run,writes}=setup('new');
+  const input={kind:'create',text:'Task created',notifyCreated:true};
+  await assert.rejects(run(3,'event',input,{isDirector:true}),{status:403});
+  await assert.rejects(run(2,'event',input,{readOnly:true}),{status:403});
+  assert.equal(writes.length,0);
+  await run(2,'event',input,{isDirector:true});
+  assert.equal(writes[0].path,'crm_task_events:create');
+  assert.equal(writes[0].data.author_id,2);
+  assert.deepEqual(writes.slice(1).map(w=>[w.path,w.data.user_id,w.data.url]),[3,4,5].map(id=>['task_notifications:create',id,'/admin/tskpage01?open=task:8']));
+});

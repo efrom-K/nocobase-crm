@@ -85,6 +85,10 @@ function createTaskActions({nb, list, q, ApiError, seriesFile = '/app/knowledge/
       }
       const kind = comment ? 'comment' : input.kind;
       if (!comment && !['create', 'status', 'due', 'edit'].includes(kind)) throw new ApiError(400, 'Некорректное событие');
+      const notifyCreated = input.notifyCreated === true;
+      if (notifyCreated && (kind !== 'create' || user.readOnly || positiveId(task.author_id) !== actor || task.status !== 'new')) {
+        throw new ApiError(403, 'Уведомить о новой задаче может только её постановщик');
+      }
       const text = typeof input.text === 'string' ? input.text.trim() : '';
       const file = input.fileId == null ? null : positiveId(input.fileId);
       if ((!text && !file) || text.length > 16000 || (input.fileId != null && !file)) throw new ApiError(400, 'Некорректное сообщение');
@@ -94,6 +98,12 @@ function createTaskActions({nb, list, q, ApiError, seriesFile = '/app/knowledge/
       }
       await event(user, task, kind, text || 'Файл', file);
       if (comment) await notify(user, task, [...people, ...observers], user.name + ': ' + (text || 'приложил файл').slice(0, 300));
+      if (notifyCreated) {
+        const executor = positiveId(task.executor_id), controller = positiveId(task.controller_id);
+        await notify(user, task, [executor], 'Новая задача: ' + task.title);
+        if (controller !== executor) await notify(user, task, [controller], 'Вы проверяете: ' + task.title);
+        await notify(user, task, observers.filter(id => id !== executor && id !== controller), 'Вы наблюдаете: ' + task.title);
+      }
       return {};
     }
     if (positiveId(task.author_id) !== actor) throw new ApiError(403, 'Изменить участников может только постановщик');

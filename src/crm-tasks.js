@@ -291,7 +291,7 @@ tkStart();
 function tkRender() {
   const open = tk.data.tasks.filter(tkIsOpen).length;
   const tabs = [['list', 'Задачи', open], ['stats', 'Отчёты', '']];
-  tkRoot().innerHTML = '<div class="tk-head"><h2 class="tk-title">Задачи</h2>' + crmSettingsGear('Задачи') + '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button></div>'
+  tkRoot().innerHTML = '<div class="tk-head"><h2 class="tk-title">Задачи</h2>' + crmSettingsGear('Задачи') + (tk.me?.roles?.some(r => r.name === 'company_director_readonly') ? '' : '<button class="tk-new" data-act="new"><svg class=nb-plus viewBox=0,0,12,12 width=.75em height=.75em style=vertical-align:-.04em;margin-right:.4em;flex:none aria-hidden=true><path d=M6,1.5V10.5M1.5,6H10.5 stroke=currentColor stroke-width=1.8 stroke-linecap=round /></svg>Поставить задачу</button>') + '</div>'
     + '<div class="tk-sub">Поставьте задачу → исполнитель получит уведомление → отметит «Выполнена» → вы проверите и закроете.</div>'
     + '<div class="tk-tabs" role="group" aria-label="Разделы задач">' + tabs.map(function(t) { return '<button class="tk-tab' + (tk.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '" aria-pressed="' + (tk.tab === t[0]) + '">' + t[1] + (t[2] !== '' ? '<b>' + t[2] + '</b>' : '') + '</button>'; }).join('') + '</div>'
     + '<div data-tk-body></div>';
@@ -650,10 +650,8 @@ function tkOpenNew(preset) {
         const fileId = selectedFile ? await tkUpload(selectedFile) : null;
         const rec = tkRows(await ctx.api.resource('crm_tasks').create({ values: vals }))[0];
         if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
-        await tkEvent(rec.id, 'create', 'Поставил задачу' + (fileId ? ', приложил файл' : ''), fileId);
-        tkNotify(vals.executor_id, 'Новая задача №' + rec.id, (urg === 'asap' ? 'Горит! ' : urg === 'urgent' ? 'Срочно: ' : '') + title + (due ? ' (срок ' + tkDate(due) + ')' : ''), rec.id);
-        if (ctl !== vals.executor_id) tkNotify(ctl, 'Задача №' + rec.id, 'Вы проверяете: ' + title, rec.id);
-        vals.observers.filter(function(id) { return id !== ctl && id !== vals.executor_id; }).forEach(function(id) { tkNotify(id, 'Задача №' + rec.id, 'Вы наблюдаете: ' + title, rec.id); });
+        await tkParticipantAction({id:rec.id}, 'event', {kind:'create', text:'Поставил задачу' + (fileId ? ', приложил файл' : ''),
+          fileId:fileId || null, notifyCreated:true});
       }
       m.remove();
       tkToast(many ? 'Создано задач: ' + count.value : 'Задача поставлена: ' + ex.name);

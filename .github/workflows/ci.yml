@@ -91,6 +91,18 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/aho_skud_availability_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_aho_special_browser.py
+      - name: Global contract numbers (isolated PostgreSQL race, native middleware and browser)
+        run: |
+          createdb crm_registry_number_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/registry_number_guard.sql
+          sh tests/registry_number_race.sh
+          node --test tests/registry_number_plugin.test.cjs
+          CHROMIUM_BIN="$(command -v google-chrome)" CHROME_BIN="$(command -v google-chrome)" python3 tests/contract_number_duplicate_browser.py
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: crm_registry_number_fixture
       - name: Director ordinary operating ACL (isolated temporary tables)
         run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
         env:

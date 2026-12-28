@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 umask 022
 mkdir -p "$tmp/dist/client"
-for f in package.json server.js guard.js director-operations.js client.js; do install -m 0644 "$src/$f" "$tmp/$f"; done
+for f in package.json server.js guard.js director-operations.js registry-numbers.js client.js; do install -m 0644 "$src/$f" "$tmp/$f"; done
 cmp "$src/client.js" "$src/dist/client/index.js"
 install -m 0644 "$src/dist/client/index.js" "$tmp/dist/client/index.js"
 (cd "$tmp" && npm pack --ignore-scripts --silent --pack-destination "$out")

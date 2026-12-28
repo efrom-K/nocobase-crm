@@ -28,6 +28,8 @@ module.exports = class UserAccess extends Plugin {
       await next();
     }, { tag: 'crmUserAccess', after: 'auth', before: 'acl' });
 
+    require('./registry-numbers').install(this.app, readOnly);
+
     const target = ctx => {
       const id = Number(ctx.action.params.filterByTk);
       if (!Number.isSafeInteger(id) || id < 1) ctx.throw(400, 'Не указана учётка');

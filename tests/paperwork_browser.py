@@ -22,6 +22,12 @@ def run():
                 form.get_by_label('Номер договора').fill(number);form.get_by_label('ИНН',exact=True).fill('0000000000')
                 expect(form.get_by_label('Контрагент',exact=True)).to_have_value('Тестовая мастерская')
                 expect(form.get_by_label('Юридический адрес')).to_have_value('Тестовый адрес')
+                if width==380:
+                    # An unlisted INN must not silently retain details from the previous party.
+                    form.get_by_label('ИНН',exact=True).fill('1111111111')
+                    expect(form.get_by_text('Не нашли реквизиты. Заполните их вручную.')).to_be_visible()
+                    expect(form.get_by_label('Контрагент',exact=True)).to_have_value('')
+                    form.get_by_label('Контрагент',exact=True).fill('Введено вручную')
                 form.get_by_role('button',name='Сохранить').click()
                 row=page.get_by_role('row').filter(has_text=number);expect(row).to_be_visible()
                 assert not row.get_by_role('link').count()
@@ -52,6 +58,16 @@ def run():
                 page.goto(base+'/admin/b5znz7yxpy3?tab=outgoing&as=restricted')
                 expect(page.get_by_text('Синтетическое письмо').first).to_be_visible()
                 assert not page.get_by_role('button',name='Зарегистрировать письмо').count()
+                if width==380:
+                    page.goto(base+'/admin/b5znz7yxpy3?tab=outgoing&as=clerk')
+                    page.get_by_role('button',name='Зарегистрировать письмо').click()
+                    f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill('PERSON')
+                    f.get_by_label('Организация / адресат').fill('Условный адресат')
+                    f.get_by_label('Содержание').fill('Письмо физическому лицу без договора')
+                    f.locator('input[type=file]').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})
+                    f.get_by_role('button',name='Сохранить').click()
+                    person=page.get_by_role('row').filter(has_text='PERSON');expect(person).to_be_visible()
+                    assert not person.get_by_role('link').count()
                 assert not errors,errors
                 page.close()
             browser.close()

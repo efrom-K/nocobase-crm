@@ -177,7 +177,7 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   const url=id=>'/admin/meetpage01?meeting='+id;
   const drain=async()=>{await store.deliver();const items=sent.splice(0);await store.deliver();assert.equal(sent.length,0);return items;};
   let notices=await drain();
-  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[id,id+1,id+2].flatMap(mid=>[1,2,3].map(person=>[person,url(mid)])));
+  assert.deepEqual(notices.map(n=>[n.user_id,n.url,n.title]),[1,2,3].map(person=>[person,url(id),'Новая серия совещаний']));
   await assert.rejects(store.action(outsider,{action:'response',id,response:'yes'}),{status:404});
   await store.action(employee,{action:'response',id,response:'no'});
   await store.action(employee,{action:'response',id,response:'no'});
@@ -317,4 +317,17 @@ test('reminder migration, Moscow slots, after-threshold creation, cancellation a
   now=Date.parse('2039-03-02T09:00:00+03:00');assert.deepEqual((await drain()).map(x=>[x.user_id,x.url]),[[2,url(c)],[1,url(c)]]);
   now=Date.parse('2039-03-02T14:00:00+03:00');assert.equal((await drain()).length,0);
   assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');db.close();
+});
+
+
+test('series sends one invitation per member but future reminder for every occurrence', async t=>{
+  const sent=[];let now=Date.parse('2039-03-01T08:00:00+03:00');t.mock.method(Date,'now',()=>now);
+  const store=createMeetings({file:':memory:',ApiError:class extends Error{constructor(status,m){super(m);this.status=status;}},q:JSON.stringify,list:async()=>[{id:2,nickname:'Synthetic participant'}],nb:async(_,p,b)=>{if(p==='task_notifications:create')sent.push(b);}});
+  const organizer={id:1,isDirector:true,name:'Synthetic organizer'};
+  const {id}=await store.action(organizer,{action:'create',title:'Fixture series',people:[2],day:'2039-03-01',start:'10:00',end:'11:00',repeat:'daily',months:3});
+  await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.title]),[[2,'Новая серия совещаний'],[1,'Новая серия совещаний']]);
+  for(let offset=0;offset<3;offset++) {
+    now=Date.parse('2039-03-01T09:00:00+03:00')+offset*86400000;
+    await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.url,n.title]),[2,1].map(uid=>[uid,'/admin/meetpage01?meeting='+(id+offset),'Совещание через час']));
+  }
 });

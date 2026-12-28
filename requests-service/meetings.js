@@ -196,7 +196,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
         for (const person of users) add.run(meeting.id, id(person.id), person.nickname || person.username || '#' + person.id);
         const scheduled = {...meeting,title,day:occurrence,start};
         const recipients = [...ids,Number(user.id)];
-        enqueue(scheduled, recipients, count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title+' · '+occurrence+' '+start+' МСК');
+        if (offset === 0) enqueue(scheduled, recipients, count > 1 ? 'Новая серия совещаний' : 'Новое совещание', title+' · '+occurrence+' '+start+' МСК');
         reminders(scheduled,recipients);
       }
       return {id: first};

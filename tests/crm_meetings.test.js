@@ -214,7 +214,7 @@ test('responsible person, personal minutes and narrow read-only task permissions
   const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,list:async()=>people,nb:async()=>{}});
   const owner={id:1,name:'Organizer',isDirector:true}, recorder={id:2,name:'Recorder',readOnly:true}, attendee={id:3,name:'Attendee',crmReadOnly:true}, other={id:4,name:'Other'}, outsider={id:5,name:'Outsider'}, admin={id:9,name:'Admin',isAdmin:true,readOnly:true};
   const data={action:'create',title:'Synthetic scope',day:'2039-01-01',start:'10:00',end:'11:00',people:[2,3,4]};
-  await assert.rejects(store.action(owner,data),{status:400});
+  await assert.rejects(store.action(owner,{...data,protocolOwner:null}),{status:400});
   await assert.rejects(store.action(owner,{...data,protocolOwner:5}),{status:400});
   const {id}=await store.action(owner,{...data,protocolOwner:2});
   const d=await store.read(recorder,new URLSearchParams({id}));
@@ -242,4 +242,29 @@ test('responsible person, personal minutes and narrow read-only task permissions
   await assert.rejects(store.action(recorder,{action:'protocol',id,present:[2]}),{status:403});
   assert.equal((await store.read(attendee,new URLSearchParams({id}))).canProtocol,true);
   await assert.rejects(store.action(admin,{action:'protocol',id,present:[]}),{status:403});
+});
+
+test('legacy mobile create omits owner; only omission assigns authenticated organizer in every occurrence', async () => {
+  class ApiError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const store=createMeetings({file:':memory:',ApiError,q:JSON.stringify,
+    list:async()=>[{id:2,nickname:'Participant'}],nb:async()=>{}});
+  const organizer={id:1,name:'Organizer',isDirector:true}, guest={id:2,name:'Participant'};
+  const data={action:'create',title:'Mobile legacy',day:'2039-03-01',start:'10:00',end:'11:00',people:[2],repeat:'daily',months:2};
+  for (const invalid of [null,undefined,'',0,-1,false,true,[],[1],{},' ',1.5,999]) {
+    await assert.rejects(store.action(organizer,{...data,protocolOwner:invalid}),{status:400});
+  }
+  const created=await store.action(organizer,data);
+  const meetings=(await store.read(organizer,new URLSearchParams({from:'2039-03-01',to:'2039-03-02'}))).meetings;
+  assert.equal(meetings.length,2);
+  assert.equal(meetings[0].id,created.id);
+  for (const {id} of meetings) {
+    const detail=await store.read(organizer,new URLSearchParams({id}));
+    assert.equal(detail.meeting.protocol_owner,1);
+    assert.equal(detail.protocolOwnerName,'Organizer');
+    assert.equal(detail.canProtocol,true);
+    assert.equal(detail.protocolAudit[0].new_owner,1);
+    assert.equal((await store.read(guest,new URLSearchParams({id}))).canProtocol,false);
+    await assert.rejects(store.action(organizer,{action:'protocolOwner',id}),{status:400});
+    await assert.rejects(store.action(organizer,{action:'protocolOwner',id,protocolOwner:true}),{status:400});
+  }
 });

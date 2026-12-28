@@ -132,6 +132,10 @@ ctx.render(`<section class="cal" id="crm-meetings"><div class="cal-head"><h2 cla
 
 const mt = (ctx.element && ctx.element.querySelector('#crm-meetings')) || document.getElementById('crm-meetings');
 const mtDialog = mt.querySelector('dialog');
+mtDialog?.addEventListener?.('close', () => {
+  const panel = mtDialog.querySelector('[data-meeting-transcript]');
+  if (panel) { panel.querySelectorAll('textarea').forEach(field => { field.value = ''; }); panel.remove(); }
+});
 const mtModal = mt.querySelector('.mt-modal');
 function mtTag(label, tone = '') {
   return label ? '<span class="mt-tag" data-tone="' + mtEsc(tone) + '">' + mtEsc(label) + '</span>' : '';

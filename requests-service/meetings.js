@@ -75,6 +75,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
   const query = sql => db.prepare(sql);
   const fail = (status, message) => { throw new ApiError(status, message); };
   const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+  const ownerId = value => (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) ? id(value) : 0;
   const canCreate = user => (user.isDirector || user.isAdmin) && !user.readOnly && !user.crmReadOnly;
   const canWrite = user => !user.readOnly && !user.crmReadOnly;
   const canManage = (user, meeting) => !!(canCreate(user) && (user.isAdmin || Number(user.id) === meeting.organizer));
@@ -141,7 +142,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
       fail(400, 'Выберите от одного до 50 участников');
     }
     const ids = [...new Set(input.people.map(id))];
-    const owner = id(input.protocolOwner);
+    // Pre-existing mobile clients do not include protocolOwner. Only omission
+    // uses the authenticated organizer, never explicit empty/invalid values.
+    const owner = Object.hasOwn(input, 'protocolOwner') ? ownerId(input.protocolOwner) : Number(user.id);
     if (!owner || (owner !== Number(user.id) && !ids.includes(owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');
     const users = await list('users', '&fields=id,nickname,username&filter=' + q({id: {$in: ids}}));
     if (!Array.isArray(users) || users.length !== ids.length) fail(400, 'Один из участников недоступен');
@@ -222,7 +225,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
           }
         });
       } else if (input.action === 'protocolOwner') {
-        const owner = id(input.protocolOwner);
+        const owner = ownerId(input.protocolOwner);
         if (!owner || (owner !== meeting.organizer && !roster.some(person => person.user_id === owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');
         transaction(() => {
           if (owner === meeting.protocol_owner) return;

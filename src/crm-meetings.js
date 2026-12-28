@@ -15,7 +15,6 @@ const mtState = {month: mtToday.slice(0, 7), day: mtToday, meetings: [], request
 const mtMeetingColor = '#4755a3';
 const mtDateFormat = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'});
 const mtStatuses = {planned: 'Запланировано', done: 'Проведено', cancelled: 'Отменено'};
-const mtResponses = {pending: 'Ожидается ответ', yes: 'Приду', maybe: 'Под вопросом', no: 'Не приду'};
 function mtEsc(value) {
   return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -155,7 +154,6 @@ function mtInstallStyles() {
 #crm-meetings [data-card] .mt-call-card .tk-actions{grid-column:2;grid-row:1/3;margin:0}
 #crm-meetings [data-card] .mt-call-card [role=status]:empty{display:none}
 #crm-meetings [data-card] .mt-call-card [role=status]{grid-column:1/-1}
-#crm-meetings [data-card] .mt-response[aria-pressed=true]{border-color:#1c2d58;background:#e8edf7;color:#1c2d58;font-weight:600}
 #crm-meetings [data-card] .mt-participant-list{max-height:144px;overflow:auto;overscroll-behavior:contain}
 
 @media(max-width:850px){
@@ -186,7 +184,7 @@ function mtInstallStyles() {
 }
 mtInstallStyles();
 ctx.render(`<section class="cal" id="crm-meetings"><div class="cal-head"><h2 class="cal-title">Совещания</h2>
-<div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button></div></div>
+<div class="cal-seg" aria-label="Раздел"><button type="button" data-tab="calendar">Календарь</button><button type="button" data-tab="stats">Статистика</button><button type="button" data-tab="archive">Отменённые</button></div></div>
 <div class="cal-tools"><div class="cal-seg" data-calendar-views aria-label="Вид календаря"><button type="button" data-view="agenda">Ближайшие</button><button type="button" data-view="month">Месяц</button></div>
 <div class="mt-actions"><button type="button" class="cal-chip cal-refresh" data-refresh>Обновить</button>
 <button type="button" class="cal-chip on" data-create hidden>Назначить</button></div></div>
@@ -207,7 +205,7 @@ function mtEvent(meeting) {
     + '" style="--c:' + mtMeetingColor + '"><span class="mt-time">' + mtEsc(meeting.start + '–' + meeting.end + ' МСК')
     + '</span><span class="cal-copy"><span class="cal-t">' + mtEsc(meeting.title)
     + '</span><span class="mt-tags">' + mtTag(mtStatuses[meeting.status], meeting.status)
-    + mtTag(mtResponses[meeting.response], meeting.response) + (meeting.series ? mtTag('Серия') : '') + '</span></span></button>';
+    + (meeting.series ? mtTag('Серия') : '') + '</span></span></button>';
 }
 function mtDay(day, entries, month) {
   return '<section class="cal-day' + (month ? ' cal-month-day' : '') + '"><h3 class="cal-day-h"><time datetime="' + day + '">'
@@ -231,9 +229,6 @@ function mtStatsRender(stats) {
     ['Отменено', stats.cancelled, period]
   ];
   const weeks = stats.weeks || [];
-  const responses = stats.responses || {};
-  const answers = [['Приду', responses.yes], ['Под вопросом', responses.maybe],
-    ['Не приду', responses.no], ['Ожидается', responses.pending]];
   const rows = [
     ['Всего', w => w.total], ['Запланировано', w => w.total - w.done - w.cancelled],
     ['Проведено', w => w.done], ['Отменено', w => w.cancelled]
@@ -242,8 +237,6 @@ function mtStatsRender(stats) {
   const date = day => day.slice(8, 10) + '.' + day.slice(5, 7);
   const card = (title, hint, content) => '<section class="st-card"><div class="st-ch"><h3 class="st-ct">' + title
     + '</h3><span class="st-hint">' + hint + '</span></div>' + content + '</section>';
-  const answerTable = '<div class="st-scroll" tabindex="0" role="region" aria-label="Ответы участников"><table class="st-t"><thead><tr>' + answers.map(([label]) => '<th class="n" scope="col">' + label + '</th>').join('')
-    + '</tr></thead><tbody><tr>' + answers.map(([, value]) => cell(value)).join('') + '</tr></tbody></table></div>';
   const weekTable = weeks.length ? '<div class="st-scroll" tabindex="0" role="region" aria-label="Сводка по неделям"><table class="st-t st-wk"><thead><tr><th scope="col">Неделя с</th>'
     + weeks.map(w => '<th class="n" scope="col">' + mtEsc(date(w.from)) + '</th>').join('') + '</tr></thead><tbody>'
     + rows.map(([label, count]) => '<tr><th scope="row">' + label + '</th>' + weeks.map(w => cell(count(w))).join('') + '</tr>').join('')
@@ -253,7 +246,6 @@ function mtStatsRender(stats) {
       + '" data-period="' + days + '" aria-pressed="' + (mtState.statsDays === days) + '">' + label + '</button>').join('') + '</div><button type="button" class="tk-btn" data-mt-pdf>Скачать PDF</button></div>'
     + '<div class="st-tiles">' + tiles.map(([label, value, note]) => '<div class="st-tile"><div class="st-tl">' + label
       + '</div><div class="st-tv">' + Number(value || 0) + '</div><div class="st-tn">' + note + '</div></div>').join('') + '</div>'
-    + card('Ответы участников', period, answerTable)
     + card('Неделя за неделей', 'Последние 8 недель в пределах выбранного периода', weekTable) + '</div>';
 }
 function mtRender() {
@@ -293,7 +285,16 @@ function mtRender() {
     return;
   }
   const byDate = {};
-  for (const meeting of mtState.meetings) (byDate[meeting.day] ||= []).push(meeting);
+  for (const meeting of mtState.meetings) {
+    if ((meeting.status === 'cancelled') !== (mtState.tab === 'archive')) continue;
+    if (mtState.tab === 'archive' && !meeting.day.startsWith(mtState.month)) continue;
+    (byDate[meeting.day] ||= []).push(meeting);
+  }
+  if (mtState.tab === 'archive') {
+    const days=Object.entries(byDate);
+    content.innerHTML=crmCalendarMonthHeading(mtState.month,mtToday) + (days.length ? '<div class="cal-days">'+days.map(([day,entries])=>mtDay(day,entries,false)).join('')+'</div>' : mtNotice('В этом месяце отменённых совещаний нет'));
+    return;
+  }
   if (mtState.view === 'agenda') {
     const days = Object.entries(byDate).filter(([, entries]) => entries.some(meeting => meeting.status !== 'cancelled'));
     content.innerHTML = days.length ? '<div class="cal-days">' + days.map(([day, entries]) =>
@@ -318,8 +319,8 @@ async function mtLoad() {
       if (request !== mtState.request) return;
       mtState.stats = result.stats; mtState.loading = false; mtRender(); return;
     }
-    const from = mtState.view === 'agenda' ? mtToday : mtISO(mtDate(mtState.month, 0, -5));
-    const to = mtState.view === 'agenda' ? mtISO(mtDate(mtToday.slice(0, 7), 0, Number(mtToday.slice(8)) + 30))
+    const from = mtState.tab === 'calendar' && mtState.view === 'agenda' ? mtToday : mtISO(mtDate(mtState.month, 0, -5));
+    const to = mtState.tab === 'calendar' && mtState.view === 'agenda' ? mtISO(mtDate(mtToday.slice(0, 7), 0, Number(mtToday.slice(8)) + 30))
       : mtISO(mtDate(mtState.month, 1, 6));
     const result = await mtApi('from=' + from + '&to=' + to);
     if (request !== mtState.request) return;
@@ -452,7 +453,7 @@ function mtCard(data, legacyNoticeIds=[]) {
     + (meeting.agenda ? '<div class="mt-agenda"><div class="l">Повестка</div><div class="mt-text">' + mtEsc(meeting.agenda) + '</div></div>' : '') + '</section>'
     + '<section class="tk-card-section"><h3>Участники <small class="tk-hint">' + people.length + '</small></h3>'
     + (people.length ? '<ul class="mt-people mt-participant-list">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
-      + mtTag(person.present ? 'Присутствовал' : mtResponses[person.response], person.present ? 'done' : person.response) + '</li>').join('') + '</ul>'
+      + (person.present ? mtTag('Присутствовал','done') : '') + '</li>').join('') + '</ul>'
       : '<div class="tk-hint">Участники не добавлены</div>');
   const ownParticipant = people.find(person => Number(person.user_id) === Number(data.currentUserId));
   const onRoster = Boolean(ownParticipant);
@@ -461,9 +462,6 @@ function mtCard(data, legacyNoticeIds=[]) {
   }
   if (canManage && !onRoster && meeting.status === 'planned' && people.length < 50) {
     content += '<div class="tk-actions"><button type="button" class="tk-btn" data-join-self>Добавить себя</button></div>';
-  }
-  if (canWrite && onRoster && meeting.status === 'planned') {
-    content += '<div class="mt-controls"><div class="tk-hint">Ваш ответ</div><div class="tk-actions">' + ['yes', 'maybe', 'no'].map(key => '<button type="button" class="tk-btn mt-response" aria-pressed="' + String(ownParticipant.response === key) + '" data-response="' + key + '">' + mtResponses[key] + '</button>').join('') + '</div></div>';
   }
   content += '</section>' + mtMeetingCallHtml(data) + '<section class="tk-card-section"><h3>Главный протокол</h3>';
   content += '<div class="tk-hint">Ответственный: ' + mtEsc(data.protocolOwnerName || 'Не указан') + '</div>';
@@ -639,7 +637,6 @@ mt.addEventListener('click', event => {
     mtSave(button,{action:'addParticipant',id:mtState.card.meeting.id,person:Number(key.slice(1))});
   }
   if (button.hasAttribute('data-join-self')) mtSave(button, {action:'joinSelf', id:mtState.card.meeting.id});
-  if (button.dataset.response) mtSave(button, {action: 'response', id: mtState.card.meeting.id, response: button.dataset.response});
   if (button.dataset.cancel && window.confirm(button.dataset.cancel === 'series' ? 'Отменить эту и все следующие встречи серии?' : 'Отменить эту встречу?')) {
     mtSave(button, {action: 'cancel', id: mtState.card.meeting.id, series: button.dataset.cancel === 'series'});
   }

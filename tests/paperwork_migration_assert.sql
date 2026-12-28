@@ -15,3 +15,12 @@ BEGIN
  IF (SELECT count(*) FROM "desktopRoutesUiLayouts" WHERE "desktopRouteId" IN (11,12))<>4
  THEN RAISE EXCEPTION 'Original layout was changed';END IF;
 END $$;
+
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM "main_desktopRoutes_path")<>4 OR
+ EXISTS(SELECT FROM "desktopRoutes" n LEFT JOIN "main_desktopRoutes_path" t ON t."nodePk"=n.id
+ WHERE n."schemaUid" IN ('paperjrntab1','paperouttab1') AND
+ (t.path IS DISTINCT FROM '/11/'||n.id::text OR t."rootPk" IS DISTINCT FROM 11))
+ THEN RAISE EXCEPTION 'Missing or inconsistent new route materialized path'; END IF;
+END $$;

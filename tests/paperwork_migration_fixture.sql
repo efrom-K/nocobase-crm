@@ -15,3 +15,6 @@ INSERT INTO "dataSourcesRolesResourcesActions" SELECT id,'view',CASE WHEN id=22 
 
 CREATE TABLE "desktopRoutesUiLayouts" ("desktopRouteId" bigint,"uiLayoutUid" text,"createdAt" timestamptz NOT NULL DEFAULT now(),"updatedAt" timestamptz NOT NULL DEFAULT now(),PRIMARY KEY("desktopRouteId","uiLayoutUid"));
 INSERT INTO "desktopRoutesUiLayouts"("desktopRouteId","uiLayoutUid") VALUES (11,'admin'),(12,'admin'),(11,'page-only-layout'),(12,'tab-only-layout');
+
+CREATE TABLE "main_desktopRoutes_path" ("nodePk" bigint PRIMARY KEY,path varchar,"rootPk" bigint);
+INSERT INTO "main_desktopRoutes_path" VALUES (11,'/11',11),(12,'/11/12',11);

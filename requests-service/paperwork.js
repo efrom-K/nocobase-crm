@@ -79,7 +79,21 @@ async function access({user,role,kind,get,report=()=>{}}){
  };
  const global=globalRoles.has(role)&&['contract_objects',...Object.values(stages)].every(unrestricted);
  const write=writerRoles.has(role)&&!user.readOnly&&!user.crmReadOnly&&['draft_contracts','forming_contracts'].some(c=>permitted(c,'create')||permitted(c,'update'));
- return {userId:user.id,journalVisible:route.journalVisible,objects,global,write,remove:write&&permitted('forming_contracts','destroy'),get,
+ // Own companies are loaded under the same native user/role, not the service account.
+ // The object boundary is unchanged; issuer is a classification dimension, not a grant.
+ const entities=new Map();let entitiesReady=false;
+ if(kind==='outgoing'&&(permitted('crm_legal_entities','view')||permitted('crm_legal_entities','list'))){
+  try{
+   for(let p=1;p<=1000;p++){
+    const result=await get(qs('crm_legal_entities',{},['id','name'],p)),rows=result.data;
+    if(!Array.isArray(rows))throw Error('invalid directory');
+    for(const row of rows)if(id(row.id)&&typeof row.name==='string'&&row.name.trim())entities.set(id(row.id),row.name);
+    if(!rows.length||(result.meta?.totalPage!=null?p>=result.meta.totalPage:rows.length<100)){entitiesReady=true;break;}
+   }
+  }catch{report('native-legal-entities',503);}
+  if(!entitiesReady)entities.clear();
+ }
+ return {userId:user.id,journalVisible:route.journalVisible,objects,entities,entitiesReady,global,write,remove:write&&permitted('forming_contracts','destroy'),get,
   can:oid=>oid===null?global:objects.has(oid)};
 }
 function normParty(v){const dest={}; for(const key of fields)dest[key]=inp(v?.[key],key==='legal_address'?1024:300,key==='tenant_name');
@@ -98,18 +112,30 @@ function createStore(path){
  -- Keep the legacy constraint in place; migration is additive, not a row rewrite.
  CREATE UNIQUE INDEX IF NOT EXISTS journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal';
  CREATE INDEX IF NOT EXISTS paperwork_group ON paperwork(kind,object_id,day,id);`);
- const base='id,kind,object_id,day,number,party,summary,contract_stage,contract_id,scan_name,version';
+ // Upgrade an existing volume without rewriting or inferring any historic issuer.
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  if(!db.prepare('PRAGMA table_info(paperwork)').all().some(col=>col.name==='sender_entity_id'))
+   db.exec('ALTER TABLE paperwork ADD COLUMN sender_entity_id INTEGER');
+  db.exec("CREATE INDEX IF NOT EXISTS paperwork_sender ON paperwork(kind,sender_entity_id,day,id);COMMIT");
+ }catch(error){db.exec('ROLLBACK');db.close();throw error;}
+ const base='id,kind,object_id,sender_entity_id,day,number,party,summary,contract_stage,contract_id,scan_name,version';
  const expand=row=>({...row,party:JSON.parse(row.party)});
  function get(id0,kind,a){const row=db.prepare('SELECT '+base+' FROM paperwork WHERE id=? AND kind=?').get(id0,kind);if(!row||!a.can(row.object_id))fail(404,'Запись не найдена');return expand(row);}
  function browse(kind,a,params){
   const oid=params.get('object'),search=(params.get('q')||'').trim().slice(0,200),page=Math.max(1,Math.min(100000,Number(params.get('page'))||1)),size=[10,20,50,100].includes(+params.get('size'))?+params.get('size'):20;
   const objectKeys=[...a.objects.keys()],s=['kind=?','(object_id IN (SELECT value FROM json_each(?)) OR (object_id IS NULL AND ?))'],v=[kind,JSON.stringify(objectKeys),+a.global];
   if(oid){if(oid==='none')s.push('object_id IS NULL');else{s.push('object_id=?');v.push(id(oid));}}
+  const sender=params.get('sender'),entities=a.entities||new Map();
+  if(kind==='outgoing'&&sender){
+   if(sender==='none')s.push('sender_entity_id IS NULL');
+   else {const key=id(sender);if(!key||!entities.has(key))fail(403,'Юрлицо недоступно');s.push('sender_entity_id=?');v.push(key);}
+  }
   if(search){s.push("instr(search_text(number || ' ' || party || ' ' || summary), ?) > 0");v.push(identity(search));}
-  const keys={object:"COALESCE((SELECT value FROM json_each(?) WHERE key=CAST(object_id AS TEXT)), '') COLLATE NOCASE",day:'day',number:'number_key',party:"json_extract(party,'$.tenant_name') COLLATE NOCASE",inn:"json_extract(party,'$.inn')",summary:'summary'};
+  const keys={object:"COALESCE((SELECT value FROM json_each(?) WHERE key=CAST(object_id AS TEXT)), '') COLLATE NOCASE",sender:"COALESCE((SELECT value FROM json_each(?) WHERE key=CAST(sender_entity_id AS TEXT)), '') COLLATE NOCASE",day:'day',number:'number_key',party:"json_extract(party,'$.tenant_name') COLLATE NOCASE",inn:"json_extract(party,'$.inn')",summary:'summary'};
   const key=Object.hasOwn(keys,params.get('sort'))?params.get('sort'):'object',dir=params.get('dir')==='desc'?'DESC':'ASC',where=s.join(' AND ');
   const total=db.prepare('SELECT count(*) AS n FROM paperwork WHERE '+where).get(...v).n;
-  const rows=db.prepare('SELECT '+base+' FROM paperwork WHERE '+where+' ORDER BY '+keys[key]+' '+dir+',day DESC,id DESC LIMIT ? OFFSET ?').all(...v,...(key==='object'?[JSON.stringify(Object.fromEntries(a.objects))]:[]),size,(page-1)*size).map(expand);
+  const rows=db.prepare('SELECT '+base+' FROM paperwork WHERE '+where+' ORDER BY '+keys[key]+' '+dir+',day DESC,id DESC LIMIT ? OFFSET ?').all(...v,...(key==='object'?[JSON.stringify(Object.fromEntries(a.objects))]:key==='sender'?[JSON.stringify(Object.fromEntries(entities))]:[]),size,(page-1)*size).map(expand);
   return {rows,total,page,size};
  }
  db.function('search_text',{deterministic:true},s=>identity(String(s)));
@@ -123,14 +149,25 @@ function createStore(path){
   let file=null;if(input.scan)file=attachment(input.scan,0);
   if(kind==='outgoing'&&!prior&&!file)fail(400,'Приложите скан письма');
   if(kind==='journal'&&file)fail(400,'Скан относится только к исходящему письму');
+  let sender=null;
+  if(kind==='outgoing'){
+   // An older UI or an editor who cannot view the issuer keeps the existing value.
+   if(!Object.hasOwn(input,'sender_entity_id'))sender=prior?.sender_entity_id??null;
+   else if(input.sender_entity_id!=null&&input.sender_entity_id!==''){
+    if(typeof input.sender_entity_id!=='number'&&!(typeof input.sender_entity_id==='string'&&/^[1-9]\d*$/.test(input.sender_entity_id)))fail(400,'Проверьте юрлицо-отправитель');
+    sender=id(input.sender_entity_id);
+    if(!sender||!a.entities?.has(sender))fail(403,'Выберите доступное юрлицо-отправитель');
+   }
+  }else if(input.sender_entity_id!=null)fail(400,'Юрлицо-отправитель относится только к письму');
   const numberKey=kind==='journal'?journalNumberKey(number):identity(number);
-  const vals=[oid,date,number,numberKey,JSON.stringify(party),summary,input.contract?.stage??null,input.contract?.id??null,file?.name??null,file?.bytes??null,userId];
+  let storageKey=numberKey;
   function write(){
+   const vals=[oid,sender,date,number,storageKey,JSON.stringify(party),summary,input.contract?.stage??null,input.contract?.id??null,file?.name??null,file?.bytes??null,userId];
    if(prior){
-    const changed=db.prepare('UPDATE paperwork SET object_id=?,day=?,number=?,number_key=?,party=?,summary=?,contract_stage=?,contract_id=?,scan_name=COALESCE(?,scan_name),scan=COALESCE(?,scan),updated_by=?,version=version+1 WHERE id=? AND version=?').run(...vals,prior.id,input.version);
+    const changed=db.prepare('UPDATE paperwork SET object_id=?,sender_entity_id=?,day=?,number=?,number_key=?,party=?,summary=?,contract_stage=?,contract_id=?,scan_name=COALESCE(?,scan_name),scan=COALESCE(?,scan),updated_by=?,version=version+1 WHERE id=? AND version=?').run(...vals,prior.id,input.version);
     if(!changed.changes)fail(409,'Запись изменилась. Обновите таблицу');return prior.id;
    }
-   return Number(db.prepare('INSERT INTO paperwork(object_id,day,number,number_key,party,summary,contract_stage,contract_id,scan_name,scan,updated_by,created_by,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...vals,userId,kind).lastInsertRowid);
+   return Number(db.prepare('INSERT INTO paperwork(object_id,sender_entity_id,day,number,number_key,party,summary,contract_stage,contract_id,scan_name,scan,updated_by,created_by,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...vals,userId,kind).lastInsertRowid);
   }
   if(kind!=='journal')return write();
   // Serialize the global check and write across SQLite connections/processes. Compare the
@@ -146,7 +183,7 @@ function createStore(path){
    // Preserve the historical raw storage key when the actual normalized number is unchanged.
    // That permits editing canonically equivalent legacy rows without colliding with the old index.
    if(current && journalNumberKey(current.number)===numberKey)
-    vals[3]=db.prepare("SELECT number_key FROM paperwork WHERE id=? AND kind='journal'").get(current.id).number_key;
+    storageKey=db.prepare("SELECT number_key FROM paperwork WHERE id=? AND kind='journal'").get(current.id).number_key;
    const result=write();
    db.exec('COMMIT');return result;
   }catch(e){db.exec('ROLLBACK');if(String(e.message).includes('UNIQUE constraint'))fail(409,'Номер договора уже занят');throw e;}

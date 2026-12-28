@@ -90,6 +90,30 @@ test('private scan mandatory, format checked, edit keeps scan, read/delete use s
  db.del(key,'outgoing',all,2);assert.throws(()=>db.file(key,all),{status:404});
  }finally{db.close();}
 });
+test('issuer classification is additive, filters only authorized sender and preserves object scope and scan',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'paperwork-issuer-')),path=join(dir,'fixture.sqlite');
+ const issuers=new Map([[11,'ООО Тест-A'],[22,'ООО Тест-B']]),writer={...all,entities:issuers,entitiesReady:true};
+ let db=P.createStore(path);
+ try{
+  const legacy=db.save('outgoing',writer,{...letter,object_id:1},5);db.close();
+  // Simulate the pre-issuer schema on a synthetic disk file, without altering business data.
+  const raw=new DatabaseSync(path);raw.exec('DROP INDEX paperwork_sender;ALTER TABLE paperwork DROP COLUMN sender_entity_id');raw.close();
+  db=P.createStore(path);assert.equal(db.get(legacy,'outgoing',writer).sender_entity_id,null);
+  assert.deepEqual(db.file(legacy,writer).bytes,Buffer.from(letter.scan.data,'base64'));
+  const a=db.save('outgoing',writer,{...letter,object_id:1,sender_entity_id:11},5);
+  db.save('outgoing',writer,{...letter,object_id:2,sender_entity_id:22},5);
+  assert.equal(db.browse('outgoing',writer,new URLSearchParams({sender:'11',sort:'sender'})).total,1);
+  assert.equal(db.browse('outgoing',writer,new URLSearchParams({sender:'none'})).total,1);
+  const objectRestricted={...writer,can:oid=>oid===2,objects:new Map([[2,'Склад']]),global:false,entities:new Map([[22,'ООО Тест-B']])};
+  assert.equal(db.browse('outgoing',objectRestricted,new URLSearchParams({sender:'22'})).total,1);
+  assert.throws(()=>db.browse('outgoing',objectRestricted,new URLSearchParams({sender:'11'})),{status:403});
+  assert.throws(()=>db.save('outgoing',objectRestricted,{...letter,object_id:2,sender_entity_id:11},5),{status:403});
+  const noDirectory={...writer,entities:new Map()};
+  const prior=db.get(a,'outgoing',writer);
+  db.save('outgoing',noDirectory,{...letter,object_id:1,version:prior.version,scan:null},5,prior);
+  assert.equal(db.get(a,'outgoing',writer).sender_entity_id,11);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
 const fixtureMenu=['b5znz7yxpy3','n3u0ryxmh0a','paperjrntab1','paperouttab1'];
 const clerkAcl={resources:['contract_objects','forming_contracts','rental_contracts','completed_contracts','draft_contracts'],
  actions:{'contract_objects:view':{fields:['id','name']},
@@ -132,6 +156,28 @@ test('real document_clerk all-scope ACL permits journal and general letters, pre
  const strategy={resources:[],strategy:{actions:['view']}};
  assert.equal((await P.access({...req,get:nativeFixture({acl:strategy})})).global,true);
  await assert.rejects(P.access({...req,get:nativeFixture({acl:{actions:{}}})}),{status:403});
+});
+test('HTTP list redacts an issuer not readable by the current role, and does not leak rows from other objects',async()=>{
+ const db=P.createStore(':memory:'),writer={...all,entities:new Map([[11,'ООО скрытое'],[22,'ООО видимое']])};
+ try{
+  db.save('outgoing',writer,{...letter,object_id:1,sender_entity_id:22},5);
+  db.save('outgoing',writer,{...letter,object_id:2,sender_entity_id:11},5);
+  const acl={...clerkAcl,resources:[...clerkAcl.resources,'crm_legal_entities'],actions:{...clerkAcl.actions,'crm_legal_entities:view':{fields:['id','name'],filter:{}}}};
+  const get=nativeFixture({acl});
+  let response;
+  const handler=require('../requests-service/paperwork-http')({
+   nbUrl:'https://fixture.invalid',store:()=>db,send:(_res,status,value)=>{response={status,value};},
+   fetchImpl:async(url,params)=>{assert.equal(params.headers['X-Role'],'object_manager');assert.equal(params.headers.Authorization,'Bearer fixture');
+    const u=new URL(url),path=u.pathname.slice(5)+u.search;
+    if(path.startsWith('crm_legal_entities:list'))return Response.json({data:[{id:22,name:'ООО видимое'}]});
+    return Response.json(await get(path));}
+  });
+  const call=query=>handler({url:'/paperwork/outgoing'+query,headers:{'x-role':'object_manager'},method:'GET'},null,'/paperwork/outgoing',{user:actor,token:'fixture'});
+  await call('');assert.equal(response.status,200);assert.equal(response.value.total,1);
+  const row=response.value.rows[0];assert.equal(row.sender_hidden,true);
+  assert(!Object.hasOwn(row,'sender_entity_id'));assert(!JSON.stringify(row).includes('ООО скрытое'));
+  await assert.rejects(call('?sender=11'),{status:403});
+ }finally{db.close();}
 });
 test('native exact route fallback is authenticated; missing/denied/foreign-parent tabs remain inaccessible',async()=>{
  const req={kind:'journal',user:actor,role:'document_clerk',get:nativeFixture()};

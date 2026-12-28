@@ -18,7 +18,7 @@ module.exports=function handler({nbUrl,store,send,readJson,limit,fetchImpl=fetch
   const a=await P.access({user,role,kind,get,report});
   const reply=obj=>send(res,200,obj,origin);
   if(req.method==='GET'){
-   if(action==='options')return reply({userId:a.userId,objects:[...a.objects].map(([id,name])=>({id,name})),global:a.global,write:a.write,remove:a.remove});
+   if(action==='options')return reply({userId:a.userId,objects:[...a.objects].map(([id,name])=>({id,name})),global:a.global,write:a.write,remove:a.remove,entities:[...a.entities].map(([id,name])=>({id,name})),entitiesReady:a.entitiesReady});
    if(action==='parties'||action==='contracts'){
     const oid=P.id(params.get('object'));if(oid&&!a.can(oid))P.fail(403,'Объект недоступен');
     if(action==='parties'){
@@ -40,6 +40,13 @@ module.exports=function handler({nbUrl,store,send,readJson,limit,fetchImpl=fetch
      const ref=distinct.get(key);
      row.contract_label=ref?.contract_number||'';row.href=ref?P.route(row.contract_stage,row.contract_id):null;
      if(!ref){delete row.contract_stage;delete row.contract_id;}
+    }
+    if(kind==='outgoing')for(const row of page.rows){
+     const key=row.sender_entity_id;
+     if(key!=null){
+      if(a.entities.has(key))row.sender_label=a.entities.get(key);
+      else{delete row.sender_entity_id;row.sender_hidden=true;}
+     }else row.sender_label='Не указано';
     }
     return reply(page);
    }

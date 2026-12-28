@@ -6,7 +6,9 @@ from playwright.sync_api import sync_playwright, expect
 ROOT=Path(__file__).resolve().parents[1]
 def pick(page, form, label, value):
     form.get_by_role("combobox",name=label,exact=True).click()
-    page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text=value).first.click()
+    dropdown=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').last
+    dropdown.locator('.ant-select-item-option').filter(has_text=value).first.click()
+    expect(dropdown).not_to_be_visible()
 
 def style_signature(page):
     page.mouse.move(1,1)
@@ -78,9 +80,11 @@ def run():
                     assert not row.get_by_role('link').count()
                 page.get_by_role('link',name='Исходящая корреспонденция').click()
                 page.get_by_role('button',name='Зарегистрировать письмо').click()
-                f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill(str(width))
+                f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill(str(width));pick(page,f,'Юрлицо-отправитель','ООО Тестовый отправитель А')
                 f.get_by_role('combobox',name='Организация / адресат').fill('Тестовая')
-                page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text='Тестовая мастерская · 0000000000').first.click()
+                option=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text='Тестовая мастерская · 0000000000').first
+                expect(option).to_be_visible(timeout=12000);option.click()
+                expect(f.get_by_role('combobox',name='Организация / адресат')).to_have_value('Тестовая мастерская')
                 pick(page,f,'Договор (необязательно)','TEST-OLD');f.get_by_label('Содержание').fill('Синтетическое письмо')
                 f.get_by_role('button',name='Сохранить').click();expect(f).to_be_visible()
                 f.locator('input[type=file]').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})
@@ -89,6 +93,24 @@ def run():
                 row=page.get_by_role('row').filter(has_text=str(width));expect(row.get_by_role('link',name='TEST-OLD')).to_be_visible()
                 with page.expect_download() as downloaded: row.get_by_role('button',name='Скачать').click()
                 assert Path(downloaded.value.path()).read_bytes()==b'%PDF-test'
+                if width==1280:
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_have_count(0)
+                    page.get_by_role('button',name='Столбцы').click()
+                    page.get_by_role('checkbox',name='Объект',exact=True).check()
+                    page.get_by_role('button',name='Готово').click()
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_be_visible()
+                    page.reload();expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_be_visible()
+                    page.get_by_role('button',name='Столбцы').click()
+                    page.get_by_role('button',name='Сбросить').click()
+                    page.get_by_role('button',name='Готово').click()
+                    expect(page.get_by_role('columnheader',name='Объект',exact=True)).to_have_count(0)
+                    expect(page.get_by_text('Фильтр по юрлицам')).to_be_visible()
+                    assert page.get_by_role('button',name='Все объекты',exact=True).count()==0
+                    page.get_by_role('button',name='ООО Тестовый отправитель Б',exact=True).click()
+                    expect(page.get_by_text('Записей нет')).to_be_visible()
+                    page.get_by_role('button',name='ООО Тестовый отправитель А',exact=True).click();expect(row).to_be_visible()
+                    page.get_by_role('button',name='Все юрлица',exact=True).click();expect(row).to_be_visible()
+                assert page.get_by_role('button',name='Зарегистрировать письмо').evaluate("e => getComputedStyle(e).boxShadow")=='none'
                 snap(page,f'outgoing-{width}.png')
                 native=style_signature(page)
                 if width==1280:
@@ -104,7 +126,7 @@ def run():
                 if width==380:
                     page.goto(base+'/admin/b5znz7yxpy3?tab=outgoing&as=clerk')
                     page.get_by_role('button',name='Зарегистрировать письмо').click()
-                    f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill('PERSON')
+                    f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill('PERSON');pick(page,f,'Юрлицо-отправитель','ООО Тестовый отправитель Б')
                     f.get_by_role('combobox',name='Организация / адресат').fill('Условный адресат')
                     f.get_by_label('Содержание').fill('Письмо физическому лицу без договора')
                     f.locator('input[type=file]').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})

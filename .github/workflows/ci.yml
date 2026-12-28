@@ -85,6 +85,7 @@ jobs:
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f db/migrations/049_records_office_native_layouts.sql
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f db/migrations/049_records_office_native_layouts.sql
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_assert.sql
+          python3 tests/paperwork_block_update_test.py
         env:
           PGHOST: localhost
           PGUSER: postgres

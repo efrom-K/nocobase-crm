@@ -46,6 +46,8 @@
       "mobile-push.js",
       "routes.js",
       "payments.js",
+      "paperwork.js",
+      "paperwork-http.js",
       "tasks.js",
       "messenger.js",
       "meetings.js",

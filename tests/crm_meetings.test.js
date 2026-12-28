@@ -139,7 +139,7 @@ test('self-selection and self-enrolment use the authenticated actor and preserve
   const solo = (await create([1,1])).id;
   assert.deepEqual((await read(solo)).people.map(p=>p.user_id), [1]);
   await store.deliver();
-  assert.equal(notices.length,0);
+  assert.deepEqual(notices.map(n=>n.user_id),[1]);
   const mixed = (await create([1,3])).id;
   assert.deepEqual((await read(mixed)).people.map(p=>p.user_id),[1,3]);
   await assert.rejects(create([1,999]),{status:400});
@@ -177,7 +177,7 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   const url=id=>'/admin/meetpage01?meeting='+id;
   const drain=async()=>{await store.deliver();const items=sent.splice(0);await store.deliver();assert.equal(sent.length,0);return items;};
   let notices=await drain();
-  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[[2,url(id)],[3,url(id)]]);
+  assert.deepEqual(notices.map(n=>[n.user_id,n.url,n.title]),[1,2,3].map(person=>[person,url(id),'Новая серия совещаний']));
   await assert.rejects(store.action(outsider,{action:'response',id,response:'yes'}),{status:404});
   await store.action(employee,{action:'response',id,response:'no'});
   await store.action(employee,{action:'response',id,response:'no'});
@@ -189,8 +189,8 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   assert.match(notices[1].text,/Приду/);
   await store.action(employee,{action:'comment',id,body:'Discussion'});
   notices=await drain();assert.deepEqual(notices.map(n=>n.user_id),[1,3]);
-  now=Date.parse(start)-29*60000;
-  notices=await drain();assert.deepEqual(notices.map(n=>[n.user_id,n.title,n.url]),[[1,'Совещание через 29 мин.',url(id)],[3,'Совещание через 29 мин.',url(id)]]);
+  now=Date.parse(start)-60*60000;
+  notices=await drain();assert.deepEqual(notices.map(n=>[n.user_id,n.title,n.url]),[1,2,3].map(person=>[person,'Совещание через час',url(id)]));
   await store.action(owner,{action:'protocol',id,present:[1,3]});
   notices=await drain();assert.deepEqual(notices.map(n=>n.user_id),[2,3]);
   await store.action(owner,{action:'protocol',id,present:[1,3]});assert.equal((await drain()).length,0);
@@ -201,7 +201,7 @@ test('meeting notices follow recipients, replies, protocol and series cancellati
   await store.action(admin,{action:'joinSelf',id:seriesThree});
   await store.action(owner,{action:'cancel',id:seriesTwo,series:true});
   notices=await drain();
-  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[[2,url(seriesTwo)],[3,url(seriesTwo)],[4,url(seriesThree)]]);
+  assert.deepEqual(notices.map(n=>[n.user_id,n.url]),[[4,url(seriesThree)],[2,url(seriesTwo)],[3,url(seriesTwo)],[4,url(seriesThree)]]);
   now=Date.parse('2039-03-04T10:00:00+03:00');assert.equal((await drain()).length,0);
   const pastSoon=(await create({day:'2039-03-05'})).id;await drain();
   now=Date.parse('2039-03-05T10:01:00+03:00');assert.equal((await drain()).length,0);
@@ -282,4 +282,52 @@ test('add participant only to visible planned meeting, preserves responses and i
   const visible=await store.read(added,new URLSearchParams({id}));assert.equal(visible.people.filter(p=>p.user_id===3).length,1);
   await store.deliver();assert.equal(notices.filter(x=>x.user_id===3&&x.title==='Новое совещание').length,1);
   await store.action(owner,{action:'cancel',id});await assert.rejects(add(owner,4),{status:409});
+});
+
+
+test('reminder migration, Moscow slots, after-threshold creation, cancellation and restart',async t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{DatabaseSync}=require('node:sqlite');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'meeting-reminders-test-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'meetings.sqlite'),sent=[];
+  const directory=[1,2,3,4].map(id=>({id,nickname:'Synthetic '+id}));
+  const opts={file,ApiError:class extends Error{constructor(status,m){super(m);this.status=status;}},q:JSON.stringify,list:async(_,q)=>q.includes('filter=')?directory.filter(p=>JSON.parse(q.split('filter=')[1]).id.$in.includes(p.id)):directory,nb:async(_,p,b)=>{if(p==='task_notifications:create')sent.push(b);}};
+  let now=Date.parse('2039-03-01T08:00:00+03:00');t.mock.method(Date,'now',()=>now);
+  let store=createMeetings(opts);const owner={id:1,name:'Owner',isDirector:true},member={id:2,name:'Member'};
+  const create=(day,start,end)=>store.action(owner,{action:'create',title:'Fixture',people:[2],day,start,end});
+  const drain=async()=>{await store.deliver();return sent.splice(0)};
+  const url=id=>'/admin/meetpage01?meeting='+id;
+  const a=(await create('2039-03-01','12:00','13:00')).id;
+  assert.deepEqual((await drain()).map(x=>x.user_id),[2,1]);
+  // Simulate old DB with pending 30-minute notices and no migration marker.
+  const db=new DatabaseSync(file);db.exec('DELETE FROM meeting_notice_migration; DELETE FROM meeting_reminder_slot;DELETE FROM meeting_notice WHERE reminder=1');
+  db.prepare('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder) VALUES(?,?,?,?,?,1)').run(a,2,'Old 30 min','Fixture',Date.parse('2039-03-01T11:30:00+03:00'));
+  store=createMeetings(opts);assert.equal((await drain()).length,0);
+  await store.action(member,{action:'response',id:a,response:'no'});await drain();
+  now=Date.parse('2039-03-01T09:00:00+03:00');assert.deepEqual((await drain()).map(x=>[x.user_id,x.title]),[[1,'Совещание сегодня'],[2,'Совещание сегодня']]);
+  store=createMeetings(opts);assert.equal((await drain()).length,0);
+  now=Date.parse('2039-03-01T10:00:00+03:00');
+  await store.action(owner,{action:'addParticipant',id:a,person:3});await store.action(owner,{action:'addParticipant',id:a,person:3});
+  assert.deepEqual((await drain()).map(x=>[x.user_id,x.title]),[[3,'Новое совещание']]);
+  const b=(await create('2039-03-01','10:30','11:30')).id;assert.equal((await drain()).length,2);
+  now=Date.parse('2039-03-01T11:00:00+03:00');assert.deepEqual((await drain()).map(x=>[x.user_id,x.title,x.url]),[1,2,3].map(u=>[u,'Совещание через час',url(a)]));
+  store=createMeetings(opts);assert.equal((await drain()).length,0);
+  now=Date.parse('2039-03-02T08:00:00+03:00');const c=(await create('2039-03-02','10:00','11:00')).id;await drain();
+  const d=(await create('2039-03-02','14:00','15:00')).id;await drain();await store.action(owner,{action:'cancel',id:d});await drain();
+  const e=(await create('2039-03-02','15:00','16:00')).id;await drain();await store.action(owner,{action:'protocol',id:e,present:[]});await drain();
+  now=Date.parse('2039-03-02T09:00:00+03:00');assert.deepEqual((await drain()).map(x=>[x.user_id,x.url]),[[2,url(c)],[1,url(c)]]);
+  now=Date.parse('2039-03-02T14:00:00+03:00');assert.equal((await drain()).length,0);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');db.close();
+});
+
+
+test('series sends one invitation per member but future reminder for every occurrence', async t=>{
+  const sent=[];let now=Date.parse('2039-03-01T08:00:00+03:00');t.mock.method(Date,'now',()=>now);
+  const store=createMeetings({file:':memory:',ApiError:class extends Error{constructor(status,m){super(m);this.status=status;}},q:JSON.stringify,list:async()=>[{id:2,nickname:'Synthetic participant'}],nb:async(_,p,b)=>{if(p==='task_notifications:create')sent.push(b);}});
+  const organizer={id:1,isDirector:true,name:'Synthetic organizer'};
+  const {id}=await store.action(organizer,{action:'create',title:'Fixture series',people:[2],day:'2039-03-01',start:'10:00',end:'11:00',repeat:'daily',months:3});
+  await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.title]),[[2,'Новая серия совещаний'],[1,'Новая серия совещаний']]);
+  for(let offset=0;offset<3;offset++) {
+    now=Date.parse('2039-03-01T09:00:00+03:00')+offset*86400000;
+    await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.url,n.title]),[2,1].map(uid=>[uid,'/admin/meetpage01?meeting='+(id+offset),'Совещание через час']));
+  }
 });

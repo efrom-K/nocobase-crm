@@ -14,7 +14,7 @@ const iconv = require('iconv-lite');
 const libqp = require('libqp');
 const { convert: htmlToText } = require('html-to-text');
 const { ZipArchive } = require('archiver');
-const { createGroupCalls } = require('./group-calls');
+const { createGroupCalls, LIMIT: GROUP_CALL_LIMIT } = require('./group-calls');
 
 const env = process.env;
 const PORT = Number(env.PORT) || 8096;
@@ -872,7 +872,8 @@ async function rtcSend(user, b, token) {
   const type = String(b.type || '');
   if (RTC_TYPES.indexOf(type) === -1) throw new ApiError(400, 'BAD_TYPE');
   const me = Number(user.userId);
-  let to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me).slice(0, 20);
+  let to = [...new Set(uidList(b.to))].filter(u => Number.isSafeInteger(u) && u !== me);
+  if (to.length >= GROUP_CALL_LIMIT) throw new ApiError(400, 'GROUP_CALL_LIMIT');
   const call = String(b.call || '');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(call)) throw new ApiError(400, 'BAD_CALL');
   const pr = rtcPending.get(call);

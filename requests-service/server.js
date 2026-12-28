@@ -853,7 +853,8 @@ http.createServer(async (req, res) => {
       return send(res, 200, route, origin);
     }
     if (p === '/meetings/call-roster' && req.method === 'POST') {
-      limit('meeting-call-roster:' + user.id, 180, 60000);
+      // Larger mesh: up to 14 peers with offer/answer and ICE bursts; each lookup still freshly scoped.
+      limit('meeting-call-roster:' + user.id, 480, 60000);
       const body = await readJson(req, 1024);
       const conversationId = body?.conversationId;
       if (!Number.isSafeInteger(conversationId) || conversationId >= 0) throw new ApiError(404, 'Видеосовещание недоступно');

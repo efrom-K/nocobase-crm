@@ -42,3 +42,17 @@ test('camera failure retries once, without video, with unchanged explicit audio 
   assert.equal(calls[1].video,false);
   assert.match(messages[0],/без видео/);
 });
+
+test('large mesh camera requests reduced resolution and frame rate without disabling audio constraints',async()=>{
+ const {getMedia}=browser(async p=>p);const p=await getMedia(true,true);
+ assert.equal(p.video.width.ideal,640);assert.equal(p.video.width.max,640);assert.equal(p.video.height.ideal,360);assert.equal(p.video.height.max,360);assert.equal(p.video.frameRate.max,15);
+ assert.equal(p.audio.echoCancellation,true);assert.equal(p.audio.noiseSuppression,true);
+});
+
+test('large mesh sender bitrate hints are best-effort, never change small groups or audio',async()=>{
+ const content=source.slice(source.indexOf('  const limitLargeMeshVideo ='),source.indexOf('  const peer ='));
+ const limit=vm.runInNewContext(content+'\nlimitLargeMeshVideo');let applied=0;
+ const make=(kind)=>({track:{kind},getParameters:()=>({encodings:[{}]}),setParameters:async p=>{assert.equal(p.encodings[0].maxBitrate,250000);assert.equal(p.encodings[0].maxFramerate,15);applied++;}});
+ const pc={getSenders:()=>[make('video'),make('audio'),{...make('video'),setParameters:async()=>{throw Error('unsupported');}}]};
+ await limit(pc,7);assert.equal(applied,0);await limit(pc,15);assert.equal(applied,1);
+});

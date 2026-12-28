@@ -27,5 +27,12 @@ test('stale roster, API error, unavailable scope never start the call or close c
 test('read-only, observer, and oversized meeting are disabled or hidden',()=>{
   const f=fixture([]);const d=makeData();assert.match(f.ctx.mtMeetingCallHtml(d),/Видеозвонок/);assert.match(f.ctx.mtMeetingCallHtml(d),/без записи/);
   assert.equal(f.ctx.mtMeetingCallHtml({...d,canWrite:false}), '');assert.equal(f.ctx.mtMeetingCallHtml({...d,currentUserId:99}), '');
-  d.people.push(...Array.from({length:6},(_,i)=>({user_id:100+i})));assert.match(f.ctx.mtMeetingCallHtml(d),/ disabled/);
+  d.people.push(...Array.from({length:14},(_,i)=>({user_id:100+i})));assert.match(f.ctx.mtMeetingCallHtml(d),/ disabled/);
+});
+
+test('meeting UI keeps 15 available, 16 unavailable',()=>{
+ const f=fixture([]),d=makeData();
+ d.people.push(...Array.from({length:12},(_,i)=>({user_id:100+i})));
+ assert.doesNotMatch(f.ctx.mtMeetingCallHtml(d),/ disabled/);
+ d.people.push({user_id:200});assert.match(f.ctx.mtMeetingCallHtml(d),/ disabled/);assert.match(f.ctx.mtMeetingCallHtml(d),/15 участников/);
 });

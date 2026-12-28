@@ -20,14 +20,14 @@ if (!document.getElementById('crm-call-style')) {
     .rtc-b.tool { background:rgba(255,255,255,.14); } .rtc-b.tool:hover { background:rgba(255,255,255,.24); }
     .rtc-b.tool.off { background:#fff; color:#1f2433; }
     .rtc-win { position:fixed; right:18px; bottom:18px; z-index:3100; width:380px; max-width:94vw; background:#1f2433; color:#fff; border-radius:16px; box-shadow:0 14px 44px rgba(0,0,0,.35);
-      display:flex; flex-direction:column; overflow:hidden; font-size:13.5px; }
+      display:flex; flex-direction:column; max-height:94vh; overflow:hidden; font-size:13.5px; }
     .rtc-win.big { right:3vw; bottom:3vh; width:94vw; height:90vh; }
     .rtc-top { display:flex; align-items:center; gap:10px; padding:10px 14px; background:rgba(255,255,255,.05); }
     .rtc-top b { font-weight:600; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .rtc-top span { color:#8a92a3; font-variant-numeric:tabular-nums; }
     .rtc-ic { background:none; border:none; color:#8a92a3; cursor:pointer; width:28px; height:28px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; }
     .rtc-ic:hover { background:rgba(255,255,255,.1); color:#fff; }
-    .rtc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:6px; padding:6px; flex:1; min-height:150px; }
+    .rtc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:6px; padding:6px; flex:1; min-height:0; overflow-y:auto; }
     .rtc-win.big .rtc-grid { grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
     .rtc-tile { position:relative; background:#121d3a; border-radius:10px; overflow:hidden; min-height:140px; display:flex; align-items:center; justify-content:center; }
     .rtc-tile video { width:100%; height:100%; object-fit:contain; position:absolute; inset:0; }
@@ -129,12 +129,12 @@ if (!window.__crmRtc) {
     c.speaker = speaker;
     androidAudio(speaker ? 'speaker' : 'earpiece');
   };
-  const getMedia = async function(video) {
+  const getMedia = async function(video, largeGroup = false) {
     try { if (W.navigator.audioSession && !video) W.navigator.audioSession.type = 'play-and-record'; } catch (e) { /* */ }
     if (!MD || !PC) throw new Error('Браузер не поддерживает звонки' + (location.protocol !== 'https:' ? ' по http — откройте CRM по адресу https://crm.ykinvest.ru' : ''));
     // If camera acquisition fails, retry the same voice capture without video.
     const audio = Object.freeze({ echoCancellation: true, noiseSuppression: true });
-    try { return await MD.getUserMedia({ audio: audio, video: video ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
+    try { return await MD.getUserMedia({ audio: audio, video: video ? { facingMode: 'user', width: { ideal: largeGroup ? 640 : 1280, ...(largeGroup ? {max:640} : {}) }, height: { ideal: largeGroup ? 360 : 720, ...(largeGroup ? {max:360} : {}) }, ...(largeGroup ? { frameRate: { ideal: 15, max: 15 } } : {}) } : false }); }
     catch (e) {
       if (video) { try { const s = await MD.getUserMedia({ audio: audio, video: false }); rtcToast('Камера недоступна — звонок без видео'); return s; } catch (e2) { /* ниже */ } }
       throw new Error(e && e.name === 'NotAllowedError' ? (W.crmAndroidCall ? 'Разрешите микрофон в настройках приложения КН CRM' : 'Разрешите микрофон в настройках сайта') : 'Не найден микрофон');
@@ -147,6 +147,23 @@ if (!window.__crmRtc) {
   };
 
   // ---------- соединения «каждый с каждым» ----------
+  // Browser implementations may reject sender hints. Never abort working negotiation.
+  const limitLargeMeshVideo = async function(pc, count) {
+    if (count <= 7) return;
+    await Promise.all(pc.getSenders().filter(sender => sender.track?.kind === 'video').map(async sender => {
+      try {
+        const parameters=sender.getParameters();
+        if (!parameters.encodings?.length) return;
+        let changed=false;
+        for (const encoding of parameters.encodings) {
+          if (encoding.maxBitrate !== 250000 || encoding.maxFramerate !== 15) {
+            encoding.maxBitrate=250000;encoding.maxFramerate=15;changed=true;
+          }
+        }
+        if (changed) await sender.setParameters(parameters);
+      } catch (e) { /* browser/negotiation does not accept a hint */ }
+    }));
+  };
   const peer = function(uid) {
     const c = R.call; if (!c) return null;
     if (c.peers[uid]) return c.peers[uid];
@@ -159,9 +176,10 @@ if (!window.__crmRtc) {
     }
     pc.onicecandidate = function(e) { if (e.candidate) sendCall(c.id, [uid], 'ice', e.candidate.toJSON ? e.candidate.toJSON() : e.candidate); };
     pc.ontrack = function(e) { p.stream = e.streams[0] || new W.MediaStream([e.track]); e.track.onunmute = render; e.track.onmute = render; render(); };
+    pc.onsignalingstatechange = function() {if (pc.signalingState === 'stable') limitLargeMeshVideo(pc,c.members.length);};
     pc.onconnectionstatechange = function() {
       const s = pc.connectionState;
-      if (s === 'connected') { p.ok = true; if (!c.startedAt) { c.startedAt = Date.now(); stopTone(); } }
+      if (s === 'connected') { limitLargeMeshVideo(pc,c.members.length); p.ok = true; if (!c.startedAt) { c.startedAt = Date.now(); stopTone(); } }
       if (s === 'failed') { try { pc.restartIce(); } catch (e) { /* */ } }
       render();
     };
@@ -181,7 +199,8 @@ if (!window.__crmRtc) {
     o = o || {};
     if (R.call) { rtcToast('Уже идёт звонок'); return; }
     if (R.incoming) { rtcToast('Сначала ответьте на входящий звонок'); return; }
-    ids = (ids || []).map(Number).filter(function(x) { return x && x !== R.me; });
+    ids = [...new Set((ids || []).map(Number).filter(function(x) { return Number.isSafeInteger(x) && x > 0 && x !== R.me; }))];
+    if (ids.length > 14) { rtcToast('Групповой звонок поддерживает до 15 участников'); return; }
     if (!ids.length) return;
     Object.assign(R.names, o.names || {});
     if (R.acquiringMedia) return;
@@ -194,7 +213,7 @@ if (!window.__crmRtc) {
   };
   const startOutgoing = async function(ids, o) {
     let local;
-    try { local = await getMedia(!!o.video); } catch (e) { rtcToast(e.message); return; }
+    try { local = await getMedia(!!o.video, ids.length >= 7); } catch (e) { rtcToast(e.message); return; }
     const meetingRoom = o.isGroup === true && o.freshChat && Number.isSafeInteger(o.conv) && o.conv < 0;
     if (meetingRoom && !o.isCurrent?.()) { local.getTracks().forEach(t => t.stop()); return; }
     const id = (meetingRoom ? 'meeting-' : '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -228,6 +247,7 @@ if (!window.__crmRtc) {
   let pendingResume = null;
   W.crmRejoinGroupCall = async function(ids, o) {
     if (!o?.freshChat || !o.isGroup || !o.call || !R.me || R.call || R.incoming || R.acquiringMedia) return false;
+    if (!Array.isArray(ids) || ids.length > 14) return false;
     const token = tok(), me = Number(R.me);
     const allowed = new Set(ids.map(Number).concat(me));
     const valid = () => token && tok() === token && Number(R.me) === me && o.isCurrent();
@@ -236,13 +256,13 @@ if (!window.__crmRtc) {
     R.acquiringMedia = true; pendingResume = pending;
     let local, approved, entered = false;
     try {
-      local = await getMedia(!!o.video);
+      local = await getMedia(!!o.video, ids.length >= 7);
       const ice = await iceServers();
       if (!valid() || R.call || R.incoming) return false;
       approved = await api('/rtc/group/rejoin', {conversationId:o.conv, call:o.call});
       const members = approved?.members;
       if (!valid() || approved?.call !== o.call || Number(approved?.groupConvId) !== Number(o.conv) || !Array.isArray(members) || !members.includes(me) ||
-          members.length < 2 || members.length > 21 || members.some(n => !allowed.has(n)) || pending.overflow) return false;
+          members.length < 2 || members.length > 15 || members.some(n => !allowed.has(n)) || pending.overflow) return false;
       Object.assign(R.names, o.names || {});
       R.call = { id:o.call, title:o.title || '', video:!!o.video, conv:o.conv, members:members.slice(),
         peers:{}, local:local, ice:ice, state:'active', startedAt:0, out:false, left:{}, resuming:true };
@@ -281,7 +301,7 @@ if (!window.__crmRtc) {
   };
   const acceptIncoming = async function(m, video) {
     let local;
-    try { local = await getMedia(video); } catch (e) {
+    try { local = await getMedia(video, (m.data?.members?.length || 0) > 7); } catch (e) {
       if (R.incoming === m) {
         closeIncoming();
         rtcToast(e.message);
@@ -357,12 +377,12 @@ if (!window.__crmRtc) {
   const toggleScreen = async function() {
     const c = R.call; if (!c) return;
     if (c.screen) { stopScreen(); return; }
-    let s; try { s = await MD.getDisplayMedia({ video: true, audio: false }); } catch (e) { return; }
+    let s; try { s = await MD.getDisplayMedia({ video: c.members.length>7 ? {width:{max:1280},height:{max:720},frameRate:{max:10}} : true, audio: false }); } catch (e) { return; }
     c.screen = s; const track = s.getVideoTracks()[0];
     track.onended = stopScreen;
     for (const uid of Object.keys(c.peers)) {
       const p = c.peers[uid], vs = p.pc.getSenders().find(function(x) { return x.track && x.track.kind === 'video'; });
-      if (vs) await vs.replaceTrack(track);
+      if (vs) {await vs.replaceTrack(track); limitLargeMeshVideo(p.pc,c.members.length);}
       else { p.screenSender = p.pc.addTrack(track, s); await offerTo(Number(uid)); }
     }
     render();
@@ -438,7 +458,7 @@ if (!window.__crmRtc) {
   // ---------- события от сервера ----------
   const onMsg = async function(m, replay) {
     if (!replay && pendingResume && pendingResume.id === m.call && ['offer','ice','answer','hangup','cancel','rejoin'].includes(m.type)) {
-      if (pendingResume.events.length < 128) pendingResume.events.push(m);
+      if (pendingResume.events.length < 512) pendingResume.events.push(m);
       else pendingResume.overflow = true;
       return;
     }

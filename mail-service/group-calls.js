@@ -1,6 +1,6 @@
 'use strict';
 
-const LIMIT = 7; // one caller and six invitees; WebRTC mesh
+const LIMIT = 15; // one caller and fourteen invitees; WebRTC mesh
 const TTL_MS = 8 * 60 * 60 * 1000;
 const RING_MS = 65_000;
 const LEAVE_GRACE_MS = 25_000;
@@ -57,7 +57,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
   async function current(user, conv, token) {
     if (!Number.isSafeInteger(conv) || conv === 0 || user.readOnly) throw unavailable();
     const roster = await members(user, conv, token);
-    if (!Array.isArray(roster) || roster.length < 2 || roster.some(n => !validId(n)) || !roster.includes(Number(user.userId))) throw unavailable();
+    if (!Array.isArray(roster) || roster.length < 2 || new Set(roster).size > LIMIT || roster.some(n => !validId(n)) || !roster.includes(Number(user.userId))) throw unavailable();
     return new Set(roster);
   }
   function reconcile(r, roster) {
@@ -77,10 +77,7 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
     const roster = await current(user, conv, token);
     // Initial invitations must match an authoritative group, never a partial or forged roster.
     if (to.some(n => !roster.has(n))) throw unavailable();
-    if (roster.size > LIMIT) {
-      if (conv < 0) throw unavailable(); // never fall back to unscoped signaling for meetings
-      return {...data, members:sort([uid,...to]), groupConvId:null, groupRejoinV:0};
-    }
+    if (roster.size > LIMIT) throw unavailable(); // never fall back to unscoped signaling
     if (sort(roster).join(',') !== sort([uid, ...to]).join(',')) throw unavailable();
     sweep();
     if (calls.has(call) || recentlyEnded.has(call) || conversations.has(conv) || calls.size >= MAX_ROOMS)
@@ -158,4 +155,4 @@ function createGroupCalls({ ApiError, members, push, enabled, now = Date.now }) 
   return {ring, signal, status, rejoin, connection, sweep, reserved};
 }
 
-module.exports = { createGroupCalls };
+module.exports = { createGroupCalls, LIMIT };

@@ -2,9 +2,9 @@
 function mtMeetingCallHtml(data) {
   const meeting = data.meeting, count = new Set([Number(meeting.organizer), ...data.people.map(p => Number(p.user_id))]).size;
   const member = Number(meeting.organizer) === Number(data.currentUserId) || data.people.some(p => Number(p.user_id) === Number(data.currentUserId));
-  const allowed = data.canWrite && member && meeting.status === 'planned' && count >= 2 && count <= 7;
+  const allowed = data.canWrite && member && meeting.status === 'planned' && count >= 2 && count <= 15;
   if (!member || !data.canWrite) return '';
-  const hint = meeting.status !== 'planned' ? 'Звонок доступен для запланированных совещаний.' : count > 7 ? 'Текущий групповой звонок поддерживает до 7 участников.' : count < 2 ? 'Добавьте участников.' : 'Звонок участникам совещания в CRM. Камера и микрофон включаются только после вашего действия.';
+  const hint = meeting.status !== 'planned' ? 'Звонок доступен для запланированных совещаний.' : count > 15 ? 'Текущий групповой звонок поддерживает до 15 участников.' : count < 2 ? 'Добавьте участников.' : 'Звонок участникам совещания в CRM. Камера и микрофон включаются только после вашего действия.';
   return '<section class="tk-card-section"><h3>Видеосовещание</h3><div class="tk-hint">' + hint + '</div>'
     + '<div class="tk-actions"><button type="button" class="tk-btn pri" data-mt-call="'+(-Number(meeting.id))+'"'+(allowed?'':' disabled')+'>Видеозвонок</button></div>'
     + '<div class="tk-hint" role="status" data-mt-call-status></div><div class="tk-hint">Звонок проходит без записи.</div></section>';

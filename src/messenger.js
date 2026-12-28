@@ -1317,7 +1317,9 @@ function syncCallHeader(lease, conv) {
   const buttons = head.querySelectorAll('[data-call-go]');
   const roster = conv && !lease.blocked ? callRoster(conv) : null;
   buttons.forEach(function (b) {
-    const disabled = !roster?.ids.length || !!lease.checkingCall;
+    const disabled = !roster?.ids.length || roster.ids.length > 14 || !!lease.checkingCall;
+    if (roster?.ids.length > 14) b.title = 'Групповой звонок поддерживает до 15 участников';
+    else if (b.title === 'Групповой звонок поддерживает до 15 участников') b.title = b.hasAttribute('data-call-video') ? 'Видеозвонок' : 'Позвонить';
     if (b.disabled !== disabled) b.disabled = disabled;
   });
   if (!roster) { lease.roster = null; return; }
@@ -1337,7 +1339,7 @@ function bindChatCall(lease, conv) {
   syncCallHeader(lease, conv);
   const strip = lease.win.querySelector('.msgr-rejoin-strip');
   let activeRoom = null, seq = 0, lookup = null;
-  const canResume = () => lease.current() && !lease.blocked && lease.roster?.ids.length && conv.is_group && typeof window.crmRejoinGroupCall === 'function';
+  const canResume = () => lease.current() && !lease.blocked && lease.roster?.ids.length && lease.roster.ids.length <= 14 && conv.is_group && typeof window.crmRejoinGroupCall === 'function';
   function paintRoom(room) {
     activeRoom = room && typeof room.call === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(room.call) ? room : null;
     strip.hidden = !activeRoom;
@@ -1397,7 +1399,7 @@ function bindChatCall(lease, conv) {
       const title = group.is_group ? group.name || 'Группа' : userLabel(others[0]?.user);
       const current = { title, is_group:group.is_group, members, others };
       const roster = callRoster(current);
-      if (!roster.ids.length || shown.ids.join(',') !== roster.ids.join(',') ||
+      if (!roster.ids.length || roster.ids.length > 14 || shown.ids.join(',') !== roster.ids.join(',') ||
           lease.roster.ids.join(',') !== roster.ids.join(',') || roster.title !== shown.title) {
         syncCallHeader(lease, current);
         toastRec(lease.win, 'Состав или название чата изменились. Проверьте участников.');
@@ -1423,7 +1425,7 @@ function bindChatCall(lease, conv) {
     } finally {
       clearTimeout(timer);
       lease.checkingCall = false;
-      buttons.forEach(function (b) { b.disabled = lease.blocked || !lease.roster?.ids.length; });
+      buttons.forEach(function (b) { b.disabled = lease.blocked || !lease.roster?.ids.length || lease.roster.ids.length > 14; });
     }
   }
   window.addEventListener('click', check, true);

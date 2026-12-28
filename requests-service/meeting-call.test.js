@@ -13,7 +13,7 @@ test('meeting scope only includes distinct current participants and organizer',(
   assert.throws(()=>read(99,detail(),{isAdmin:true}),{status:404});
   assert.throws(()=>read(22,detail(),{readOnly:true}),{status:404});
   const d=detail();d.meeting.status='cancelled';assert.throws(()=>read(11,d),{status:404});
-  d.meeting.status='planned';for(let i=40;i<46;i++)d.people.push({user_id:i,name:'Other'});assert.throws(()=>read(11,d),{status:409});
+  d.meeting.status='planned';for(let i=40;i<54;i++)d.people.push({user_id:i,name:'Other'});assert.throws(()=>read(11,d),{status:409});
 });
 test('native group call namespace does not alias chats, stale roster or unknown invitees cannot participate',async()=>{
   const d=detail(); const events=[];
@@ -62,4 +62,10 @@ test('RTC store projects meeting metadata without reading minutes or comments', 
   const room=store.callRoster(user(22),id);assert.deepEqual(room.members,[11,22]);
   assert.doesNotMatch(JSON.stringify(room),/private-synthetic|entries|personalProtocols/);
   assert.throws(()=>store.callRoster({...user(99),isAdmin:true},id),{status:404});
+});
+
+test('meeting projection allows exactly 15 people and denies 16',()=>{
+ const d=detail();for(let i=40;i<52;i++)d.people.push({user_id:i,name:'Test'});
+ assert.equal(read(11,d).members.length,15);
+ d.people.push({user_id:52,name:'Too many'});assert.throws(()=>read(11,d),{status:409});
 });

@@ -96,3 +96,45 @@ console.log('Object map: coordinates, address search, message boundaries and iso
   const replyCount=replies.length;state.mapFrame.contentWindow=null;await context.opMapTile(tile);assert.equal(replies.length,replyCount,'Closed frame safely ignores late tile response');
   console.log('Object route UI: request, cancellation, stale results, errors and identical endpoints passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+/* Defensive response metadata for service JSON and non-marketing HTML shells.
+ * Exercise only the pure header helper and response writers in a synthetic VM. */
+const serviceSource = fs.readFileSync('requests-service/server.js', 'utf8');
+const responseHelper = serviceSource.match(/function privateResponseHeaders\(headers\) \{[\s\S]*?\n\}/);
+const jsonWriter = serviceSource.match(/function send\(res, status, obj, origin\) \{[\s\S]*?\n\}/);
+assert.ok(responseHelper && jsonWriter, 'Service response helpers exist');
+const responseContext = vm.createContext({ cors: () => ({ Vary: 'Origin' }) });
+vm.runInContext(responseHelper[0] + '\n' + jsonWriter[0], responseContext);
+let responseStatus, responseHeaders, responseBody;
+const responseStub = {
+  writeHead(status, headers) { responseStatus = status; responseHeaders = headers; },
+  end(body) { responseBody = body; }
+};
+function assertPrivateMetadata() {
+  assert.equal(responseHeaders['X-Content-Type-Options'], 'nosniff');
+  assert.equal(responseHeaders['X-Robots-Tag'], 'noindex, nofollow');
+}
+for (const status of [200, 400, 500]) {
+  responseContext.send(responseStub, status, { ok: status === 200 }, 'https://example.invalid');
+  assert.equal(responseStatus, status);
+  assertPrivateMetadata();
+  assert.equal(responseHeaders['Content-Type'], 'application/json; charset=utf-8');
+  assert.equal(responseHeaders['Cache-Control'], 'no-store');
+  assert.equal(responseHeaders.Vary, 'Origin');
+  assert.deepEqual(JSON.parse(responseBody), { ok: status === 200 });
+}
+const htmlWriters = [...serviceSource.matchAll(/res\.writeHead\(200, privateResponseHeaders\(\{[\s\S]*?\}\)\);/g)];
+assert.equal(htmlWriters.length, 2, 'Both service HTML shells use protective headers');
+responseContext.res = responseStub;
+responseContext.ORIGINS = ['https://example.invalid'];
+for (const writer of htmlWriters) {
+  vm.runInContext(writer[0], responseContext);
+  assertPrivateMetadata();
+  assert.equal(responseStatus, 200);
+  assert.equal(responseHeaders['Content-Type'], 'text/html; charset=utf-8');
+  assert.ok(responseHeaders['Content-Security-Policy']);
+  assert.ok(responseHeaders['Referrer-Policy']);
+  assert.equal(responseHeaders['Cache-Control'], 'no-cache');
+}
+console.log('Service response metadata: JSON and HTML checks passed');

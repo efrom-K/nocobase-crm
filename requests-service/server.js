@@ -518,8 +518,12 @@ function cors(origin) {
   if (!origin || !ORIGINS.includes(origin)) return {};
   return { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' };
 }
+function privateResponseHeaders(headers) {
+  // Service responses are not marketing pages. Prevent sniffing and accidental indexing.
+  return Object.assign({}, headers, { 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow' });
+}
 function send(res, status, obj, origin) {
-  res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, cors(origin)));
+  res.writeHead(status, privateResponseHeaders(Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, cors(origin))));
   res.end(JSON.stringify(obj));
 }
 function readJson(req, max = 256 * 1024) {
@@ -553,13 +557,13 @@ http.createServer(async (req, res) => {
     }
     // Generic isolated renderer: object data arrives from its authenticated CRM parent, never from this endpoint.
     if (p === '/object-map' && req.method === 'GET') {
-      res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache', 'Referrer-Policy':'origin',
-        'X-Content-Type-Options':'nosniff', 'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self' " + ORIGINS.join(' ')});
+      res.writeHead(200, privateResponseHeaders({'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache', 'Referrer-Policy':'origin',
+        'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline' https://unpkg.com; style-src 'unsafe-inline' https://unpkg.com; img-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self' " + ORIGINS.join(' ')}));
       return res.end(OBJECT_MAP_HTML);
     }
     if (p === '/portal' || p === '/portal/' || (p === '/' && /^help\./.test(String(req.headers.host || '')))) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'" });
+      res.writeHead(200, privateResponseHeaders({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'" }));
       return res.end(PORTAL_HTML);
     }
     const bf = p.match(/^\/portal\/brand\/([a-z0-9-]+\.(css|svg|woff2))$/);   // фирменный кит (каталог brand/ монтируется из репозитория)

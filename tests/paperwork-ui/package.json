@@ -1,0 +1,1 @@
+{"name":"paperwork-ui-fixture","private":true,"scripts":{"build":"esbuild entry.js --bundle --platform=browser --outfile=fixture-bundle.js"},"dependencies":{"react":"18.3.1","react-dom":"18.3.1","antd":"5.24.2","@ant-design/icons":"5.6.1","dayjs":"1.11.13","esbuild":"0.25.0"}}

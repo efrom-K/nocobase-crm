@@ -429,6 +429,7 @@ function mtCard(data, legacyNoticeIds=[]) {
   }
   refreshThread(entries);
   const live = window.crmThreadLive(threadRoot, async () => (await mtApi('id=' + Number(meeting.id))).entries, refreshThread, {failed:chat.failed});
+  mtState.chatOpen=()=>{if (mtState.card===data && mtDialog.open && threadRoot.isConnected) live.refresh();};
 }
 function mtScrollThread() {
   const thread = mtModal.querySelector('[data-cc-thread]');
@@ -486,7 +487,7 @@ mt.addEventListener('click', event => {
   if (button.dataset.mtPane) {
     mtModal.setAttribute('data-task-pane', button.dataset.mtPane);
     for (const pane of mtModal.querySelectorAll('[data-mt-pane]')) pane.setAttribute('aria-pressed', String(pane === button));
-    if (button.dataset.mtPane === 'chat') mtScrollThread();
+    if (button.dataset.mtPane === 'chat') {mtScrollThread(); mtState.chatOpen?.();}
   }
   if (button.dataset.meeting) mtOpen(button.dataset.meeting);
   if (button.hasAttribute('data-join-self')) mtSave(button, {action:'joinSelf', id:mtState.card.meeting.id});

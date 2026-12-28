@@ -268,3 +268,18 @@ test('legacy mobile create omits owner; only omission assigns authenticated orga
     await assert.rejects(store.action(organizer,{action:'protocolOwner',id,protocolOwner:true}),{status:400});
   }
 });
+
+test('add participant only to visible planned meeting, preserves responses and invites once', async()=>{
+  const directory=[1,2,3,4].map(id=>({id,nickname:'User '+id})), notices=[];
+  const store=createMeetings({file:':memory:',ApiError:class extends Error{constructor(status,m){super(m);this.status=status;}},q:JSON.stringify,list:async(_,q)=>q.includes('filter=')?directory.filter(p=>JSON.parse(q.split('filter=')[1]).id.$in.includes(p.id)):directory,nb:async(_,path,body)=>{if(path==='task_notifications:create')notices.push(body);}});
+  const owner={id:1,name:'Owner',isDirector:true}, guest={id:2,name:'Guest'}, added={id:3,name:'New'}, outside={id:4,name:'Other',isDirector:true};
+  const day=new Date(Date.now()+864000000).toISOString().slice(0,10), {id}=await store.action(owner,{action:'create',title:'Fixture',people:[2],day,start:'10:00',end:'11:00'});
+  await store.action(guest,{action:'response',id,response:'yes'});
+  const add= (who,person)=>store.action(who,{action:'addParticipant',id,person});
+  await assert.rejects(add(guest,3),{status:403});await assert.rejects(add(outside,3),{status:404});await assert.rejects(add({...owner,readOnly:true},3),{status:403});await assert.rejects(add(owner,999),{status:400});
+  const [detail]=await Promise.all([add(owner,3),add(owner,3)]);
+  assert.equal(detail.people.find(x=>x.user_id===2).response,'yes');assert.equal(detail.people.find(x=>x.user_id===3).response,'pending');
+  const visible=await store.read(added,new URLSearchParams({id}));assert.equal(visible.people.filter(p=>p.user_id===3).length,1);
+  await store.deliver();assert.equal(notices.filter(x=>x.user_id===3&&x.title==='Новое совещание').length,1);
+  await store.action(owner,{action:'cancel',id});await assert.rejects(add(owner,4),{status:409});
+});

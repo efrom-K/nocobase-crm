@@ -100,6 +100,7 @@ function mtInstallStyles() {
 #crm-meetings .mt-selected-people{display:flex;flex-wrap:wrap;gap:6px}
 #crm-meetings .mt-selected-people:not(:empty){margin-top:8px}
 #crm-meetings .mt-selected-people button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;background:var(--mt-surface)}
+#crm-meetings [data-add-participant-panel]{margin-top:10px}
 #crm-meetings .mt-person-row{display:flex;align-items:center;gap:8px}
 #crm-meetings .mt-person-row .tk-person{flex:1;min-width:0}
 #crm-meetings .mt-people{display:grid;margin:0;padding:0;list-style:none}
@@ -348,6 +349,16 @@ function mtError(error) {
   const target = mtModal.querySelector('[data-modal-error]');
   if (target) { target.hidden = false; target.textContent = error.message; }
 }
+function mtValidateMeetingTime(form) {
+  const day=form.elements.namedItem('day')?.value, start=form.elements.namedItem('start')?.value, end=form.elements.namedItem('end')?.value;
+  if (!day || !start || !end) return false;
+  const dateError = 'Выберите время в будущем', timeError = 'Проверьте дату, время и число повторений';
+  const error = !Number.isFinite(Date.parse(day+'T'+start+':00+03:00')) || start>=end ? timeError : Date.parse(day+'T'+start+':00+03:00')<=Date.now() ? dateError : '';
+  const target = mtModal.querySelector('[data-modal-error]');
+  if (error) mtError(new Error(error));
+  else if (target && [dateError,timeError].includes(target.textContent)) {target.textContent='';target.hidden=true;}
+  return !error;
+}
 function mtChecklist(people, key, selected) {
   return '<div class="mt-checks">' + people.map(person => '<label><input type="checkbox" name="' + key + '" value="' + Number(person.user_id || person.id) + '"'
     + (selected && person.present ? ' checked' : '') + '> ' + mtEsc(person.name) + '</label>').join('') + '</div>';
@@ -445,6 +456,9 @@ function mtCard(data, legacyNoticeIds=[]) {
       : '<div class="tk-hint">Участники не добавлены</div>');
   const ownParticipant = people.find(person => Number(person.user_id) === Number(data.currentUserId));
   const onRoster = Boolean(ownParticipant);
+  if (canManage && meeting.status === 'planned' && people.length < 50) {
+    content += '<div class="tk-actions"><button type="button" class="tk-btn" data-show-add-participant>Добавить участника</button></div><div data-add-participant-panel hidden></div>';
+  }
   if (canManage && !onRoster && meeting.status === 'planned' && people.length < 50) {
     content += '<div class="tk-actions"><button type="button" class="tk-btn" data-join-self>Добавить себя</button></div>';
   }
@@ -550,6 +564,32 @@ async function mtOpen(id) {
     if (current()) mtCard(result,legacy);
   } catch (error) { if (current()) {mtShow('Совещание', ''); mtError(error);} }
 }
+async function mtAddParticipant(button) {
+  const card = mtState.card, root = mtModal.querySelector('[data-add-participant-panel]');
+  if (!card || !root || button.disabled) return;
+  if (!root.hidden) {root.hidden = true; return;}
+  root.hidden = false; root.innerHTML = crmLoadingShape('form', 'Загрузка участников…');
+  button.disabled = true;
+  const current = () => mtDialog.open && mtState.card === card && root.isConnected;
+  try {
+    const result = await mtApi('people=1');
+    if (!current()) return;
+    const existing = new Set(card.people.map(p => Number(p.user_id)));
+    // The organizer may already have access but is not a new invitee; self-enrolment is separate.
+    existing.add(Number(card.meeting.organizer));
+    const people = result.people.filter(p => !existing.has(Number(p.id)));
+    if (!people.length) {root.textContent = 'Все доступные сотрудники уже добавлены.'; return;}
+    root.innerHTML = '<div class="mt-person-row">' + window.crmTaskPersonPicker(people.map(p => ['u' + Number(p.id), p.name, '']), 'data-add-participant-picker', 'Сотрудник', '', 'Поиск сотрудника')
+      + '<button type="button" class="tk-btn pri" data-confirm-add-participant>Добавить</button></div>';
+    window.crmBindTaskPeople(root, (input, menu) => {
+      const field=input.getBoundingClientRect(), bounds=mtDialog.getBoundingClientRect();
+      const up=bounds.bottom-field.bottom<180 && field.top-bounds.top>180;
+      menu.style.top=up?'auto':'calc(100% + 4px)';menu.style.bottom=up?'calc(100% + 4px)':'auto';
+    });
+    root.querySelector('[data-add-participant-picker]')?.focus();
+  } catch(error) {if (current()) {root.textContent='Не удалось загрузить список сотрудников.';mtError(error);}}
+  finally {button.disabled=false;}
+}
 async function mtSave(control, payload) {
   if (mtState.saving) return;
   mtState.saving = true; control.disabled = true;
@@ -559,7 +599,7 @@ async function mtSave(control, payload) {
       mtState.month = payload.day.slice(0, 7); mtState.day = payload.day;
       await mtOpen(result.id);
     } else if (mtDialog.open) mtCard(result);
-    if (['create', 'cancel', 'protocol', 'response', 'joinSelf'].includes(payload.action)) await mtLoad();
+    if (['create', 'cancel', 'protocol', 'response', 'joinSelf', 'addParticipant'].includes(payload.action)) await mtLoad();
   } catch (error) { mtError(error); }
   finally { mtState.saving = false; control.disabled = false; }
 }
@@ -591,19 +631,33 @@ mt.addEventListener('click', event => {
     if (button.dataset.mtPane === 'chat') {mtScrollThread(); mtState.chatOpen?.();}
   }
   if (button.dataset.meeting) mtOpen(button.dataset.meeting);
+  if (button.hasAttribute('data-show-add-participant')) mtAddParticipant(button);
+  if (button.hasAttribute('data-confirm-add-participant')) {
+    const picker = mtModal.querySelector('[data-add-participant-picker]');
+    const key = window.crmTaskPersonKey(picker);
+    if (!key) {picker.focus(); return;}
+    mtSave(button,{action:'addParticipant',id:mtState.card.meeting.id,person:Number(key.slice(1))});
+  }
   if (button.hasAttribute('data-join-self')) mtSave(button, {action:'joinSelf', id:mtState.card.meeting.id});
   if (button.dataset.response) mtSave(button, {action: 'response', id: mtState.card.meeting.id, response: button.dataset.response});
   if (button.dataset.cancel && window.confirm(button.dataset.cancel === 'series' ? 'Отменить эту и все следующие встречи серии?' : 'Отменить эту встречу?')) {
     mtSave(button, {action: 'cancel', id: mtState.card.meeting.id, series: button.dataset.cancel === 'series'});
   }
 });
+mt.addEventListener('input', event => {
+  const form=event.target.closest('form[data-form=create]');
+  if (form && ['day','start','end'].includes(event.target.name)) mtValidateMeetingTime(form);
+});
 mt.addEventListener('change', event => {
+  const form=event.target.closest('form[data-form=create]');
+  if (form && ['day','start','end'].includes(event.target.name)) mtValidateMeetingTime(form);
   if (event.target.name === 'repeat') mtModal.querySelector('[data-repeat-count]').hidden = event.target.value === 'no';
 });
 mt.addEventListener('submit', event => {
   const form = event.target, action = form.dataset.form;
   if (!action) return;
   event.preventDefault();
+  if (action === 'create' && !mtValidateMeetingTime(form)) return;
   const values = name => [...form.querySelectorAll('input[name="' + name + '"]:checked')].map(input => Number(input.value));
   const value = name => form.elements.namedItem(name).value;
   const payload = {action};

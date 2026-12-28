@@ -72,7 +72,7 @@
   const st = document.createElement('style');
   st.id = 'crm-profile-style';
   st.textContent = `
-    #crmp-mayday-countdown { align-self:center; flex:none; margin-inline-start:8px; white-space:pre; text-align:center;
+    #crmp-mayday-countdown, #crmp-yearend-countdown { align-self:center; flex:none; margin-inline-start:8px; white-space:pre; text-align:center;
       font-size:10px; font-weight:600; line-height:12px; color:#fff; background:rgba(255,255,255,.15); padding:2px 6px; border-radius:9px; }
     @media (max-width:1850px) {
       header.ant-layout-header:has(#crmp-mayday-countdown) img[src*="kn-logo-header"],
@@ -1981,6 +1981,34 @@
       badge.title = days === 0 ? 'С 1 Мая!' : 'До 1 мая: ' + days + ' дн.';
     }
     if (badge.parentNode !== group) group.appendChild(badge);
+    paintYearEnd(group, badge);
+  }
+  // Temporary countdown; absolute Moscow deadline, disappears at expiry.
+  const YEAR_END_DEADLINE = Date.parse('2026-12-30T18:00:00+03:00');
+  function yearEndCountdown(now) {
+    const remaining = YEAR_END_DEADLINE - now;
+    if (remaining <= 0) return null;
+    const minutes = Math.ceil(remaining / 60000);
+    return Math.floor(minutes / 60) + ' ч. ' + String(minutes % 60).padStart(2, '0') + ' мин.';
+  }
+  function paintYearEnd(group, mayDayBadge) {
+    let badge = document.getElementById('crmp-yearend-countdown');
+    const remaining = yearEndCountdown(Date.now());
+    if (remaining === null) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'crmp-yearend-countdown';
+      badge.setAttribute('role', 'status');
+    }
+    const text = 'До 30 дек.\n' + remaining;
+    if (badge.textContent !== text) {
+      badge.textContent = text;
+      badge.title = 'До 30 декабря, 18:00 (МСК): ' + remaining;
+    }
+    if (badge.parentNode !== group || badge.previousElementSibling !== mayDayBadge) mayDayBadge.after(badge);
   }
   let taskCount = 0, taskBadge = null, taskCountRequest = 0;
   let paymentCount = 0, paymentBadge = null, paymentCountRequest = 0;

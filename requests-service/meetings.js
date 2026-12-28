@@ -93,6 +93,8 @@ function createMeetings({file, nb, list, q, ApiError}) {
     CREATE INDEX IF NOT EXISTS meeting_protocol_audit_idx ON meeting_protocol_audit(meeting_id,id);
   `);
   if (!db.prepare('PRAGMA table_info(meeting_notice)').all().some(column => column.name === 'entry_id')) db.exec('ALTER TABLE meeting_notice ADD COLUMN entry_id INTEGER');
+  if (!db.prepare('PRAGMA table_info(meeting_notice)').all().some(column => column.name === 'slot_at')) db.exec('ALTER TABLE meeting_notice ADD COLUMN slot_at INTEGER');
+  let sendingReminderMeeting = null;
   db.exec(`CREATE TABLE IF NOT EXISTS meeting_attachment (
     entry_id INTEGER PRIMARY KEY REFERENCES meeting_entry(id), name TEXT NOT NULL, mime TEXT NOT NULL,
     size INTEGER NOT NULL, content BLOB NOT NULL
@@ -139,8 +141,8 @@ function createMeetings({file, nb, list, q, ApiError}) {
     return meeting;
   }
   function enqueue(meeting, ids, title, body, due = Date.now(), reminder = 0, entryId = null) {
-    const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder,entry_id) VALUES (?,?,?,?,?,?,?)');
-    for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder, entryId);
+    const insert = query('INSERT INTO meeting_notice(meeting_id,user_id,title,body,due,reminder,entry_id,slot_at) VALUES (?,?,?,?,?,?,?,?)');
+    for (const recipient of new Set(ids)) insert.run(meeting.id, recipient, title, body, due, reminder, entryId, reminder ? due : null);
   }
   // Slot reservation and queued delivery are committed together; the durable
   // slot is retained after successful delivery, preventing replay on restart.
@@ -163,6 +165,12 @@ function createMeetings({file, nb, list, q, ApiError}) {
     if (!query('SELECT version FROM meeting_notice_migration WHERE version=2').get()) {
       query('DELETE FROM meeting_notice WHERE reminder=1').run();
       query('INSERT INTO meeting_notice_migration(version) VALUES(2)').run();
+    }
+    // Older v2 rows have no immutable slot timestamp; infer it from the stored
+    // reminder title and the occurrence date (retry due may have moved).
+    for (const row of query(`SELECT n.id,n.title,m.day,m.start FROM meeting_notice n JOIN meeting m ON m.id=n.meeting_id WHERE n.reminder=1 AND n.slot_at IS NULL`).all()) {
+      const slot = row.title === 'Совещание сегодня' ? Date.parse(row.day+'T09:00:00+03:00') : Date.parse(row.day+'T'+row.start+':00+03:00')-3600000;
+      if (Number.isFinite(slot)) query('UPDATE meeting_notice SET slot_at=? WHERE id=?').run(slot,row.id);
     }
     const now=Date.now();
     for (const meeting of query("SELECT id,organizer,title,day,start FROM meeting WHERE status='planned' AND day>=?").all(new Date(now+3*3600000).toISOString().slice(0,10))) {
@@ -305,6 +313,23 @@ function createMeetings({file, nb, list, q, ApiError}) {
           if (participant !== fresh.organizer) enqueue(fresh,[participant],'Новое совещание',fresh.title+' · '+fresh.day+' '+fresh.start+' МСК');
           reminders(fresh,[participant]);
         });
+      } else if (input.action === 'reschedule') {
+        if (meeting.status !== 'planned') fail(409, 'Перенести можно только запланированное совещание');
+        const {day,start,end}=input;
+        if (!Number.isFinite(dateValue(day)) || !TIME.test(start || '') || !TIME.test(end || '') || start>=end) fail(400,'Проверьте дату и время');
+        if (meeting.day===day && meeting.start===start && meeting.end===end) return detail(user,meeting.id);
+        if (Date.parse(day+'T'+start+':00+03:00')<=Date.now()) fail(400,'Выберите время в будущем');
+        if (sendingReminderMeeting===meeting.id) fail(409,'Отправляется напоминание. Повторите перенос через несколько секунд');
+        transaction(() => {
+          // Release the reserved slots of unsent pending queue rows only. A sent
+          // slot stays in the ledger if the meeting returns to its former time.
+          query(`DELETE FROM meeting_reminder_slot WHERE meeting_id=? AND EXISTS (SELECT 1 FROM meeting_notice n WHERE n.meeting_id=meeting_reminder_slot.meeting_id AND n.user_id=meeting_reminder_slot.user_id AND n.slot_at=meeting_reminder_slot.scheduled_at AND n.reminder=1)`).run(meeting.id);
+          query('DELETE FROM meeting_notice WHERE meeting_id=? AND reminder=1').run(meeting.id);
+          query('UPDATE meeting SET day=?,start=?,end=? WHERE id=?').run(day,start,end,meeting.id);
+          const updated={...meeting,day,start,end}, recipients=[meeting.organizer,...roster.map(p=>p.user_id)];
+          reminders(updated,recipients);
+          enqueue(updated,recipients,'Совещание перенесено',meeting.title+' · '+meeting.day+' '+meeting.start+'–'+meeting.end+' → '+day+' '+start+'–'+end+' МСК');
+        });
       } else if (input.action === 'protocolOwner') {
         const owner = ownerId(input.protocolOwner);
         if (!owner || (owner !== meeting.organizer && !roster.some(person => person.user_id === owner))) fail(400, 'Выберите ответственного за протокол из участников или организатора');
@@ -440,8 +465,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
     try {
       const notices = query(`SELECT n.* FROM meeting_notice n JOIN meeting m ON m.id=n.meeting_id
         WHERE n.due<=? ORDER BY n.due,n.id LIMIT 50`).all(Date.now());
-      for (const notice of notices) {
-        if (!query('SELECT id FROM meeting_notice WHERE id=?').get(notice.id)) continue;
+      for (const selected of notices) {
+        const notice=query('SELECT * FROM meeting_notice WHERE id=? AND due<=?').get(selected.id,Date.now());
+        if (!notice) continue;
         if (notice.reminder) {
           const meeting = query('SELECT status,day,start,organizer FROM meeting WHERE id=?').get(notice.meeting_id);
           const member = query('SELECT response FROM meeting_person WHERE meeting_id=? AND user_id=?').get(notice.meeting_id,notice.user_id);
@@ -454,6 +480,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
           if (notice.title === 'Совещание через час' && starts-Date.now()<59*60000) notice.title='Совещание через '+Math.ceil((starts-Date.now())/60000)+' мин.';
         }
         try {
+          if (notice.reminder) sendingReminderMeeting=notice.meeting_id;
           await nb('POST', 'task_notifications:create', {
             user_id: notice.user_id, title: notice.title, text: notice.body,
             url: PAGE + '?meeting=' + notice.meeting_id + (notice.entry_id ? '&comment=' + notice.entry_id : '')
@@ -461,7 +488,7 @@ function createMeetings({file, nb, list, q, ApiError}) {
           query('DELETE FROM meeting_notice WHERE id=?').run(notice.id);
         } catch (error) {
           query('UPDATE meeting_notice SET due=? WHERE id=?').run(Date.now() + 60000, notice.id);
-        }
+        } finally {sendingReminderMeeting=null;}
       }
     } finally { sending = false; }
   }

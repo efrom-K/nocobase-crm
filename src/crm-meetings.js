@@ -353,7 +353,7 @@ function mtError(error) {
 function mtValidateMeetingTime(form) {
   const day=form.elements.namedItem('day')?.value, start=form.elements.namedItem('start')?.value, end=form.elements.namedItem('end')?.value;
   if (!day || !start || !end) return false;
-  const dateError = 'Выберите время в будущем', timeError = 'Проверьте дату, время и число повторений';
+  const dateError = 'Выберите время в будущем', timeError = form.dataset.form === 'reschedule' ? 'Проверьте дату и время' : 'Проверьте дату, время и число повторений';
   const error = !Number.isFinite(Date.parse(day+'T'+start+':00+03:00')) || start>=end ? timeError : Date.parse(day+'T'+start+':00+03:00')<=Date.now() ? dateError : '';
   const target = mtModal.querySelector('[data-modal-error]');
   if (error) mtError(new Error(error));
@@ -453,7 +453,12 @@ function mtCard(data, legacyNoticeIds=[]) {
     + meta('Дата', mtEsc(mtLabel(meeting.day))) + meta('Время, МСК', mtEsc(meeting.start + '–' + meeting.end))
     + meta('Организатор', mtEsc(meeting.organizer_name)) + (meeting.series ? meta('Тип', 'Серия встреч') : '')
     + (meeting.place ? meta('Место или ссылка', mtPlace(meeting.place), 'mt-place') : '') + '</div>'
-    + (meeting.agenda ? '<div class="mt-agenda"><div class="l">Повестка</div><div class="mt-text">' + mtEsc(meeting.agenda) + '</div></div>' : '') + '</section>'
+    + (meeting.agenda ? '<div class="mt-agenda"><div class="l">Повестка</div><div class="mt-text">' + mtEsc(meeting.agenda) + '</div></div>' : '')
+    + (canManage && meeting.status === 'planned' ? '<div class="tk-actions"><button type="button" class="tk-btn" data-show-reschedule aria-expanded="false">Перенести</button></div><form data-form="reschedule" class="tk-form mt-section-form" hidden>'
+      + '<div class="mt-fields full">' + mtField('Дата', '<input type="date" name="day" required min="' + mtToday + '" value="' + mtEsc(meeting.day) + '">')
+      + mtField('Начало, МСК', '<input type="time" name="start" required value="' + mtEsc(meeting.start) + '">') + mtField('Окончание, МСК', '<input type="time" name="end" required value="' + mtEsc(meeting.end) + '">') + '</div>'
+      + (meeting.series ? '<div class="tk-hint full">Переносится только эта встреча серии.</div>' : '')
+      + '<div class="tk-actions full"><button type="submit" class="tk-btn pri">Сохранить перенос</button><button type="button" class="tk-btn" data-hide-reschedule>Отмена</button></div></form>' : '') + '</section>'
     + '<section class="tk-card-section"><h3>Участники <small class="tk-hint">' + people.length + '</small></h3>'
     + (people.length ? '<ul class="mt-people mt-participant-list">' + people.map(person => '<li><span>' + mtEsc(person.name) + '</span>'
       + (person.present ? mtTag('Присутствовал','done') : '') + '</li>').join('') + '</ul>'
@@ -609,7 +614,8 @@ async function mtSave(control, payload) {
       mtState.month = payload.day.slice(0, 7); mtState.day = payload.day;
       await mtOpen(result.id);
     } else if (mtDialog.open) mtCard(result);
-    if (['create', 'cancel', 'protocol', 'response', 'joinSelf', 'addParticipant'].includes(payload.action)) await mtLoad();
+    if (payload.action === 'reschedule') { mtState.month=payload.day.slice(0,7); mtState.day=payload.day; }
+    if (['reschedule','create', 'cancel', 'protocol', 'response', 'joinSelf', 'addParticipant'].includes(payload.action)) await mtLoad();
   } catch (error) { mtError(error); }
   finally { mtState.saving = false; control.disabled = false; }
 }
@@ -641,6 +647,10 @@ mt.addEventListener('click', event => {
     if (button.dataset.mtPane === 'chat') {mtScrollThread(); mtState.chatOpen?.();}
   }
   if (button.dataset.meeting) mtOpen(button.dataset.meeting);
+  if (button.hasAttribute('data-show-reschedule') || button.hasAttribute('data-hide-reschedule')) {
+    const form=mtModal.querySelector('[data-form=reschedule]'), toggle=mtModal.querySelector('[data-show-reschedule]');
+    if (form && toggle) {form.hidden=button.hasAttribute('data-hide-reschedule') || !form.hidden;toggle.setAttribute('aria-expanded',String(!form.hidden));if(form.hidden){form.reset();const error=mtModal.querySelector('[data-modal-error]');if(error){error.hidden=true;error.textContent='';}}else form.elements.namedItem('day')?.focus();}
+  }
   if (button.hasAttribute('data-show-add-participant')) mtAddParticipant(button);
   if (button.hasAttribute('data-confirm-add-participant')) {
     const picker = mtModal.querySelector('[data-add-participant-picker]');
@@ -654,11 +664,11 @@ mt.addEventListener('click', event => {
   }
 });
 mt.addEventListener('input', event => {
-  const form=event.target.closest('form[data-form=create]');
+  const form=event.target.closest('form[data-form=create],form[data-form=reschedule]');
   if (form && ['day','start','end'].includes(event.target.name)) mtValidateMeetingTime(form);
 });
 mt.addEventListener('change', event => {
-  const form=event.target.closest('form[data-form=create]');
+  const form=event.target.closest('form[data-form=create],form[data-form=reschedule]');
   if (form && ['day','start','end'].includes(event.target.name)) mtValidateMeetingTime(form);
   if (event.target.name === 'repeat') mtModal.querySelector('[data-repeat-count]').hidden = event.target.value === 'no';
 });
@@ -666,7 +676,7 @@ mt.addEventListener('submit', event => {
   const form = event.target, action = form.dataset.form;
   if (!action) return;
   event.preventDefault();
-  if (action === 'create' && !mtValidateMeetingTime(form)) return;
+  if (['create','reschedule'].includes(action) && !mtValidateMeetingTime(form)) return;
   const values = name => [...form.querySelectorAll('input[name="' + name + '"]:checked')].map(input => Number(input.value));
   const value = name => form.elements.namedItem(name).value;
   const payload = {action};
@@ -674,6 +684,7 @@ mt.addEventListener('submit', event => {
     place: value('place'), agenda: value('agenda'), protocolOwner: Number(value('protocolOwner')), people: (value('people') ? value('people').split(',').map(Number) : []), repeat: value('repeat'), months: value('repeat') === 'no' ? 1 : Number(value('months'))});
   else {
     payload.id = mtState.card.meeting.id;
+    if (action === 'reschedule') Object.assign(payload,{day:value('day'),start:value('start'),end:value('end')});
     if (action === 'protocolOwner') payload.protocolOwner = Number(value('protocolOwner'));
     if (action === 'personalProtocol') payload.body = value('body');
     if (action === 'protocol') Object.assign(payload, {progress: value('progress'), decisions: value('decisions'), present: values('present')});

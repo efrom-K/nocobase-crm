@@ -331,3 +331,33 @@ test('series sends one invitation per member but future reminder for every occur
     await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.url,n.title]),[2,1].map(uid=>[uid,'/admin/meetpage01?meeting='+(id+offset),'Совещание через час']));
   }
 });
+
+test('reschedule one occurrence preserves notes/files/people, updates pending slots and de-duplicates delivered reminders', async t=>{
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{DatabaseSync}=require('node:sqlite');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'meeting-reschedule-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'meeting.sqlite'),sent=[],directory=[1,2,3].map(id=>({id,nickname:'Synthetic '+id}));
+  let now=Date.parse('2039-03-01T08:00:00+03:00');t.mock.method(Date,'now',()=>now);
+  const opts={file,ApiError:class extends Error{constructor(status,m){super(m);this.status=status;}},q:JSON.stringify,list:async(_,q)=>q.includes('filter=')?directory.filter(p=>JSON.parse(q.split('filter=')[1]).id.$in.includes(p.id)):directory,nb:async(_,p,b)=>{if(p==='task_notifications:create')sent.push(b);}};
+  let store=createMeetings(opts);const owner={id:1,isDirector:true,name:'Organizer'},guest={id:2,name:'Guest'},outsider={id:3,name:'Other',isDirector:true},admin={id:4,isAdmin:true,name:'Admin'};
+  const {id}=await store.action(owner,{action:'create',title:'Fixture',people:[2],protocolOwner:2,day:'2039-03-01',start:'12:00',end:'13:00',repeat:'daily',months:2});
+  const read=(who=owner,meeting=id)=>store.read(who,new URLSearchParams({id:meeting}));
+  const move=(who,day,start,end)=>store.action(who,{action:'reschedule',id,day,start,end});
+  await store.action(guest,{action:'personalProtocol',id,body:'Synthetic note'});
+  const content=Buffer.from('fixture attachment');await store.action(guest,{action:'commentWithFile',id,body:'Comment',file:{name:'example.txt',base64:content.toString('base64')}});
+  const prior=await read();const entry=prior.entries.at(-1);await store.deliver();sent.length=0;
+  await assert.rejects(move(guest,'2039-03-01','14:00','15:00'),{status:403});await assert.rejects(move(outsider,'2039-03-01','14:00','15:00'),{status:404});await assert.rejects(move({...admin,readOnly:true},'2039-03-01','14:00','15:00'),{status:403});
+  await assert.rejects(move(owner,'2039-02-28','14:00','15:00'),{status:400});await assert.rejects(move(owner,'2039-03-01','14:00','13:00'),{status:400});
+  await move(owner,'2039-03-01','12:00','13:00');await store.deliver();assert.equal(sent.length,0);
+  const moved=await move(admin,'2039-03-01','14:00','15:00');assert.equal(moved.meeting.id,id);assert.deepEqual(moved.people,prior.people);assert.deepEqual(moved.entries,prior.entries);assert.deepEqual(moved.personalProtocols,prior.personalProtocols);assert.equal(moved.meeting.protocol_owner,2);assert.equal(Buffer.from(store.download(guest,id,entry.id).content).toString(),content.toString());
+  const other=await read(owner,id+1);assert.equal(other.meeting.start,'12:00');assert.equal(other.meeting.day,'2039-03-02');
+  await store.deliver();assert.deepEqual(sent.splice(0).map(n=>[n.user_id,n.title]),[[1,'Совещание перенесено'],[2,'Совещание перенесено']]);
+  now=Date.parse('2039-03-01T09:00:00+03:00');await store.deliver();assert.equal(sent.splice(0).length,2);
+  await move(owner,'2039-03-01','12:00','13:00');await store.deliver();assert.equal(sent.splice(0).length,2);
+  // Reopen storage; never recreate a delivered morning slot, but the prior pending hour slot is correctly restored.
+  store=createMeetings(opts);await store.deliver();assert.equal(sent.length,0);
+  const db=new DatabaseSync(file);assert.deepEqual(db.prepare('SELECT DISTINCT slot_at FROM meeting_notice WHERE meeting_id=? AND reminder=1').all(id).map(r=>r.slot_at),[Date.parse('2039-03-01T11:00:00+03:00')]);
+  assert.equal(db.prepare('SELECT count(*) n FROM meeting_reminder_slot WHERE meeting_id=? AND scheduled_at=?').get(id,now).n,2);
+  now=Date.parse('2039-03-01T11:00:00+03:00');await store.deliver();assert.equal(sent.splice(0).length,2);
+  await store.action(owner,{action:'cancel',id});await assert.rejects(move(owner,'2039-03-02','12:00','13:00'),{status:409});
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');db.close();
+});

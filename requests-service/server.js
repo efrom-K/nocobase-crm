@@ -886,7 +886,7 @@ http.createServer(async (req, res) => {
         return (await response.json()).data;
       });
       // Dispatch immediately after commit; the 15-second worker remains retry fallback.
-      if (['create','addParticipant','joinSelf'].includes(values.action)) meetingStore().deliver().catch(error=>console.error('meeting notices unavailable',error.code||error.name));
+      if (['create','addParticipant','joinSelf','reschedule'].includes(values.action)) meetingStore().deliver().catch(error=>console.error('meeting notices unavailable',error.code||error.name));
       return send(res,200,result,origin);
     }
     if (p === '/task-action' && req.method === 'POST') {

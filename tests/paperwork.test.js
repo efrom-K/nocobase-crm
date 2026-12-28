@@ -41,7 +41,7 @@ test('legacy duplicates and number_key values survive opening; unchanged duplica
  let db,raw;try{
  db=P.createStore(path);db.close();db=null;
  raw=new DatabaseSync(path);
- raw.exec("CREATE UNIQUE INDEX journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal'");
+ raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal'");
  const insert=raw.prepare("INSERT INTO paperwork(kind,object_id,day,number,number_key,party,summary,created_by,updated_by) VALUES('journal',?,?,?,?,?,'',5,5)");
  const a=Number(insert.run(1,data.day,'K  01–A','k  01–a',JSON.stringify(data.party)).lastInsertRowid);
  const b=Number(insert.run(2,data.day,'K 01-A','k 01-a',JSON.stringify(data.party)).lastInsertRowid);
@@ -50,6 +50,7 @@ test('legacy duplicates and number_key values survive opening; unchanged duplica
  db=P.createStore(path);
  raw=new DatabaseSync(path);
  assert.deepEqual(raw.prepare('SELECT * FROM paperwork ORDER BY id').all(),before);
+ assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='journal_reserved'").get());
  raw.close();raw=null;
  assert.throws(()=>db.save('journal',all,{...data,number:'k\u00a001—a'},5),{status:409});
  const prior=db.get(a,'journal',all);

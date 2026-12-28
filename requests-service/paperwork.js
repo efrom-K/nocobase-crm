@@ -55,8 +55,8 @@ function createStore(path){
  created_by INTEGER NOT NULL,updated_by INTEGER NOT NULL,
  CHECK(kind!='journal' OR object_id IS NOT NULL),
  CHECK(kind!='outgoing' OR (scan_name IS NOT NULL AND scan IS NOT NULL AND length(scan)>0)));
- -- Retire the object-scoped constraint without rewriting historical rows.
- DROP INDEX IF EXISTS journal_reserved;
+ -- Keep the legacy constraint in place; migration is additive, not a row rewrite.
+ CREATE UNIQUE INDEX IF NOT EXISTS journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal';
  CREATE INDEX IF NOT EXISTS paperwork_group ON paperwork(kind,object_id,day,id);`);
  const base='id,kind,object_id,day,number,party,summary,contract_stage,contract_id,scan_name,version';
  const expand=row=>({...row,party:JSON.parse(row.party)});
@@ -103,9 +103,13 @@ function createStore(path){
     const occupied=db.prepare("SELECT 1 FROM paperwork WHERE kind='journal' AND id!=? AND journal_number_key(number)=? LIMIT 1").get(current?.id??0,numberKey);
     if(occupied)fail(409,'Номер договора уже занят');
    }
+   // Preserve the historical raw storage key when the actual normalized number is unchanged.
+   // That permits editing canonically equivalent legacy rows without colliding with the old index.
+   if(current && journalNumberKey(current.number)===numberKey)
+    vals[3]=db.prepare("SELECT number_key FROM paperwork WHERE id=? AND kind='journal'").get(current.id).number_key;
    const result=write();
    db.exec('COMMIT');return result;
-  }catch(e){db.exec('ROLLBACK');throw e;}
+  }catch(e){db.exec('ROLLBACK');if(String(e.message).includes('UNIQUE constraint'))fail(409,'Номер договора уже занят');throw e;}
  }
  function file(key,a){const row=get(key,'outgoing',a);return {name:row.scan_name,bytes:Buffer.from(db.prepare('SELECT scan FROM paperwork WHERE id=?').get(key).scan)};}
  function del(key,kind,a,version){if(!a.remove)fail(403,'Доступ только для просмотра');get(key,kind,a);if(!db.prepare('DELETE FROM paperwork WHERE id=? AND version=?').run(key,version).changes)fail(409,'Запись изменилась. Обновите таблицу');}

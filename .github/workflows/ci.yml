@@ -75,6 +75,8 @@ jobs:
       - name: Records office (synthetic forms, scopes and migration)
         run: |
           node --test tests/paperwork.test.js
+          npm --prefix tests/paperwork-ui ci --no-audit --no-fund
+          npm --prefix tests/paperwork-ui run build
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/paperwork_browser.py
           createdb crm_paperwork_fixture
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_fixture.sql

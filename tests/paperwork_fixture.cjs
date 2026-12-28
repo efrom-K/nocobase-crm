@@ -37,9 +37,23 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
   if(u.pathname==='/rqsvc/registry/requisites'){let parts=[];for await(const p of req)parts.push(p);const {value}=JSON.parse(Buffer.concat(parts));
    return send(res,value==='0000000000'?200:503,{value:'Тестовая мастерская',data:{name:{short_with_opf:'Тестовая мастерская'},inn:value,ogrn:'TEST',address:{value:'Тестовый адрес'}}});}
   if(u.pathname.startsWith('/rqsvc/paperwork/'))return await handler(req,res,u.pathname.slice(6),{user:users[user]||{},token:user});
+  if(u.pathname==='/fixture-bundle.js'){res.writeHead(200,{'Content-Type':'application/javascript'});return res.end(fs.readFileSync(path.join(__dirname,'paperwork-ui/fixture-bundle.js')));}
+  if(u.pathname==='/registry-baseline.css'){
+   const registry=fs.readFileSync(path.join(__dirname,'../src/registry-tabs.js'),'utf8');
+   const search=fs.readFileSync(path.join(__dirname,'../src/global-search.js'),'utf8');
+   const mobile=fs.readFileSync(path.join(__dirname,'../src/_crm-mobile.js'),'utf8');
+   const rules=registry.split('\n').filter(line=>line.includes('[data-uid="ozazmpm4o4v"] .ant-table-')||line.includes('.main-registry-clickable-rows .ant-table-tbody > tr.ant-table-row:not'));
+   const searchCss=search.split('style.textContent = `')[1].split('`;')[0];
+   const mobileCss=mobile.split('st.textContent = `')[1].split('`;')[0];
+   res.writeHead(200,{'Content-Type':'text/css'});return res.end(rules.join('\n')+searchCss+mobileCss);
+  }
+  if(u.pathname==='/registry-baseline.js'){
+   res.writeHead(200,{'Content-Type':'application/javascript'});return res.end(`const {React,antd}=window.fixtureLibs;const h=React.createElement,{Table,Card,Input,Button}=antd;
+   window.fixtureRender(h('section',{className:'ant-layout-content',style:{padding:10}},h('div',{className:'cm-reg-search'},h(Input,{id:'global-search-input',placeholder:'Поиск по договорам'}),h('div',{className:'cm-reg-create'},h(Button,{id:'cm-create-btn',type:'primary'},'Создать договор'))),h('div',{style:{marginTop:8},'data-uid':'ozazmpm4o4v',className:'main-registry-clickable-rows'},h(Card,{size:'small'},h(Table,{size:'middle',rowKey:'id',dataSource:[{id:1,number:'TEST-61',object:'Тестовый двор',date:'28.12.2026',party:'Тестовая мастерская'}],columns:[['object','Объект'],['date','Дата'],['number','Номер договора'],['party','Контрагент']].map(([key,title],i)=>({title,dataIndex:key,sorter:true,sortOrder:key==='object'?'ascend':null,onCell:()=>({'data-l':title,className:i===0?'crm-m-title':undefined})})),pagination:{pageSize:20,showTotal:n=>'Всего: '+n}})))),document.querySelector('main'));`);
+  }
   if(u.pathname==='/block'){res.writeHead(200,{'Content-Type':'application/javascript'});return res.end(src);}
-  const kind=u.searchParams.get('tab')==='outgoing'?'outgoing':'journal',as=Object.hasOwn(roles,u.searchParams.get('as'))?u.searchParams.get('as'):'clerk';
-  res.writeHead(200,{'Content-Type':'text/html;charset=UTF-8'});res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Делопроизводство</h1><nav><a href="?tab=registry&as=${as}">Реестр договоров</a> · <a href="?tab=journal&as=${as}">Журнал учета</a> · <a href="?tab=outgoing&as=${as}">Исходящая корреспонденция</a></nav><main></main><script>localStorage.setItem('NOCOBASE_TOKEN','${as}');const ctx={element:document.querySelector('main'),render:h=>document.querySelector('main').innerHTML=h,api:{auth:{role:'${roles[as]}'}}},paperworkKind='${kind}';</script><script src="/block"></script>`);
+  const baseline=u.searchParams.get('tab')==='registry',kind=u.searchParams.get('tab')==='outgoing'?'outgoing':'journal',as=Object.hasOwn(roles,u.searchParams.get('as'))?u.searchParams.get('as'):'clerk';
+  res.writeHead(200,{'Content-Type':'text/html;charset=UTF-8'});res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;background:#f5f6f8;font-family:Arial,sans-serif;color:#1f2433}h1{font-size:20px;margin-top:0}nav{margin-bottom:20px}a{color:#1c2d58}main{min-width:0}</style><h1>Делопроизводство</h1><nav><a href="?tab=registry&as=${as}">Реестр договоров</a> · <a href="?tab=journal&as=${as}">Журнал учета</a> · <a href="?tab=outgoing&as=${as}">Исходящая корреспонденция</a></nav><main class="ant-layout-content"></main><script src="/fixture-bundle.js"></script>${baseline?'<link rel="stylesheet" href="/registry-baseline.css"><script src="/registry-baseline.js"></script>':`<script>localStorage.setItem('NOCOBASE_TOKEN','${as}');const ctx={element:document.querySelector('main'),render:v=>window.fixtureRender(v,document.querySelector('main')),libs:window.fixtureLibs,api:{auth:{role:'${roles[as]}'}}},paperworkKind='${kind}';</script><script src="/block"></script>`}`);
  }catch(e){if(!res.headersSent)send(res,e.status||500,{error:e.message});else res.end();}
 });
 server.listen(0,'127.0.0.1',()=>console.log(server.address().port));

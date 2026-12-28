@@ -877,14 +877,17 @@ http.createServer(async (req, res) => {
       limit('meetings-write:' + user.id, 30, 60000);
       const values = await readJson(req, 50000);
       if (values?.action === 'commentWithFile') throw new ApiError(400,'Используйте форму вложения');
-      return send(res, 200, await meetingStore().action(user, values, async task => {
+      const result = await meetingStore().action(user, values, async task => {
         const response = await fetch(NB_URL + '/api/crm_tasks:create', {
           method: 'POST', headers: {'Content-Type': 'application/json', 'X-Authenticator': 'basic', Authorization: 'Bearer ' + token},
           body: JSON.stringify(task), signal: AbortSignal.timeout(10000)
         });
         if (!response.ok) throw new ApiError(response.status === 403 ? 403 : 502, 'CRM не разрешила создать задачу');
         return (await response.json()).data;
-      }), origin);
+      });
+      // Dispatch immediately after commit; the 15-second worker remains retry fallback.
+      if (['create','addParticipant','joinSelf'].includes(values.action)) meetingStore().deliver().catch(error=>console.error('meeting notices unavailable',error.code||error.name));
+      return send(res,200,result,origin);
     }
     if (p === '/task-action' && req.method === 'POST') {
       const input = await readJson(req);

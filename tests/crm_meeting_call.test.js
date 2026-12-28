@@ -25,7 +25,7 @@ test('stale roster, API error, unavailable scope never start the call or close c
   const f=fixture([room,{supported:true,active:null}],true);f.ctx.mtBindMeetingCall(f.root,makeData());await f.button.onclick();assert.equal(f.dialog.open,true);
 });
 test('read-only, observer, and oversized meeting are disabled or hidden',()=>{
-  const f=fixture([]);const d=makeData();assert.match(f.ctx.mtMeetingCallHtml(d),/Видеозвонок/);assert.match(f.ctx.mtMeetingCallHtml(d),/не настроены/);
+  const f=fixture([]);const d=makeData();assert.match(f.ctx.mtMeetingCallHtml(d),/Видеозвонок/);assert.match(f.ctx.mtMeetingCallHtml(d),/без записи/);
   assert.equal(f.ctx.mtMeetingCallHtml({...d,canWrite:false}), '');assert.equal(f.ctx.mtMeetingCallHtml({...d,currentUserId:99}), '');
   d.people.push(...Array.from({length:6},(_,i)=>({user_id:100+i})));assert.match(f.ctx.mtMeetingCallHtml(d),/ disabled/);
 });

@@ -15,6 +15,10 @@
 4. Проверить с тестовыми ролями раздел и старые ссылки; в рабочей БД не создавать пробные договоры. Для полного E2E использовать изолированное окружение с синтетическими записями. Данные и сканы находятся в SQLite `/app/knowledge/paperwork.sqlite` (том, как у платёжного журнала); подключить к тому же регламенту бэкапов, используя online backup SQLite или согласованный снимок с WAL.
 5. Откат UI: скрыть две новые вкладки и восстановить сохранённые значения исходной страницы и вкладки, старые UID/права не менялись. Не удалять файл SQLite, пока в нём есть рабочие записи/сканы. Для отката версии requests-service использовать штатный механизм. Публикация и откат не выполняются при создании PR.
 
+## Native UI layouts (NocoBase 2.2.7+)
+
+After migration 047, apply the narrow idempotent migration `db/migrations/048_records_office_native_layouts.sql` with `psql -X -v ON_ERROR_STOP=1 -f` in the same explicitly selected database. NocoBase plugin-ui-layout filters `desktopRoutes:listAccessible/getAccessible` by layout; direct SQL route creation bypassed the normal create middleware. The fix copies only the intersection of the original page and contract registry tab layout memberships to the two new tabs. No role, business ACL, or original route is changed. The new tabs can then be checked through ordinary authenticated navigation after refreshing the page. CI checks the migration twice in a temporary database.
+
 ## Проверки
 
 `node --test tests/paperwork.test.js`; для сквозного теста: `CHROMIUM_BIN=/path/to/chrome python3 tests/paperwork_browser.py` (Playwright). Это настоящий клиент и HTTP-обработчик с SQLite в памяти и синтетическими ответами NocoBase; это **не** проверка на боевых данных. Шаг CI отдельно применяет миграцию в изолированном PostgreSQL. Для PNG можно задать `PAPERWORK_ARTIFACTS`.

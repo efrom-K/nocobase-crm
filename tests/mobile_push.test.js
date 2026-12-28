@@ -39,3 +39,13 @@ test('push shows the messenger sender and keeps the conversation destination', (
   assert.deepEqual(pushMessage({channel:'requests',preview:'Служебное содержание'}).notification,
     {title:'КН CRM · Заявки', body:'Новое уведомление в КН CRM'});
 });
+
+test('meeting notifications identify their module and retain exact private deep link', () => {
+  const {pushMessage}=require('../requests-service/mobile-push');
+  const notice={channel:'tasks',url:'/admin/meetpage01?meeting=123',preview:'Not visible on lock screen'};
+  const push=pushMessage(notice);
+  assert.deepEqual(push.notification,{title:'КН CRM · Совещания',body:'Новое уведомление в КН CRM'});
+  assert.equal(push.data.crm_path,notice.url);
+  assert.equal(push.android.notification.visibility,'PRIVATE');
+  assert.notEqual(push.android.notification.tag,pushMessage({...notice,url:'/admin/meetpage01?meeting=124'}).android.notification.tag);
+});

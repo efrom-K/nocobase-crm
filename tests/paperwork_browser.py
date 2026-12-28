@@ -6,7 +6,9 @@ from playwright.sync_api import sync_playwright, expect
 ROOT=Path(__file__).resolve().parents[1]
 def pick(page, form, label, value):
     form.get_by_role("combobox",name=label,exact=True).click()
-    page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text=value).first.click()
+    dropdown=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').last
+    dropdown.locator('.ant-select-item-option').filter(has_text=value).first.click()
+    expect(dropdown).not_to_be_visible()
 
 def style_signature(page):
     page.mouse.move(1,1)
@@ -80,7 +82,9 @@ def run():
                 page.get_by_role('button',name='Зарегистрировать письмо').click()
                 f=page.get_by_role('dialog');f.get_by_label('Номер письма').fill(str(width));pick(page,f,'Юрлицо-отправитель','ООО Тестовый отправитель А')
                 f.get_by_role('combobox',name='Организация / адресат').fill('Тестовая')
-                page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text='Тестовая мастерская · 0000000000').first.click()
+                option=page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter(has_text='Тестовая мастерская · 0000000000').first
+                expect(option).to_be_visible(timeout=12000);option.click()
+                expect(f.get_by_role('combobox',name='Организация / адресат')).to_have_value('Тестовая мастерская')
                 pick(page,f,'Договор (необязательно)','TEST-OLD');f.get_by_label('Содержание').fill('Синтетическое письмо')
                 f.get_by_role('button',name='Сохранить').click();expect(f).to_be_visible()
                 f.locator('input[type=file]').set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})

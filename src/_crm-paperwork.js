@@ -74,7 +74,7 @@
  const field=(name,label,component,rules=[],wide=false)=>h(Form.Item,{name,label,rules,key:name,className:wide?'pw-editor-wide':undefined},component);
  const required=message=>[{required:true,message}];
  function Editor({config,record,filterValue,close,changed}){
-  const [form]=Form.useForm(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[parties,setParties]=useState([]),[contracts,setContracts]=useState([]),[files,setFiles]=useState([]);
+  const [form]=Form.useForm(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[parties,setParties]=useState([]),[partyFocused,setPartyFocused]=useState(false),[contracts,setContracts]=useState([]),[files,setFiles]=useState([]);
   const [confirmDelete,setConfirmDelete]=useState(false),aliveRef=useRef(true),lookup=useRef(0),lastInn=useRef(record?.party.inn||''),auto=useRef({...record?.party});
   const name=Form.useWatch('tenant_name',form),inn=Form.useWatch('inn',form),oid=Form.useWatch('object_id',form);
   useEffect(()=>()=>{aliveRef.current=false;lookup.current++;},[]);
@@ -100,7 +100,7 @@
   },[inn]);
   useEffect(()=>{
    if(journal||!name||name.trim().length<2){setParties([]);return;}
-   let current=true;const t=setTimeout(async()=>{try{const rows=await req('/parties?'+query({q:name,object:oid}));if(current)setParties(rows.map((p,i)=>({value:p.tenant_name+(p.inn?' · '+p.inn:'')+' '+String(i+1),label:p.tenant_name+(p.inn?' · '+p.inn:''),party:p})));}catch{if(current)setParties([]);}},220);
+   setParties([]);let current=true;const t=setTimeout(async()=>{try{const rows=await req('/parties?'+query({q:name,object:oid}));if(current)setParties(rows.map((p,i)=>({value:p.tenant_name+(p.inn?' · '+p.inn:'')+' '+String(i+1),label:p.tenant_name+(p.inn?' · '+p.inn:''),party:p})));}catch{if(current)setParties([]);}},220);
    return()=>{current=false;clearTimeout(t);};
   },[name,oid]);
   useEffect(()=>{
@@ -136,7 +136,7 @@
      field('day','Дата',h(DatePicker,{format:'DD.MM.YYYY',allowClear:false,'aria-label':'Дата'}),required('Укажите дату')),
      field('number',journal?'Номер договора':'Номер письма',h(Input,{maxLength:100,placeholder:'Введите номер'}),required('Укажите номер')),
      field('inn',journal?'ИНН':'ИНН (необязательно)',h(Input,{maxLength:12,inputMode:'numeric',placeholder:'10 или 12 цифр'}),[...(journal?required('Укажите ИНН'):[]),{pattern:/^(?:\d{10}|\d{12})?$/,message:'ИНН должен состоять из 10 или 12 цифр'}]),
-     field('tenant_name',journal?'Контрагент':'Организация / адресат',journal?h(Input,{maxLength:300,placeholder:'Название контрагента'}):h(AutoComplete,{options:parties,filterOption:false,placeholder:'Начните вводить название или ФИО',onSelect:(_,opt)=>{form.setFieldsValue({tenant_name:opt.party.tenant_name,inn:opt.party.inn||'',contract:undefined});setParties([]);},maxLength:300,'aria-label':'Организация / адресат'}),required('Укажите адресата'),true),
+     field('tenant_name',journal?'Контрагент':'Организация / адресат',journal?h(Input,{maxLength:300,placeholder:'Название контрагента'}):h(AutoComplete,{options:parties,filterOption:false,open:partyFocused&&parties.length>0,onFocus:()=>setPartyFocused(true),onBlur:()=>setPartyFocused(false),onSearch:()=>setPartyFocused(true),placeholder:'Начните вводить название или ФИО',onSelect:(_,opt)=>{form.setFieldsValue({tenant_name:opt.party.tenant_name,inn:opt.party.inn||'',contract:undefined});setParties([]);setPartyFocused(false);},maxLength:300,'aria-label':'Организация / адресат'}),required('Укажите адресата'),true),
      ...(journal?Object.entries(extra).map(([k,label])=>field(k,label,h(Input,{maxLength:k==='legal_address'?1024:300}),[],k==='legal_address')):[
        field('contract','Договор (необязательно)',h(Select,{allowClear:true,showSearch:true,filterOption,options:contracts,placeholder:'Без договора','aria-label':'Договор (необязательно)'}),[],true),
        field('summary','Содержание',h(Input.TextArea,{rows:4,maxLength:2000,showCount:true,placeholder:'Краткое содержание письма'}),required('Укажите содержание'),true),

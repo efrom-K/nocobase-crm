@@ -6,6 +6,8 @@ from playwright.sync_api import sync_playwright
 from card_conversations_browser import SHELL, source
 
 FIXTURE = r"""
+if (mode === 'director') { me.roles = [{name:'company_director'}]; ctx.api.auth.role='company_director'; }
+if (mode === 'director-readonly') { me.roles = [{name:'company_director_readonly'}]; ctx.api.auth.role='company_director_readonly'; }
 if (mode === 'readonly') me.roles = [{name:'crm_readonly'}];
 rec.author_id = 2; rec.controller_id = 2; rec.executor_id = 1;
 if (mode === 'observer') { rec.author_id = 1; rec.controller_id = 1; rec.observers = [me]; }
@@ -48,6 +50,17 @@ def check(browser, width, mode):
         page.add_script_tag(content="(async (mode) => {"+SHELL.replace("l:'Обычная',c:", "l:'Обычная',d:2,c:")+FIXTURE+source('tasks')+"\n})('"+mode+"');")
         page.locator('[data-tk-card]').wait_for()
         reopen = page.get_by_role('button',name='Вернуть в работу',exact=True)
+        if mode in ('director','director-readonly','readonly'):
+            page.locator('[data-tk-card] .tk-x').click()
+            page.locator('[data-act="new"]').click()
+            page.locator('[data-n="title"]').fill('Задача директора')
+            page.locator('[data-n="executor"]').click()
+            page.locator('[data-person-picker]:has([data-n="executor"]) [data-key="u1"]').click()
+            page.locator('[data-save]').click()
+            page.locator('[data-open="15"]').wait_for()
+            assert page.evaluate("fx.single.author_id===2 && fx.single.executor_id===1")
+            assert page.evaluate("fx.sent.some(v=>v.action==='event' && v.kind==='create' && v.notifyCreated===true)")
+            return
         if mode!='writer':
             assert not reopen.count()
             return
@@ -102,7 +115,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'),headless=True)
         for width in (320,1120):
-            for mode in ('writer','readonly','observer'):
+            for mode in ('writer','readonly','observer','director','director-readonly'):
                 check(browser,width,mode)
                 print('PASS',width,mode)
         browser.close()

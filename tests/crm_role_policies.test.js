@@ -15,6 +15,7 @@ async function middleware(plugin, fixtures) {
     constructor() {
       this.app = {
         db: {
+          on() {}, // repository hooks tested separately with a transaction in registry_number_plugin.test.cjs
           sequelize: {async query(sql, {bind}) {
             operations.push({sql, bind});
             if (sql.includes('crm_accountant_objects')) {
@@ -38,7 +39,10 @@ async function middleware(plugin, fixtures) {
               },
             };
           }},
-        resourceManager: {use: fn => { this.handle = fn; }, define: () => {}},
+        resourceManager: {use: fn => {
+          const previous = this.handle;
+          this.handle = previous ? (ctx, next) => previous(ctx, () => fn(ctx, next)) : fn;
+        }, define: () => {}},
         acl: {allow: () => {}},
       };
     }
@@ -47,7 +51,7 @@ async function middleware(plugin, fixtures) {
     module: mod,
     require(name) {
       if (name === '@nocobase/server') return {Plugin};
-      if (name === './filters' || name === './guard' || name === './director-operations') return require(path.resolve(path.dirname(filename), name));
+      if (name === './filters' || name === './guard' || name === './director-operations' || name === './registry-numbers') return require(path.resolve(path.dirname(filename), name));
       throw new Error('Unexpected fixture dependency');
     },
   }, {filename});
@@ -61,6 +65,7 @@ async function action(handle, {roles, resourceName, actionName = 'list', sourceI
   const params = {};
   let allowed = false;
   const ctx = {
+    get: () => '',
     state: {currentUser: {id: 808}, currentRoles: roles},
     action: {resourceName, actionName, sourceId, mergeParams: data => Object.assign(params, data)},
     throw(status, message) { throw Object.assign(new Error(message), {status}); },

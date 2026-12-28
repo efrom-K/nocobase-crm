@@ -1,22 +1,79 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
+const {DatabaseSync}=require('node:sqlite'),{mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os'),{join}=require('node:path');
 const P=require('../requests-service/paperwork');
 const all={can:oid=>oid===null||[1,2].includes(oid),objects:new Map([[1,'Двор'],[2,'Склад']]),write:true,remove:true,global:true};
 const scoped={can:oid=>oid===2,objects:new Map([[2,'Склад']]),write:false,remove:false,global:false};
 const data={object_id:1,number:'K/1',day:'2026-12-25',party:{inn:'0000000000',tenant_name:'Пример'},summary:''};
 const letter={...data,summary:'О проверке',scan:{name:'example.pdf',data:Buffer.from('%PDF-1.6').toString('base64')}};
-test('reservation is atomic by object + number, supports dates and Cyrillic search',()=>{
+test('reservation is global across objects, supports dates and Cyrillic search',()=>{
  const db=P.createStore(':memory:');try{
  const key=db.save('journal',all,data,5);
  assert.throws(()=>db.save('journal',all,{...data,number:' k/1 '},5),{status:409});
- db.save('journal',all,{...data,object_id:2},5);
+ assert.throws(()=>db.save('journal',all,{...data,object_id:2},5),{status:409,message:'Номер договора уже занят'});
+ db.save('journal',all,{...data,object_id:2,number:'K/02'},5);
  for(const day of ['2026-02-31','31.12.26','today'])assert.throws(()=>db.save('journal',all,{...data,day},5),{status:400});
  assert.equal(db.browse('journal',scoped,new URLSearchParams({q:'примеР'})).total,1);
  assert.throws(()=>db.save('journal',scoped,data,5),{status:403});
  assert.throws(()=>db.get(key,'journal',scoped),{status:404});
- const prior=db.get(key,'journal',all);db.save('journal',all,{...data,number:'K/2',version:prior.version},5,prior);
+ const prior=db.get(key,'journal',all);
+ assert.throws(()=>db.save('journal',all,{...data,number:'K/02',version:prior.version},5,prior),{status:409});
+ db.save('journal',all,{...data,number:'K/2',version:prior.version},5,prior);
  assert.throws(()=>db.save('journal',all,{...data,version:prior.version},5,prior),{status:409});
  }finally{db.close();}
+});
+test('global journal comparison handles NFC, whitespace, case and dash variants without removing meaningful characters',()=>{
+ const db=P.createStore(':memory:');try{
+ const key=db.save('journal',all,{...data,number:'Й  01–А / 7'},5);
+ const writeScoped={...scoped,write:true};
+ assert.throws(()=>db.save('journal',writeScoped,{...data,object_id:2,number:' й\u00a001‑а / 7 '},5),{status:409,message:'Номер договора уже занят'});
+ assert.equal(db.browse('journal',writeScoped,new URLSearchParams()).total,0);
+ assert.throws(()=>db.get(key,'journal',writeScoped),{status:404});
+ for(const number of ['Й 1-А / 7','Й 01-А/7','Й 01-А . 7'])db.save('journal',all,{...data,number},5);
+ // Letter numbers are not subject to journal reservation.
+ db.save('outgoing',all,{...letter,number:'Й 01-А / 7'},5);
+ db.save('outgoing',all,{...letter,object_id:2,number:'Й 01-А / 7'},5);
+ db.save('outgoing',all,{...letter,number:'Й 01-А / 7'},5);
+ }finally{db.close();}
+});
+test('legacy duplicates and number_key values survive opening; unchanged duplicates editable, new collisions rejected',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'paperwork-reservation-')),path=join(dir,'journal.db');
+ let db,raw;try{
+ db=P.createStore(path);db.close();db=null;
+ raw=new DatabaseSync(path);
+ raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS journal_reserved ON paperwork(object_id,number_key) WHERE kind='journal'");
+ const insert=raw.prepare("INSERT INTO paperwork(kind,object_id,day,number,number_key,party,summary,created_by,updated_by) VALUES('journal',?,?,?,?,?,'',5,5)");
+ const a=Number(insert.run(1,data.day,'K  01–A','k  01–a',JSON.stringify(data.party)).lastInsertRowid);
+ const b=Number(insert.run(2,data.day,'K 01-A','k 01-a',JSON.stringify(data.party)).lastInsertRowid);
+ const c=Number(insert.run(1,data.day,'K 01-A','k 01-a',JSON.stringify(data.party)).lastInsertRowid);
+ const before=raw.prepare('SELECT * FROM paperwork ORDER BY id').all();raw.close();raw=null;
+ db=P.createStore(path);
+ raw=new DatabaseSync(path);
+ assert.deepEqual(raw.prepare('SELECT * FROM paperwork ORDER BY id').all(),before);
+ assert.ok(raw.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='journal_reserved'").get());
+ raw.close();raw=null;
+ assert.throws(()=>db.save('journal',all,{...data,number:'k\u00a001—a'},5),{status:409});
+ const prior=db.get(a,'journal',all);
+ db.save('journal',all,{...data,number:'K 01-A',summary:'Edited',version:prior.version},5,prior);
+ assert.equal(db.get(a,'journal',all).summary,'Edited');
+ assert.equal(db.get(b,'journal',all).number,'K 01-A');
+ assert.equal(db.get(c,'journal',all).number,'K 01-A');
+ const other=db.save('journal',all,{...data,number:'K/99'},5),r=db.get(other,'journal',all);
+ assert.throws(()=>db.save('journal',all,{...data,number:'k 01-a',version:r.version},5,r),{status:409});
+ assert.equal(db.get(other,'journal',all).number,'K/99');
+ db.save('journal',all,{...data,number:'K/98',version:r.version},5,r);
+ assert.equal(db.get(other,'journal',all).number,'K/98');
+ }finally{if(raw)raw.close();if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+test('two separate stores share reservation and permit non-conflicting subsequent writes',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'paperwork-reservation-')),path=join(dir,'journal.db');
+ let a,b;try{
+ a=P.createStore(path);b=P.createStore(path);
+ a.save('journal',all,data,5);
+ assert.throws(()=>b.save('journal',all,{...data,object_id:2},5),{status:409});
+ b.save('journal',all,{...data,object_id:2,number:'K/2'},5);
+ assert.equal(a.browse('journal',all,new URLSearchParams()).total,2);
+ }finally{if(b)b.close();if(a)a.close();rmSync(dir,{recursive:true,force:true});}
 });
 test('private scan mandatory, format checked, edit keeps scan, read/delete use scope and version',()=>{
  const db=P.createStore(':memory:');try{

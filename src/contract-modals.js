@@ -625,6 +625,23 @@ function cmToast(msg) {
   el.__cmToastTimer = setTimeout(function() { el.style.display = 'none'; }, 3500);
 }
 
+const CM_DUPLICATE_NUMBER = 'Этот номер договора уже используется. Укажите другой номер.';
+function cmDuplicateNumber(err) {
+  const data = err && err.response && err.response.data;
+  const entries = [err, data].concat(data && Array.isArray(data.errors) ? data.errors : []);
+  return entries.some(function(e) {
+    return e && (e.code === 'KN_CONTRACT_NUMBER_EXISTS' || e.message === CM_DUPLICATE_NUMBER || e === CM_DUPLICATE_NUMBER);
+  });
+}
+function cmSaveFailure(err, statusEl, fallback) {
+  const duplicate = cmDuplicateNumber(err);
+  if (statusEl) {
+    statusEl.textContent = duplicate ? CM_DUPLICATE_NUMBER : 'Не удалось сохранить';
+    statusEl.style.color = '#c23b3b';
+  }
+  if (duplicate) cmToast(CM_DUPLICATE_NUMBER);
+  else if (fallback) cmToast(fallback);
+}
 function cmConfirm(msg) {
   return new Promise(function(resolve) {
     const overlay = document.createElement('div');
@@ -729,11 +746,11 @@ async function loadChatMessages(contractId, source) {
   const res = await ctx.api.request({ url: 'contract_chat_messages:list', skipNotify: true, params: {
     filter: { owner_contract_id: contractId, source: source || 'active' },
     appends: ['author', 'attachment'],
-    sort: ['created_at'],
+    sort: ['-created_at','-id'],
     pageSize: 200
   } });
   const payload = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : [];
-  return Array.isArray(payload) ? payload : [];
+  return Array.isArray(payload) ? payload.slice().reverse() : [];
 }
 
 function renderChatMessages(container, list, currentUser) {
@@ -935,15 +952,19 @@ async function initChat(contractId, root, currentUser, isMember, contractNumber,
     inputWrap.innerHTML = '<div class="cm-chat-readonly">Писать могут только сотрудники, добавленные к этому договору</div>';
   }
 
-  async function refresh() {
-    try {
-      const list = await loadChatMessages(contractId, source);
-      if (!chatCol.isConnected) return;
-      renderChatMessages(messagesEl, list, currentUser);
-    } catch (e) {
-      messagesEl.innerHTML = '<div class="cm-chat-empty">Ошибка загрузки чата</div>';
-    }
-  }
+  let lastThread = null;
+  const live = window.crmThreadLive(chatCol, () => loadChatMessages(contractId, source), list => {
+    const signature = JSON.stringify(list);
+    if (signature === lastThread) return;
+    const stick = lastThread === null || messagesEl.scrollHeight - messagesEl.clientHeight - messagesEl.scrollTop < 36;
+    const scroll = messagesEl.scrollTop;
+    renderChatMessages(messagesEl, list, currentUser);
+    messagesEl.scrollTop = stick ? messagesEl.scrollHeight : scroll;
+    lastThread = signature;
+  }, {failed() {
+    if (lastThread === null) messagesEl.textContent = 'Ошибка загрузки чата';
+  }});
+  function refresh() { return live.refresh(); }
 
   function notifyOthers(preview) {
     const authorName = currentUser.nickname || currentUser.username || 'Пользователь';
@@ -3449,9 +3470,10 @@ async function openCompletedContractModal(id) {
       resBtn.style.display = '';
       resBtn.textContent = 'Вернуть в активные';
       resBtn.addEventListener('click', async function() {
+        if (Array.from(overlay.querySelectorAll('[data-active-form]')).some(function(f) { return f.style.display !== 'none'; })) { cmToast('Сначала сохраните или отмените изменения в договоре'); return; }
         resBtn.disabled = true;
         try { await restoreContract(id, contractNumber); }
-        catch (e) { cmToast('Не удалось вернуть договор из архива'); }
+        catch (e) { cmSaveFailure(e, null, 'Не удалось вернуть договор из архива'); }
         resBtn.disabled = false;
       });
     }
@@ -3595,7 +3617,11 @@ async function openContractModal(id) {
       const compBtn = overlay.querySelector('#cm-complete-btn');
       compBtn.style.display = '';
       compBtn.addEventListener('click', async function() {
-        await completeContract(id, members, contractNumber);
+        if (Array.from(overlay.querySelectorAll('[data-active-form]')).some(function(f) { return f.style.display !== 'none'; })) { cmToast('Сначала сохраните или отмените изменения в договоре'); return; }
+        compBtn.disabled = true;
+        try { await completeContract(id, members, contractNumber); }
+        catch (e) { cmSaveFailure(e, null, 'Не удалось завершить договор'); }
+        finally { compBtn.disabled = false; }
       });
     }
 
@@ -4270,7 +4296,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
         else if (!isEmpty(nv) && !isEmpty(ov) && String(nv) === String(ov)) delete values[k];
       });
       btn.disabled = true;
-      if (statusEl) statusEl.textContent = 'Сохранение…';
+      if (statusEl) { statusEl.style.color = ''; statusEl.textContent = 'Сохранение…'; }
       try {
         if (!Object.keys(values).length) { form.style.display = 'none'; readonly.style.display = ''; if (toggleBtn) toggleBtn.style.display = ''; if (statusEl) statusEl.textContent = ''; btn.disabled = false; root.__counterpartyRefresh?.(); return; }
         if (key === 'status') {
@@ -4313,8 +4339,7 @@ function wireActiveBlockEdits(root, id, r, currentUser, coll) {
         root.__counterpartyRefresh?.();
         cmToast('Сохранено');
       } catch (e) {
-        if (statusEl) statusEl.textContent = 'Не удалось сохранить';
-        cmToast('Не удалось сохранить изменения');
+        cmSaveFailure(e, statusEl, 'Не удалось сохранить изменения');
       } finally {
         btn.disabled = false;
       }
@@ -4420,21 +4445,33 @@ function wireAutoSave(root, id, stageIndex, statusElId, collectionName) {
   const statusEl = root.querySelector('#' + statusElId);
   if (!formEl || formEl.__cmFlush) return;
   let timer = null;
+  let queue = Promise.resolve();
   function doSave() {
-    const values = collectStageValues(root, stageIndex);
-    const badNames = invalidFieldNames(formEl);
-    badNames.forEach(function(n) { delete values[n]; });
-    if (collectionName === 'draft_contracts') values.last_activity_at = new Date().toISOString();
-    if (statusEl) statusEl.textContent = 'Сохранение…';
-    return updateWithHistory(collectionName || 'forming_contracts', id, values).then(function() {
-      if (statusEl) {
-        if (badNames.length) { statusEl.textContent = 'Не сохранено, исправьте: ' + badNames.map(fieldLabel).join(', '); return; }
-        statusEl.textContent = 'Сохранено';
-        setTimeout(function() { if (statusEl.textContent === 'Сохранено') statusEl.textContent = ''; }, 1500);
+    // Serialize writes so a slow duplicate rejection cannot overwrite a later successful correction.
+    const run = queue.then(async function() {
+      const values = collectStageValues(root, stageIndex);
+      const badNames = invalidFieldNames(formEl);
+      badNames.forEach(function(n) { delete values[n]; });
+      if (collectionName === 'draft_contracts') values.last_activity_at = new Date().toISOString();
+      if (statusEl) { statusEl.style.color = ''; statusEl.textContent = 'Сохранение…'; }
+      try {
+        await updateWithHistory(collectionName || 'forming_contracts', id, values);
+        if (badNames.length) {
+          if (statusEl) statusEl.textContent = 'Не сохранено, исправьте: ' + badNames.map(fieldLabel).join(', ');
+          return false;
+        }
+        if (statusEl) {
+          statusEl.textContent = 'Сохранено';
+          setTimeout(function() { if (statusEl.textContent === 'Сохранено') statusEl.textContent = ''; }, 1500);
+        }
+        return true;
+      } catch (err) {
+        cmSaveFailure(err, statusEl);
+        return false;
       }
-    }).catch(function() {
-      if (statusEl) statusEl.textContent = 'Не удалось сохранить';
     });
+    queue = run.catch(function() {});
+    return run;
   }
   function scheduleSave() {
     clearTimeout(timer);
@@ -4445,6 +4482,7 @@ function wireAutoSave(root, id, stageIndex, statusElId, collectionName) {
     el.addEventListener(evt, scheduleSave);
   });
   formEl.__cmFlush = function() { clearTimeout(timer); return doSave(); };
+  formEl.__cmCancelTimer = function() { clearTimeout(timer); };
 }
 
 function wireStageCollapseToggles(root) {
@@ -4489,7 +4527,7 @@ function wireStageEditToggles(root, id) {
     btn.addEventListener('click', async function() {
       const i = btn.getAttribute('data-edit-cancel');
       const form = root.querySelector('.cm-stage-form[data-stage="' + i + '"]');
-      if (form.__cmFlush) await form.__cmFlush();
+      if (form.__cmFlush && !(await form.__cmFlush())) return;
       const res2 = await ctx.api.resource('forming_contracts').get({ filterByTk: id });
       const r2 = (res2 && res2.data && res2.data.data) ? res2.data.data : (res2 && res2.data) ? res2.data : res2;
       const stage = STAGE_DEFS[Number(i)];
@@ -4512,7 +4550,7 @@ function wireStageEditToggles(root, id) {
     btn.addEventListener('click', async function() {
       const i = btn.getAttribute('data-edit-save');
       const form = root.querySelector('.cm-stage-form[data-stage="' + i + '"]');
-      if (form.__cmFlush) await form.__cmFlush();
+      if (form.__cmFlush && !(await form.__cmFlush())) return;
       cmToast('Сохранено');
     });
   });
@@ -4858,8 +4896,21 @@ function bindFileUpload(root, contractId, collectionName, ids, onDone, rec) {
 
 async function saveStage(id, stageIndex, root, collectionName) {
   const values = collectStageValues(root, stageIndex);
-  await updateWithHistory(collectionName || 'forming_contracts', id, values);
-  return values;
+  try {
+    await updateWithHistory(collectionName || 'forming_contracts', id, values);
+    return true;
+  } catch (err) {
+    cmSaveFailure(err, root.querySelector('#cm-save-status-' + stageIndex), 'Не удалось сохранить');
+    return false;
+  }
+}
+
+async function cmFlushOtherOpenStages(root, currentFormEl) {
+  const others = Array.from(root.querySelectorAll('.cm-stage-form')).filter(function(f) {
+    return f !== currentFormEl && f.__cmFlush && f.style.display !== 'none';
+  });
+  const result = await Promise.all(others.map(function(f) { return f.__cmFlush(); }));
+  return result.every(Boolean);
 }
 
 async function advanceStage(id, root, currentUser) {
@@ -4872,12 +4923,13 @@ async function advanceStage(id, root, currentUser) {
     return;
   }
   const currentFormEl = root.querySelector('.cm-stage-form[data-stage="' + stageIndex + '"]');
+  if (!(await cmFlushOtherOpenStages(root, currentFormEl))) return;
   const badAdv = currentFormEl ? validateForm(currentFormEl, true) : null;
   if (badAdv) { cmToast(badAdv.msg); if (badAdv.el) badAdv.el.focus(); return; }
   if (currentFormEl && currentFormEl.__cmFlush) {
-    await currentFormEl.__cmFlush();
+    if (!(await currentFormEl.__cmFlush())) return;
   } else {
-    await saveStage(id, stageIndex, root);
+    if (!(await saveStage(id, stageIndex, root))) return;
   }
   const contractNumber = r.contract_number || r.object_name || ('#' + id);
   const members = r.contract_members || [];
@@ -4901,8 +4953,8 @@ async function publishQuickContract(id, root) {
   const formEl = root.querySelector('.cm-stage-form[data-stage="quick"]');
   const bad = formEl ? validateForm(formEl, false) : null;
   if (bad) { cmToast(bad.msg); if (bad.el) bad.el.focus(); return; }
-  if (formEl && formEl.__cmFlush) await formEl.__cmFlush();
-  else await saveStage(id, 'quick', root);
+  if (formEl && formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
+  else if (!(await saveStage(id, 'quick', root))) return;
   const res = await ctx.api.resource('forming_contracts').get({ filterByTk: id, appends: ['contract_members'] });
   const r = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
   const contractNumber = r.contract_number || r.object_name || ('#' + id);
@@ -4929,12 +4981,31 @@ function contractMovePayload(f) {
   };
 }
 
+async function cmMoveSource(source, id, target, appends) {
+  const res = await ctx.api.request({
+    url: source + ':get', params: { filterByTk: id, appends: appends },
+    headers: { 'X-KN-Move-To': target }, skipNotify: true
+  });
+  const record = histPayload(res);
+  const headers = res && res.headers;
+  const ticket = headers && (typeof headers.get === 'function' ? headers.get('x-kn-move-ticket') : headers['x-kn-move-ticket']);
+  if (!record || !record.id || !Object.prototype.hasOwnProperty.call(record, 'contract_number')) throw new Error('Не удалось проверить номер исходного договора');
+  if (String(record.contract_number == null ? '' : record.contract_number).trim() && !ticket) {
+    throw new Error('Не удалось подтвердить перенос договора. Повторите попытку.');
+  }
+  return { record: record, ticket: ticket };
+}
+async function cmMoveCreate(target, payload, move) {
+  const headers = move.ticket ? { 'X-KN-Move-Ticket': move.ticket } : {};
+  return ctx.api.request({ method: 'post', url: target + ':create', data: payload, headers: headers, skipNotify: true });
+}
+
 async function completeContract(id, members, contractNumber) {
   if (!(await cmConfirm('Завершить договор «' + contractNumber + '» и перенести в «Закрытие документов»?'))) return;
-  const res = await ctx.api.resource('rental_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members'] });
-  const f = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
+  const move = await cmMoveSource('rental_contracts', id, 'completed_contracts', ['contract_files', 'contract_members']);
+  const f = move.record;
   const payload = contractMovePayload(f);
-  const createRes = await ctx.api.resource('completed_contracts').create({ values: payload });
+  const createRes = await cmMoveCreate('completed_contracts', payload, move);
   const newRec = (createRes && createRes.data && createRes.data.data) ? createRes.data.data : createRes.data;
   const newId = newRec.id;
 
@@ -4992,9 +5063,10 @@ async function restoreContract(id, contractNumber) {
   const me = await getCurrentUser();
   if (!(me && (me.__isAdmin || canManageContractLifecycle(me)))) return;
   if (!(await cmConfirm('Вернуть договор «' + contractNumber + '» из «Архива» в действующие?'))) return;
-  const f = histPayload(await ctx.api.resource('completed_contracts').get({ filterByTk: id, appends: ['contract_files', 'contract_members', 'closing_files'] }));
+  const move = await cmMoveSource('completed_contracts', id, 'rental_contracts', ['contract_files', 'contract_members', 'closing_files']);
+  const f = move.record;
   if (!closingCanRestore(f)) { cmToast('Возврат в активные недоступен: в архиве зафиксирован расчёт обеспечительного платежа'); return; }
-  const createRes = await ctx.api.resource('rental_contracts').create({ values: contractMovePayload(f) });
+  const createRes = await cmMoveCreate('rental_contracts', contractMovePayload(f), move);
   const newRec = (createRes && createRes.data && createRes.data.data) ? createRes.data.data : createRes.data;
   const newId = newRec.id;
   const post = function(url, body) {
@@ -5040,8 +5112,8 @@ function formingNotes(f) {
 async function finalizeContract(id, members, contractNumber, fromDraft) {
   const srcColl = fromDraft ? 'draft_contracts' : 'forming_contracts', srcType = fromDraft ? 'draft' : 'forming';
   if (!(await cmConfirm(fromDraft ? 'Опубликовать срочный договор сразу в «Активные»?' : 'Завершить оформление и перевести договор в «Активные»?'))) return;
-  const res = await ctx.api.resource(srcColl).get({ filterByTk: id, appends: fromDraft ? ['contract_files'] : ['contract_files', 'contract_members'] });
-  const f = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
+  const move = await cmMoveSource(srcColl, id, 'rental_contracts', fromDraft ? ['contract_files'] : ['contract_files', 'contract_members']);
+  const f = move.record;
   const payload = {
     contract_number: f.contract_number, date_signed: f.date_signed, date_act: f.date_act,
     object_name: f.object_name, object_kind: f.object_kind, tenant_name: f.tenant_name, area_sqm: f.area_sqm, area_lines: f.area_lines || null,
@@ -5056,7 +5128,7 @@ async function finalizeContract(id, members, contractNumber, fromDraft) {
     kpp: f.kpp, ogrn: f.ogrn, legal_address: f.legal_address, director: f.director, director_post: f.director_post, tenant_type: f.tenant_type, passport: f.passport, passport_issued: f.passport_issued,
     contract_scan_url: f.contract_scan_url, act_scan_url: f.act_scan_url, notes: formingNotes(f)
   };
-  const createRes = await ctx.api.resource('rental_contracts').create({ values: payload });
+  const createRes = await cmMoveCreate('rental_contracts', payload, move);
   const newRec = (createRes && createRes.data && createRes.data.data) ? createRes.data.data : createRes.data;
   const newId = newRec.id;
 
@@ -5106,23 +5178,31 @@ async function finalizeContract(id, members, contractNumber, fromDraft) {
     cmToast('Договор перенесён, но черновик не удалился — уберите вручную');
   }
   if (fromDraft) { closeDraftModal(true); if (window.refreshDraftsList) window.refreshDraftsList(); }
-  else closeFormingModal();
+  else closeFormingModal(true);
   cmToast('Готово: договор переведён в «Активные»');
   setTimeout(function() { location.reload(); }, 400);
 }
 
-function closeFormingModal(immediate) {
+async function closeFormingModal(immediate) {
   const root = document.getElementById('forming-modal-root');
-  if (!root) return;
+  if (!root || root.__cmClosing || root.__cmCheckingClose) return;
+  immediate = immediate === true;
+  const forms = Array.from(root.querySelectorAll('.cm-stage-form')).filter(function(f) { return f.__cmFlush; });
+  if (!immediate) {
+    root.__cmCheckingClose = true;
+    try {
+      const results = await Promise.all(forms.filter(function(f) { return f.style.display !== 'none'; }).map(function(f) { return f.__cmFlush(); }));
+      if (!results.every(Boolean) && !(await cmConfirm('Изменения не сохранены. Закрыть карточку без них?'))) return;
+    } finally { root.__cmCheckingClose = false; }
+  }
+  forms.forEach(function(f) { f.__cmCancelTimer?.(); });
   root.__cmClosing = true;
   root.__counterpartyCleanup?.();
   if (cmLatestCard === root) cmLatestCard = null;
-  const flushes = [];
-  root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
   document.removeEventListener('keydown', onFormingModalEscape);
   const draftId = root.__cmContractId;
   if (draftId) {
-    Promise.all(flushes).then(function() { return purgeIfEmptyDraft(draftId); }).catch(function() {});
+    Promise.resolve().then(function() { return purgeIfEmptyDraft(draftId); }).catch(function() {});
   }
   if (immediate) {
     root.remove();
@@ -5184,18 +5264,26 @@ async function purgeIfEmptyDraftRecord(id) {
   } catch (e) { /* best-effort: пустой черновик просто останется в базе, ничего не ломаем */ }
 }
 
-function closeDraftModal(immediate) {
+async function closeDraftModal(immediate) {
   const root = document.getElementById('draft-modal-root');
-  if (!root) return;
+  if (!root || root.__cmClosing || root.__cmCheckingClose) return;
+  immediate = immediate === true;
+  const forms = Array.from(root.querySelectorAll('.cm-stage-form')).filter(function(f) { return f.__cmFlush; });
+  if (!immediate) {
+    root.__cmCheckingClose = true;
+    try {
+      const results = await Promise.all(forms.filter(function(f) { return f.style.display !== 'none'; }).map(function(f) { return f.__cmFlush(); }));
+      if (!results.every(Boolean) && !(await cmConfirm('Изменения не сохранены. Закрыть карточку без них?'))) return;
+    } finally { root.__cmCheckingClose = false; }
+  }
+  forms.forEach(function(f) { f.__cmCancelTimer?.(); });
   root.__cmClosing = true;
   root.__counterpartyCleanup?.();
   if (cmLatestCard === root) cmLatestCard = null;
-  const flushes = [];
-  root.querySelectorAll('.cm-stage-form').forEach(function(f) { if (f.__cmFlush) flushes.push(f.__cmFlush()); });
   document.removeEventListener('keydown', onDraftModalEscape);
   const draftId = root.__cmContractId;
   if (draftId) {
-    Promise.all(flushes).then(function() { return purgeIfEmptyDraftRecord(draftId); }).then(function() {
+    Promise.resolve().then(function() { return purgeIfEmptyDraftRecord(draftId); }).then(function() {
       const panel = document.getElementById('cm-drafts-panel');
       if (!immediate && panel && panel.style.display !== 'none') refreshDraftsList();
     }).catch(function() {});
@@ -5216,29 +5304,30 @@ function wireAutoSaveDraftLazy(root, stageOrQuick, statusElId, isQuick, currentU
   const statusEl = root.querySelector('#' + statusElId);
   if (!formEl || formEl.__cmFlush) return;
   let timer = null;
-  let creating = false;
+  let creating = null;
   function doSave() {
-    if (creating) return Promise.resolve();
+    if (creating) return creating;
     const values = collectStageValues(root, stageOrQuick);
     const badNames = invalidFieldNames(formEl);
     badNames.forEach(function(n) { delete values[n]; });
     const hasAny = Object.keys(values).some(function(k) { return values[k] !== null && values[k] !== '' && values[k] !== false; });
-    if (!hasAny) { if (statusEl) statusEl.textContent = ''; return Promise.resolve(); }
-    creating = true;
-    if (statusEl) statusEl.textContent = 'Сохранение…';
-    return ctx.api.resource('draft_contracts').create({ values: Object.assign({}, values, areaLinesUpdates(values, 'draft_contracts', isQuick), { is_quick: !!isQuick, created_by_id: currentUserId, last_activity_at: new Date().toISOString() }) })
+    if (!hasAny) { if (statusEl) statusEl.textContent = ''; return Promise.resolve(true); }
+    if (statusEl) { statusEl.style.color = ''; statusEl.textContent = 'Сохранение…'; }
+    creating = ctx.api.resource('draft_contracts').create({ values: Object.assign({}, values, areaLinesUpdates(values, 'draft_contracts', isQuick), { is_quick: !!isQuick, created_by_id: currentUserId, last_activity_at: new Date().toISOString() }) })
       .then(function(res) {
         const rec = (res && res.data && res.data.data) ? res.data.data : res.data;
         if (statusEl) {
           statusEl.textContent = 'Сохранено';
           setTimeout(function() { if (statusEl.textContent === 'Сохранено') statusEl.textContent = ''; }, 1500);
         }
-        return onCreated(rec.id);
+        return Promise.resolve(onCreated(rec.id)).then(function() { return true; });
       })
-      .catch(function() {
-        creating = false;
-        if (statusEl) statusEl.textContent = 'Не удалось сохранить';
+      .catch(function(err) {
+        creating = null;
+        cmSaveFailure(err, statusEl);
+        return false;
       });
+    return creating;
   }
   function scheduleSave() {
     clearTimeout(timer);
@@ -5251,6 +5340,7 @@ function wireAutoSaveDraftLazy(root, stageOrQuick, statusElId, isQuick, currentU
     el.addEventListener('input', function(e) { if (!e.isTrusted) scheduleSave(); });
   });
   formEl.__cmFlush = function() { clearTimeout(timer); return doSave(); };
+  formEl.__cmCancelTimer = function() { clearTimeout(timer); };
 }
 
 // перерисовка модалки после создания черновика не должна мешать вводу: запоминаем значения, фокус, курсор и прокрутку
@@ -5284,10 +5374,11 @@ async function advanceDraftStage(id, root) {
   const stageIndex = r.current_stage || 0;
   const stage = STAGE_DEFS[stageIndex];
   const currentFormEl = root.querySelector('.cm-stage-form[data-stage="' + stageIndex + '"]');
+  if (!(await cmFlushOtherOpenStages(root, currentFormEl))) return;
   const badAdv = currentFormEl ? validateForm(currentFormEl, true) : null;
   if (badAdv) { cmToast(badAdv.msg); if (badAdv.el) badAdv.el.focus(); return; }
-  if (currentFormEl && currentFormEl.__cmFlush) await currentFormEl.__cmFlush();
-  else await saveStage(id, stageIndex, root, 'draft_contracts');
+  if (currentFormEl && currentFormEl.__cmFlush) { if (!(await currentFormEl.__cmFlush())) return; }
+  else if (!(await saveStage(id, stageIndex, root, 'draft_contracts'))) return;
   // подтверждение этапа в черновике = публикация: договор уходит в «Формирующиеся» и продолжает со следующего этапа
   const nextStage = Math.min(stageIndex + 1, STAGE_DEFS.length - 1);
   await publishDraftContract(id, root, nextStage, stage.title);
@@ -5314,7 +5405,8 @@ async function publishQuickDraftToActive(id, root) {
   if (formEl) {
     const bad = validateForm(formEl, false);
     if (bad) { cmToast(bad.msg); if (bad.el) bad.el.focus(); return; }
-    if (formEl.__cmFlush) await formEl.__cmFlush();
+    if (formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
+    else if (!(await saveStage(id, 'quick', root, 'draft_contracts'))) return;
   }
   const res = await ctx.api.resource('draft_contracts').get({ filterByTk: id });
   const f = histPayload(res) || {};
@@ -5327,14 +5419,15 @@ async function publishDraftContract(id, root, nextStage, doneStageTitle) {
   if (formEl) {
     const bad = validateForm(formEl, false);
     if (bad) { cmToast(bad.msg); if (bad.el) bad.el.focus(); return; }
-    if (formEl.__cmFlush) await formEl.__cmFlush();
+    if (formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
+    else if (!(await saveStage(id, 'quick', root, 'draft_contracts'))) return;
   }
   const confirmText = doneStageTitle
     ? 'Этап «' + doneStageTitle + '» подтверждён. Перевести договор в «Формирующиеся»? Он станет виден коллегам, оформление продолжится с этапа «' + STAGE_DEFS[nextStage || 0].title + '».'
     : 'Перевести договор в «Формирующиеся»? Он станет виден коллегам, работу над ним можно продолжить вместе.';
   if (!(await cmConfirm(confirmText))) return;
-  const res = await ctx.api.resource('draft_contracts').get({ filterByTk: id, appends: ['contract_files'] });
-  const f = (res && res.data && res.data.data) ? res.data.data : (res && res.data) ? res.data : res;
+  const move = await cmMoveSource('draft_contracts', id, 'forming_contracts', ['contract_files']);
+  const f = move.record;
   const contractNumber = f.contract_number || f.object_name || ('#' + id);
   const payload = {
     contract_number: f.contract_number, date_signed: f.date_signed, date_act: f.date_act,
@@ -5351,7 +5444,7 @@ async function publishDraftContract(id, root, nextStage, doneStageTitle) {
     actual_start_date: f.actual_start_date, contract_scan_url: f.contract_scan_url, act_scan_url: f.act_scan_url,
     notes: f.notes, is_quick: f.is_quick, kpp: f.kpp, ogrn: f.ogrn, legal_address: f.legal_address, director: f.director, director_post: f.director_post, tenant_type: f.tenant_type, passport: f.passport, passport_issued: f.passport_issued,
   };
-  const createRes = await ctx.api.resource('forming_contracts').create({ values: payload });
+  const createRes = await cmMoveCreate('forming_contracts', payload, move);
   const newRec = (createRes && createRes.data && createRes.data.data) ? createRes.data.data : createRes.data;
   const newId = newRec.id;
 
@@ -5518,7 +5611,7 @@ async function openDraftModal(id, isQuickHint) {
         pubFormBtn.addEventListener('click', async function(e) {
           e.target.disabled = true;
           try { await publishDraftContract(realId, overlay); }
-          catch (err) { cmToast('Не удалось опубликовать договор'); }
+          catch (err) { cmSaveFailure(err, null, 'Не удалось опубликовать договор'); }
           finally { if (document.getElementById('draft-modal-root')) e.target.disabled = false; }
         });
       }
@@ -5528,14 +5621,16 @@ async function openDraftModal(id, isQuickHint) {
         const btn = e.target; btn.disabled = true;
         try {
           const formEl = overlay.querySelector('.cm-stage-form[data-stage="quick"]');
-          if (formEl && formEl.__cmFlush) await formEl.__cmFlush();
+          if (formEl && formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
+          else if (!(await saveStage(realId, 'quick', overlay, 'draft_contracts'))) return;
           cmToast('Сохранено');
-        } catch (err) { cmToast('Не удалось сохранить'); } finally { btn.disabled = false; }
+        } catch (err) { cmSaveFailure(err, null, 'Не удалось сохранить'); } finally { btn.disabled = false; }
       });
       if (pubBtn) pubBtn.addEventListener('click', async function(e) {
         e.target.disabled = true;
         try { await publishQuickDraftToActive(realId, overlay); }
-        catch (err) { cmToast('Не удалось опубликовать договор'); e.target.disabled = false; }
+        catch (err) { cmSaveFailure(err, null, 'Не удалось опубликовать договор'); }
+        finally { if (document.getElementById('draft-modal-root')) e.target.disabled = false; }
       });
     } else {
       const stageIndex = r.current_stage || 0;
@@ -5556,15 +5651,15 @@ async function openDraftModal(id, isQuickHint) {
         const btn = e.target; btn.disabled = true;
         try {
           const formEl = overlay.querySelector('.cm-stage-form[data-stage="' + stageIndex + '"]');
-          if (formEl && formEl.__cmFlush) await formEl.__cmFlush();
+          if (formEl && formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
           else await saveStage(realId, stageIndex, overlay, 'draft_contracts');
-        } catch (err) { cmToast('Не удалось сохранить'); } finally { btn.disabled = false; }
+        } catch (err) { cmSaveFailure(err, null, 'Не удалось сохранить'); } finally { btn.disabled = false; }
       });
       const advBtn = overlay.querySelector('#cm-stage-advance');
       if (advBtn) advBtn.addEventListener('click', async function(e) {
         e.target.disabled = true;
         try { await advanceDraftStage(realId, overlay); }
-        catch (err) { cmToast('Не удалось перейти дальше'); }
+        catch (err) { cmSaveFailure(err, null, 'Не удалось перейти дальше'); }
         finally { if (document.getElementById('draft-modal-root')) e.target.disabled = false; }
       });
     }
@@ -5918,7 +6013,7 @@ async function openFormingContractModal(id) {
               method: 'POST', headers: { Authorization: 'Bearer ' + authToken() }
             });
           } catch (e) { /* best-effort */ }
-          closeFormingModal();
+          closeFormingModal(true);
           cmToast('Черновик удалён');
           setTimeout(function() { location.reload(); }, 400);
         } catch (e) {
@@ -5970,11 +6065,11 @@ async function openFormingContractModal(id) {
         btn.disabled = true;
         try {
           const formEl = overlay.querySelector('.cm-stage-form[data-stage="quick"]');
-          if (formEl && formEl.__cmFlush) await formEl.__cmFlush();
-          else await saveStage(id, 'quick', overlay);
+          if (formEl && formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
+          else if (!(await saveStage(id, 'quick', overlay))) return;
           cmToast('Сохранено');
         } catch (err) {
-          cmToast('Не удалось сохранить');
+          cmSaveFailure(err, null, 'Не удалось сохранить');
         } finally {
           btn.disabled = false;
         }
@@ -5985,7 +6080,7 @@ async function openFormingContractModal(id) {
           await publishQuickContract(id, overlay);
           e.target.disabled = false;
         } catch (err) {
-          cmToast('Не удалось опубликовать договор');
+          cmSaveFailure(err, null, 'Не удалось опубликовать договор');
           e.target.disabled = false;
         }
       });
@@ -6011,10 +6106,10 @@ async function openFormingContractModal(id) {
         btn.disabled = true;
         try {
           const formEl = overlay.querySelector('.cm-stage-form[data-stage="' + stageIndex + '"]');
-          if (formEl && formEl.__cmFlush) await formEl.__cmFlush();
+          if (formEl && formEl.__cmFlush) { if (!(await formEl.__cmFlush())) return; }
           else await saveStage(id, stageIndex, overlay);
         } catch (err) {
-          cmToast('Не удалось сохранить');
+          cmSaveFailure(err, null, 'Не удалось сохранить');
         } finally {
           btn.disabled = false;
         }
@@ -6025,7 +6120,7 @@ async function openFormingContractModal(id) {
           await advanceStage(id, overlay, currentUser);
           e.target.disabled = false;
         } catch (err) {
-          cmToast('Не удалось перейти на следующий этап');
+          cmSaveFailure(err, null, 'Не удалось перейти на следующий этап');
           e.target.disabled = false;
         }
       });

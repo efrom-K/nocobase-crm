@@ -12,3 +12,9 @@ INSERT INTO "rolesDesktopRoutes"("roleName","desktopRouteId") VALUES ('both',11)
 INSERT INTO "dataSourcesRolesResources" SELECT 10+n,'global','main',collection FROM unnest(ARRAY['rental_contracts','forming_contracts','completed_contracts','contract_objects']) WITH ORDINALITY t(collection,n);
 INSERT INTO "dataSourcesRolesResources" SELECT 20+n,'scoped','main',collection FROM unnest(ARRAY['rental_contracts','forming_contracts','completed_contracts','contract_objects']) WITH ORDINALITY t(collection,n);
 INSERT INTO "dataSourcesRolesResourcesActions" SELECT id,'view',CASE WHEN id=22 THEN 45 ELSE NULL END FROM "dataSourcesRolesResources";
+
+CREATE TABLE "desktopRoutesUiLayouts" ("desktopRouteId" bigint,"uiLayoutUid" text,"createdAt" timestamptz NOT NULL DEFAULT now(),"updatedAt" timestamptz NOT NULL DEFAULT now(),PRIMARY KEY("desktopRouteId","uiLayoutUid"));
+INSERT INTO "desktopRoutesUiLayouts"("desktopRouteId","uiLayoutUid") VALUES (11,'admin'),(12,'admin'),(11,'page-only-layout'),(12,'tab-only-layout');
+
+CREATE TABLE "main_desktopRoutes_path" ("nodePk" bigint PRIMARY KEY,path varchar,"rootPk" bigint);
+INSERT INTO "main_desktopRoutes_path" VALUES (11,'/11',11),(12,'/11/12',11);

@@ -374,6 +374,79 @@
       + (layout === value ? ' class="on"' : '') + '>' + label + '</button>').join('') + '</div>';
   };
 
+  // One independent poll per mounted thread; no board/card refresh and no socket dependency.
+  window.crmThreadLive = function (root, load, apply, options = {}) {
+    const identity = () => JSON.stringify([localStorage.getItem('NOCOBASE_TOKEN'), api.auth?.role]);
+    const scope = identity(), pathname = location.pathname, interval = 3000;
+    let stopped = false, inFlight = null, timer = null, revision = 0, failures = 0;
+    const valid = () => {
+      if (stopped) return false;
+      if (!root.isConnected || location.pathname !== pathname || scope !== identity()) {
+        if (root.isConnected && scope !== identity()) root.replaceChildren();
+        stop(); return false;
+      }
+      const dialog = root.closest('dialog');
+      if (dialog && !dialog.open) { stop(); return false; }
+      return true;
+    };
+    const visible = () => valid() && !document.hidden && root.getClientRects().length > 0;
+    function schedule(delay = interval) {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(() => {
+        if (!valid()) return;
+        if (visible()) run(false);
+        else schedule();
+      }, delay);
+    }
+    function stop() {
+      stopped = true; revision++; clearTimeout(timer);
+      window.removeEventListener('focus', wake); window.removeEventListener('online', wake);
+      window.removeEventListener('popstate', wake); window.removeEventListener('storage', wake);
+      document.removeEventListener('visibilitychange', wake);
+    }
+    function wake() {
+      if (visible() && !inFlight) run(false);
+    }
+    async function run(force) {
+      if (!valid() || (!force && !visible())) return;
+      if (inFlight) {
+        if (!force) return;
+        revision++; await inFlight;
+        if (!valid()) return;
+        if (inFlight) return run(true);
+      }
+      const pass = ++revision;
+      clearTimeout(timer);
+      inFlight = (async () => {
+        try {
+          const result = await load();
+          if (!valid() || pass !== revision) return;
+          apply(result); failures = 0;
+        } catch (error) {
+          if (!valid() || pass !== revision) return;
+          const status = error?.status || error?.response?.status;
+          if ([401,403,404].includes(status)) {
+            root.replaceChildren(); root.textContent = 'Переписка недоступна для текущего пользователя'; stop(); return;
+          }
+          failures = Math.min(failures+1, 3); options.failed?.();
+        }
+      })();
+      try { await inFlight; } finally {
+        inFlight = null;
+        if (valid()) schedule(interval * Math.pow(2, failures));
+      }
+    }
+    window.addEventListener('focus', wake); window.addEventListener('online', wake);
+    window.addEventListener('popstate', wake); window.addEventListener('storage', wake);
+    document.addEventListener('visibilitychange', wake);
+    schedule();
+    return { refresh: () => run(true), accept(value) {
+      // A local write may return a newer snapshot before an older poll completes.
+      revision++;
+      if (valid()) { apply(value); failures = 0; schedule(); }
+    }, stop, valid };
+  };
+
   // Common card thread. Only data and capabilities supplied by this card are used;
   // no directory/role lookups, no access to the standalone messenger.
   window.crmCardChat = function (root, options) {
@@ -506,8 +579,15 @@
       if (empty) empty.hidden = q('toggle').checked && !q('history').hidden;
     }
     q('toggle').onchange = toggleHistory;
+    let lastThread = null;
     function update(entries) {
       if (!root.isConnected) return;
+      const signature = JSON.stringify(entries);
+      if (signature === lastThread) return;
+      const stickBottom = lastThread === null || thread.scrollHeight - thread.clientHeight - thread.scrollTop < 36;
+      const scroll = thread.scrollTop;
+      lastThread = signature;
+
       const count = entries.filter(row => row.system).length;
       q('history').hidden = !count; q('count').textContent = '(' + count + ')';
       files = [];
@@ -530,7 +610,7 @@
         if (!q('files').hidden) buildFiles();
         previews(thread);
       }
-      thread.scrollTop = thread.scrollHeight;
+      thread.scrollTop = stickBottom ? thread.scrollHeight : scroll;
       options.onCount?.(entries.length - count);
     }
     const form = q('compose');
@@ -574,7 +654,7 @@
     return {update, failed() {
       if (!root.isConnected) return;
       thread.removeAttribute('aria-busy');
-      thread.textContent = 'Не удалось загрузить переписку и историю';
+      if (lastThread === null) thread.textContent = 'Не удалось загрузить переписку и историю';
     }};
   };
 
@@ -1598,23 +1678,27 @@
           + (manage ? '<section class="tk-card-section">' + manage + '</section>' : '') + '</aside>'
           + '<section class="tk-tl"></section></div><p class="tk-hint" role="status" data-pay-status></p>';
         bindTaskPeople(body);
-        const chat = window.crmCardChat(body.querySelector('.tk-tl'), {
+        const threadRoot = body.querySelector('.tk-tl');
+        const chat = window.crmCardChat(threadRoot, {
           title:'Переписка по оплате', me:P.me?.id,
+          onCount:n => { body.querySelector('[data-pay-pane=chat]').textContent = 'Переписка' + (n ? ' (' + n + ')' : ''); },
           members:[{name:r.author}, ...r.awaiting, ...(r.subscribers || [])],
           limit:2000, accept:'.pdf,.jpg,.jpeg,.png', downloadOnly:true,
           fetchFile:file => paymentApi('payments/' + id + '/files/' + file.id),
           send:r.readOnly || r.canDiscuss === false ? null : async (text, file) => {
             await paymentApi('payments/' + id, {action:'message',comment:text,file:await paymentFile(file)});
-            if (body.isConnected) await render();
+            await live.refresh();
             body.querySelector('[data-cc-compose] textarea')?.focus({preventScroll:true});
           }
         });
         body.querySelector('[data-cc-toggle]').checked = showSystem;
-        chat.update(r.history.map(entry => ({
+        const paintThread = record => chat.update(record.history.map(entry => ({
           author:entry.author, id:entry.authorId, text:entry.text, system:isSystem(entry),
-          file:entry.fileId && r.files.find(file => file.id === entry.fileId),
+          file:entry.fileId && record.files.find(file => file.id === entry.fileId),
           time:paymentDate(entry.date) + (entry.date?.includes('T') ? ' · ' + new Date(entry.date).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}) : '')
         })));
+        paintThread(r);
+        const live = window.crmThreadLive(threadRoot, async () => (await paymentApi('payments/' + id)).record, paintThread, {failed:chat.failed});
         const thread = body.querySelector('.tk-thread');
         const panes = body.querySelectorAll('[data-pay-pane]');
         function selectPane(pane) {

@@ -529,7 +529,7 @@ function tkOpenNew(preset) {
     + '<div class="tk-f"><label>Кому <i>*</i></label>' + tkPersonPicker('data-n="executor"', 'Исполнитель', preset.executor || '', 'Выберите сотрудника') + '</div>'
     + '<div class="tk-f"><label>Срок</label><input type="date" data-n="due_date" min="2000-01-01" max="2099-12-31" value="' + tkAddWorkDays(TK_URG.normal.d) + '">'
     + '<div class="tk-quickdue"><button type="button" data-due="0">сегодня</button><button type="button" data-due="1">завтра</button><button type="button" data-due="7">через неделю</button><button type="button" data-due="">без срока</button></div></div>'
-    + (tkRoleReadOnly() ? '' : '<div class="tk-f"><label>Повтор</label><select data-n="repeat" aria-label="Повтор">'
+    + ('<div class="tk-f"><label>Повтор</label><select data-n="repeat" aria-label="Повтор">'
       + Object.keys(TK_REPEAT).map(k => '<option value="' + k + '">' + TK_REPEAT[k] + '</option>').join('') + '</select></div>'
       + '<div class="tk-f" data-repeat-count hidden><label>Количество задач, включая первую</label><input data-n="count" aria-label="Количество задач" type="number" step="1" min="2" max="24" value="6"></div>'
       + '<div class="tk-hint full" data-series-hint aria-live="polite" hidden></div>')
@@ -650,10 +650,8 @@ function tkOpenNew(preset) {
         const fileId = selectedFile ? await tkUpload(selectedFile) : null;
         const rec = tkRows(await ctx.api.resource('crm_tasks').create({ values: vals }))[0];
         if (window.crmRefreshTaskCount) window.crmRefreshTaskCount();
-        await tkEvent(rec.id, 'create', 'Поставил задачу' + (fileId ? ', приложил файл' : ''), fileId);
-        tkNotify(vals.executor_id, 'Новая задача №' + rec.id, (urg === 'asap' ? 'Горит! ' : urg === 'urgent' ? 'Срочно: ' : '') + title + (due ? ' (срок ' + tkDate(due) + ')' : ''), rec.id);
-        if (ctl !== vals.executor_id) tkNotify(ctl, 'Задача №' + rec.id, 'Вы проверяете: ' + title, rec.id);
-        vals.observers.filter(function(id) { return id !== ctl && id !== vals.executor_id; }).forEach(function(id) { tkNotify(id, 'Задача №' + rec.id, 'Вы наблюдаете: ' + title, rec.id); });
+        await tkParticipantAction({id:rec.id}, 'event', {kind:'create', text:'Поставил задачу' + (fileId ? ', приложил файл' : ''),
+          fileId:fileId || null, notifyCreated:true});
       }
       m.remove();
       tkToast(many ? 'Создано задач: ' + count.value : 'Задача поставлена: ' + ex.name);
@@ -816,21 +814,16 @@ async function tkRenderCard(m, t) {
   };
   panes.forEach(function(button) { button.addEventListener('click', function() { selectPane(button.getAttribute('data-pane')); }); });
   selectPane(box.getAttribute('data-task-pane') || 'details');
-  let revision = 0;
-  async function refreshThread() {
-    const current = ++revision;
-    try {
-      const evs = tkRows(await ctx.api.resource('crm_task_events').list({
+  const live = window.crmThreadLive(thread.closest('.crm-card-chat'), async () => tkRows(await ctx.api.resource('crm_task_events').list({
         filter: {task_id:t.id}, sort: ['createdAt','id'], appends:['file'], paginate:false
-      }));
-      if (current !== revision || !thread.isConnected) return;
+      })), evs => {
       chat.update(evs.map(x => ({
         id:x.author_id, author:tkWho(x.author_id,x.author_name), text:x.text, time:tkDateTime(x.createdAt),
         system:x.kind !== 'comment' && !x.file,
         file:x.file && {name:(x.file.title || 'файл') + (x.file.extname || ''), url:x.file.url, size:x.file.size, type:x.file.mimetype}
       })));
-    } catch { if (current === revision) chat.failed(); }
-  }
+  }, {failed:chat.failed});
+  function refreshThread() { return live.refresh(); }
   await refreshThread();
 }
 // действие по задаче: где нужен ввод — встроенная форма, без окон браузера

@@ -100,7 +100,7 @@ async function messengerUnread(token, conversationId) {
 if (!window.crmRefreshMenuBadges) {
   (function () {
     const aliases = {
-      tskpage01: 'Задачи', payreqpage1: 'Заявки на оплату', j3a32zo1jzo: 'Объекты',
+      tskpage01: 'Задачи', meetpage01: 'Совещания', payreqpage1: 'Заявки на оплату', j3a32zo1jzo: 'Объекты',
       b5znz7yxpy3: 'Реестр договоров', hrdash01: 'Кадры', hometabhr01: 'Кадры',
       ahodash01: 'АХО', hometabaho1: 'АХО'
     };

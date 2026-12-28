@@ -14,7 +14,7 @@ ORIGIN='https://notification-fixture.test'
 def main():
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CHROME_BIN','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),args=['--disable-background-networking'])
-        def fixture(width,native,touch=True):
+        def fixture(width,native,touch=True,meeting=False):
             c=browser.new_context(viewport={'width':width,'height':750},has_touch=touch,is_mobile=touch)
             page=c.new_page();page.set_default_timeout(5000)
             now=int(time.time()*1000)
@@ -23,6 +23,8 @@ def main():
                         'status':'unread','receiveTimestamp':now-60000-i if received is None else received,
                         'channelName':'status','options':{'url':'/admin/tskpage01'}}
             data={'a':[row(i) for i in range(125)],'b':[row(1,'B')],'failed':False,'hang':False,'newer':False}
+            if meeting:
+                data['a']=[dict(row(1),title='Ответ на приглашение',channelName='tasks',options={'url':'/admin/meetpage01?meeting=77'})]
             writes=[];held=[];fail=[];calls=[]
             page.on('pageerror',lambda e:fail.append(str(e)))
             def route(r):
@@ -30,7 +32,7 @@ def main():
                 if uri.netloc!='notification-fixture.test': fail.append('Outbound: '+uri.netloc);r.abort();return
                 if uri.path.startswith('/admin/'):
                     header='<button type="button" id="native" aria-label="Уведомления"><span class="ant-badge"><span class="anticon-bell">К</span></span></button>' if native else ''
-                    r.fulfill(content_type='text/html',body='<meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>КН CRM</title>'+header+'<nav><div class="ant-menu-item">Задачи</div></nav>');return
+                    r.fulfill(content_type='text/html',body='<meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>КН CRM</title>'+header+'<nav><div class="ant-menu-item">Задачи</div><div class="ant-menu-item">Совещания</div></nav>');return
                 account=(r.request.headers.get('authorization') or '').replace('Bearer fixture-','')
                 assert account in ['a','b'],account
                 params=parse_qs(uri.query)
@@ -44,6 +46,9 @@ def main():
                     offset=int(params.get('offset',['0'])[0]);limit=int(params.get('limit',['20'])[0]);body={'data':{'messages':selected[offset:offset+limit]}}
                 elif uri.path=='/api/notificationInAppMessages:updateMyOwn':
                     assert r.request.method=='POST' and r.request.post_data_json=={'status':'read'},r.request.post_data
+                    if meeting and 'filterByTk' in params:
+                        assert params['filterByTk']==['A1']
+                        rows[0]['status']='read';writes.append((account,'A1'));r.fulfill(status=204);return
                     assert set(filt)=={'status','receiveTimestamp'} and filt['status']=='unread',filt
                     cutoff=filt['receiveTimestamp']['$lte'];assert isinstance(cutoff,int)
                     writes.append((account,cutoff))
@@ -65,7 +70,7 @@ def main():
               window.switchSession=account=>{localStorage.setItem('NOCOBASE_TOKEN','fixture-'+account);window.dispatchEvent(new StorageEvent('storage',{key:'NOCOBASE_TOKEN'}));};
             }""")
             page.add_script_tag(content=JS)
-            expect(page).to_have_title('(99+) КН CRM')
+            expect(page).to_have_title('(1) КН CRM' if meeting else '(99+) КН CRM')
             assert page.evaluate('fixtureTimers.map(t=>t.ms).sort((a,b)=>a-b)')==[250,1500,4000,15000]
             return c,page,data,writes,held,fail,calls
         c,p,data,writes,held,fail,calls=fixture(320,False)
@@ -105,6 +110,13 @@ def main():
         p.locator('#native').click();assert p.evaluate('nativeOpens')==1
         expect(p.get_by_role('region',name='Уведомления')).to_have_count(0)
         assert not writes and not fail,fail
+        c.close()
+        c,p,data,writes,held,fail,calls=fixture(390,True,meeting=True)
+        expect(p.locator('.ant-menu-item').filter(has_text='Совещания').locator('.crm-menu-badge')).to_have_text('1')
+        p.locator('#native').tap()
+        p.get_by_role('region',name='Уведомления').get_by_role('button',name='Ответ на приглашение',exact=False).tap()
+        expect(p).to_have_url(ORIGIN+'/admin/meetpage01?meeting=77')
+        assert writes==[('a','A1')] and data['a'][0]['status']=='read' and not fail,fail
         c.close();browser.close()
         print('PASS 320/390 touch inbox and native/floating entry; 125+ notification snapshot, 204, failure retry, newer unread, logout race, section/title counts, desktop pass-through; no new timers')
 

@@ -62,4 +62,5 @@ if sudo -n docker exec nb_requests-requests-1 test -f /app/knowledge/knowledge.s
   )
 fi
 /home/ubuntu/nb_bik/encrypt_latest.sh || fail "не удалось зашифровать копию для DC"
+/home/ubuntu/nb_bik/backup_paperwork.sh "$DIR" "$T" || fail "не удалось создать снимок журнала делопроизводства"
 echo "$(date '+%F %T') ok $(du -h "$DIR/db_$T.sql.gz" | cut -f1) db, $(du -h "$DIR/uploads_$T.tar.gz" | cut -f1) uploads"

@@ -68,6 +68,10 @@ jobs:
           python3 tests/counterparty_import_test.py
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
+      - name: Records office SQLite backup and restore (isolated WAL)
+        run: node --test tests/paperwork_backup.test.js
+      - name: Embedded card conversation live refresh (synthetic browser)
+        run: CHROMIUM_BIN="$(command -v google-chrome)" CRM_EMBEDDED_LIVE_ONLY=1 python3 tests/card_conversations_browser.py
       - name: Records office (synthetic forms, scopes and migration)
         run: |
           node --test tests/paperwork.test.js
@@ -76,6 +80,8 @@ jobs:
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_fixture.sql
           python3 scripts/records_office_migration.py | psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1
           python3 scripts/records_office_migration.py | psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1
+          psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f db/migrations/049_records_office_native_layouts.sql
+          psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f db/migrations/049_records_office_native_layouts.sql
           psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_assert.sql
         env:
           PGHOST: localhost
@@ -91,8 +97,22 @@ jobs:
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/aho_skud_availability_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_working_dashboard_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/director_aho_special_browser.py
+      - name: Global contract numbers (isolated PostgreSQL race, native middleware and browser)
+        run: |
+          createdb crm_registry_number_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/registry_number_guard.sql
+          sh tests/registry_number_race.sh
+          node --test tests/registry_number_plugin.test.cjs
+          CHROMIUM_BIN="$(command -v google-chrome)" CHROME_BIN="$(command -v google-chrome)" python3 tests/contract_number_duplicate_browser.py
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: crm_registry_number_fixture
       - name: Director ordinary operating ACL (isolated temporary tables)
-        run: psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+        run: |
+          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/director_operating_acl.sql
+          psql -d postgres -X -v ON_ERROR_STOP=1 -f tests/staff_task_create_acl.sql
         env:
           PGHOST: localhost
           PGUSER: postgres
@@ -145,6 +165,7 @@ jobs:
         run: |
           node --test tests/crm_meetings.test.js tests/calendar_sources.test.js
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meetings_self_browser.py
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/task_series_browser.py
       - name: Contract document closing
         run: |
           python3 tests/contract_closing_test.py

@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const R = require('./rules');
+const Paperwork = require('./paperwork');
 const {createMobilePush, tokenPattern} = require('./mobile-push');
 const { dashboardPdf, validDashboardPdf, MAX_DASHBOARD_PDF_BYTES } = require('./dashboard-pdf');
 const { validContractPdf, contractPdf, parseContractPdf, MAX_CONTRACT_PDF_BYTES, MAX_CONTRACT_PDF_METADATA_BYTES } = require('./contract-pdf');
@@ -529,6 +530,16 @@ function readJson(req, max = 256 * 1024) {
     req.on('error', reject);
   });
 }
+let paperDb;
+const paperHttp = require('./paperwork-http')({
+  nbUrl: NB_URL, store: () => paperDb ||= Paperwork.createStore(env.PAPERWORK_DB || '/app/knowledge/paperwork.sqlite'),
+  send, readJson, limit,
+  globalGrant: async role => {
+    if (!messengerDb) return false;
+    const r=await messengerDb.query('SELECT 1 FROM public.crm_paperwork_global_roles WHERE role_name=$1',[role]);
+    return r.rowCount===1;
+  }
+});
 http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   if (req.method === 'OPTIONS') { res.writeHead(204, cors(origin)); return res.end(); }
@@ -594,8 +605,9 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action' || p === '/messenger/group-call-members');
+    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/task-action' || p === '/messenger/group-call-members');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
+    if (p.startsWith('/paperwork/')) return await paperHttp(req,res,p,{user,token,origin});
     if (p === '/registry/counterparty-review' && req.method === 'POST') {
       limit('counterparty-review:' + user.id, 40, 60000);
       try {
@@ -881,7 +893,7 @@ http.createServer(async (req, res) => {
     if (p === '/object-person' && req.method === 'POST') return send(res, 200, await objectPerson(user, await readJson(req)), origin);
     throw new ApiError(404, 'Нет такого адреса');
   } catch (e) {
-    const expected = e instanceof ApiError || e instanceof RouteError || e instanceof PaymentError || e instanceof KnowledgeError;
+    const expected = e instanceof ApiError || e instanceof RouteError || e instanceof PaymentError || e instanceof Paperwork.PaperError || e instanceof KnowledgeError;
     if (!expected) console.error(e);
     send(res, e.status || 500, { error: expected ? e.message : 'Ошибка сервиса заявок', field: e.field || null }, origin);
   }

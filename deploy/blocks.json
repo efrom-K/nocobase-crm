@@ -21,5 +21,7 @@
   "ceoblock01": "src/ceo-dashboard.js",
   "mgrdashblk1": "src/manager-dashboard.js",
   "payreqblk01": "src/crm-payments.js",
-  "itdashblk01": "src/it-dashboard.js"
+  "itdashblk01": "src/it-dashboard.js",
+  "paperjrnblk1": "src/paperwork-journal.js",
+  "paperoutblk1": "src/paperwork-outgoing.js"
 }

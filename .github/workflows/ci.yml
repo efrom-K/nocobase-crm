@@ -68,6 +68,19 @@ jobs:
           python3 tests/counterparty_import_test.py
           python -m pip install playwright==1.60.0
           CHROME_BIN="$(command -v google-chrome)" python3 tests/counterparty_browser.py
+      - name: Records office (synthetic forms, scopes and migration)
+        run: |
+          node --test tests/paperwork.test.js
+          CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/paperwork_browser.py
+          createdb crm_paperwork_fixture
+          psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_fixture.sql
+          python3 scripts/records_office_migration.py | psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1
+          python3 scripts/records_office_migration.py | psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1
+          psql -d crm_paperwork_fixture -X -v ON_ERROR_STOP=1 -f tests/paperwork_migration_assert.sql
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: Director HR workspace (synthetic browser)
         run: |
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/hr_director_browser.py

@@ -1,0 +1,8 @@
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM "desktopRoutes")<>4 OR (SELECT count(*) FROM "rolesDesktopRoutes")<>6 OR (SELECT count(*) FROM "flowModels")<>6 OR (SELECT count(*) FROM "flowModelTreePath")<>12 THEN RAISE EXCEPTION 'Unexpected migration counts';END IF;
+ IF (SELECT title FROM "desktopRoutes" WHERE id=11)<>'Делопроизводство' OR NOT (SELECT "enableTabs" FROM "desktopRoutes" WHERE id=11) OR (SELECT title FROM "desktopRoutes" WHERE id=12)<>'Реестр договоров' THEN RAISE EXCEPTION 'Old route not preserved';END IF;
+ IF EXISTS(SELECT FROM "rolesDesktopRoutes" WHERE "desktopRouteId" NOT IN (11,12) AND "roleName"<>'both') THEN RAISE EXCEPTION 'Expanded route grant';END IF;
+ IF (SELECT count(*) FROM "flowModels" WHERE options::jsonb->>'use'='JSBlockModel' AND length(options::jsonb#>>'{stepParams,jsSettings,runJs,code}')>5000)<>2 THEN RAISE EXCEPTION 'New tab without deployed client';END IF;
+ IF (SELECT array_agg(role_name) FROM crm_paperwork_global_roles) IS DISTINCT FROM ARRAY['global'] THEN RAISE EXCEPTION 'Invalid global scope projection';END IF;
+END $$;

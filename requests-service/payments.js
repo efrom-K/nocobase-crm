@@ -311,4 +311,4 @@ function createPayments(filename, { clock = () => new Date().toISOString() } = {
           responsibleIds:[...new Set(pending(r).map(([,id]) => id).filter(Boolean))]};
       }); } };
 }
-module.exports = { createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE, STATUS, FILE_LABELS };
+module.exports = { attachment, createPayments, paymentManagementPosition, canViewPaymentDashboard, PaymentError, MAX_FILE, STATUS, FILE_LABELS };

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Install root:root 0755 in /usr/local/sbin only after adjusting every fixed site path.
+# Only this argument-free read-only executable may be granted via sudo -n to a backup account.
+[ "$#" -eq 0 ] || exit 2
+exec /usr/bin/python3 -I /usr/local/lib/kn-crm/verify.py \
+  --uuid-file /etc/kn-crm/luks.uuid --mount /srv/crmsecure \
+  --pgdata /srv/crmsecure/pgdata --storage /srv/crmsecure/storage \
+  --backup /home/ubuntu/nb_backup/daily \
+  --cover /home/ubuntu/nb_deploy/backups

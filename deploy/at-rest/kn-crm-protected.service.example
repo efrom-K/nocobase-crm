@@ -1,0 +1,21 @@
+[Unit]
+Description=NocoBase on verified encrypted storage
+Requires=docker.service
+After=docker.service srv-crmsecure.mount
+BindsTo=srv-crmsecure.mount
+RequiresMountsFor=/srv/crmsecure /home/ubuntu/nb_backup/daily
+
+[Service]
+Type=simple
+# Adjust to authoritative production compose directory. Preserve the existing
+# COMPOSE_PROJECT_NAME, networks, service names, volumes, .env and pinned images.
+WorkingDirectory=/opt/nocobase
+ExecStartPre=/usr/local/sbin/kn-verify-crm-storage
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f /etc/kn-crm/compose.luks.yml up --no-build --pull never --abort-on-container-exit app postgres
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f /etc/kn-crm/compose.luks.yml stop -t 90 app postgres
+Restart=always
+RestartSec=15
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target

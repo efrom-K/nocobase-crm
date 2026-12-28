@@ -1,0 +1,16 @@
+[Unit]
+Description=NocoBase backup on verified and pinned encrypted storage
+After=srv-crmsecure.mount kn-crm-protected.service
+BindsTo=srv-crmsecure.mount
+Requires=kn-crm-protected.service
+RequiresMountsFor=/home/ubuntu/nb_backup/daily /home/ubuntu/nb_deploy/backups
+
+[Service]
+Type=oneshot
+User=ubuntu
+# Keep the verified target mounted in this namespace for the duration of the job.
+# If mounted incorrectly at activation, the fixed root-owned gate refuses to run.
+PrivateMounts=yes
+BindPaths=/home/ubuntu/nb_backup/daily
+BindReadOnlyPaths=/home/ubuntu/nb_deploy/backups
+ExecStart=/bin/sh -ec "/usr/bin/sudo -n /usr/local/sbin/kn-verify-crm-storage && exec /home/ubuntu/nb_bik/backup_nocobase.sh"

@@ -20,8 +20,8 @@ INSERT INTO "dataSourcesRolesResourcesActions" (id,"rolesResourceId",name,fields
   (13,9,'create','["title","status"]',123),(14,9,'update','["status"]',456);
 -- Explicit deny on AHO is not an implicit grant.
 DELETE FROM "dataSourcesRolesResourcesActions" WHERE id=12;
-\ir ../db/migrations/051_staff_task_create.sql
-\ir ../db/migrations/051_staff_task_create.sql
+\ir ../db/migrations/050_staff_task_create.sql
+\ir ../db/migrations/050_staff_task_create.sql
 DO $$
 BEGIN
  IF (SELECT count(*) FROM "dataSourcesRolesResourcesActions" WHERE name='create') <> 6

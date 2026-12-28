@@ -166,7 +166,7 @@ jobs:
         run: node --test tests/crm_call_echo.test.js
       - name: Meeting calendar permissions and lifecycle
         run: |
-          node --test tests/crm_meetings.test.js tests/calendar_sources.test.js tests/crm_meeting_notice_read.test.js tests/crm_meeting_call.test.js requests-service/meeting-call.test.js
+          node --test tests/crm_meetings.test.js tests/calendar_sources.test.js tests/crm_meeting_notice_read.test.js tests/crm_meeting_attachments.test.js tests/crm_meeting_call.test.js requests-service/meeting-call.test.js
           CHROME_BIN="$(command -v google-chrome)" python3 tests/crm_group_rejoin_browser.py --meeting-card
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/crm_group_fanout_browser.py
           CHROMIUM_BIN="$(command -v google-chrome)" python3 tests/meetings_self_browser.py

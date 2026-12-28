@@ -6,6 +6,26 @@ const PAGE = '/admin/meetpage01';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DAY_MS = 86400000;
+const FILE_MAX = 8 * 1024 * 1024;
+const MEETING_FILE_QUOTA = 128 * 1024 * 1024;
+function validateMeetingFile(raw, ApiError) {
+  const fail=(status,message)=>{throw new ApiError(status,message);};
+  if (!raw || typeof raw.name !== 'string' || raw.name.length > 180 || !raw.name.trim() || /[\x00-\x1f\x7f/\\]/.test(raw.name)) fail(400,'Недопустимое имя файла');
+  try {encodeURIComponent(raw.name);} catch {fail(400,'Недопустимое имя файла');}
+  if (typeof raw.base64 !== 'string' || raw.base64.length > 4*Math.ceil(FILE_MAX/3)) fail(413,'Файл больше 8 МБ');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw.base64) || raw.base64.length%4) fail(400,'Некорректное вложение');
+  const bytes=Buffer.from(raw.base64,'base64');
+  if (!bytes.length || bytes.length>FILE_MAX || bytes.toString('base64')!==raw.base64) fail(400,'Некорректное вложение');
+  const ext=raw.name.split('.').pop().toLowerCase(), b=bytes, starts=h=>b.subarray(0,h.length/2).toString('hex')===h;
+  const zip=starts('504b0304') || starts('504b0506');
+  const picture={png:starts('89504e470d0a1a0a'),jpg:starts('ffd8ff'),jpeg:starts('ffd8ff'),gif:starts('47494638'),webp:starts('52494646')&&b.subarray(8,12).toString()==='WEBP'};
+  let plain=false;
+  if (['txt','csv'].includes(ext)) try{new TextDecoder('utf-8',{fatal:true}).decode(b);plain=!b.includes(0);}catch{}
+  if (!(picture[ext]===true || ext==='pdf'&&starts('255044462d') || ['docx','xlsx','pptx','zip'].includes(ext)&&zip || plain)) fail(415,'Тип вложения не поддерживается');
+  const mime={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'}[ext]||'application/octet-stream';
+  return {name:raw.name,bytes,mime};
+}
+
 
 function dateValue(value) {
   const ms = DAY.test(value || '') ? Date.parse(value + 'T00:00:00Z') : NaN;
@@ -73,6 +93,10 @@ function createMeetings({file, nb, list, q, ApiError}) {
     CREATE INDEX IF NOT EXISTS meeting_protocol_audit_idx ON meeting_protocol_audit(meeting_id,id);
   `);
   if (!db.prepare('PRAGMA table_info(meeting_notice)').all().some(column => column.name === 'entry_id')) db.exec('ALTER TABLE meeting_notice ADD COLUMN entry_id INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS meeting_attachment (
+    entry_id INTEGER PRIMARY KEY REFERENCES meeting_entry(id), name TEXT NOT NULL, mime TEXT NOT NULL,
+    size INTEGER NOT NULL, content BLOB NOT NULL
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS meeting_reminder_slot (
     meeting_id INTEGER NOT NULL REFERENCES meeting(id), user_id INTEGER NOT NULL, scheduled_at INTEGER NOT NULL,
     PRIMARY KEY(meeting_id,user_id,scheduled_at)
@@ -156,8 +180,9 @@ function createMeetings({file, nb, list, q, ApiError}) {
       personalProtocols: query('SELECT author_id,author_name,body,updated FROM meeting_personal_protocol WHERE meeting_id=? ORDER BY author_name,author_id').all(meeting.id),
       protocolAudit: query('SELECT * FROM (SELECT id,actor_id,actor_name,action,previous_owner,new_owner,created FROM meeting_protocol_audit WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id').all(meeting.id),
       meeting, currentUserId: Number(user.id), people: roster, canManage: canManage(user, meeting), canWrite: canWrite(user),
-      entries: query(`SELECT * FROM (SELECT id,author,body,created,task_id FROM meeting_entry
-        WHERE meeting_id=? ORDER BY id DESC LIMIT 200) ORDER BY id`).all(meeting.id)
+      entries: query(`SELECT e.*,a.name AS file_name,a.size AS file_size FROM (SELECT id,author,body,created,task_id FROM meeting_entry
+        WHERE meeting_id=? ORDER BY id DESC LIMIT 200) e LEFT JOIN meeting_attachment a ON a.entry_id=e.id ORDER BY e.id`).all(meeting.id)
+        .map(({file_name,file_size,...entry})=>({...entry,...(file_name?{file:{name:file_name,size:file_size,url:'/rqsvc/meetings/'+meeting.id+'/files/'+entry.id}}:{})}))
     };
   }
   async function create(user, input) {
@@ -211,12 +236,18 @@ function createMeetings({file, nb, list, q, ApiError}) {
     const roster = people(meeting.id);
     const addEntry = (body, taskId = null) => query('INSERT INTO meeting_entry(meeting_id,author,body,created,task_id) VALUES (?,?,?,?,?)')
       .run(meeting.id, user.name, body, new Date().toISOString(), taskId);
-    if (input.action === 'comment') {
-      const body = text(input.body, 8000, true);
+    if (input.action === 'comment' || input.action === 'commentWithFile') {
+      const file=input.action === 'commentWithFile'?validateMeetingFile(input.file,ApiError):null;
+      const body = text(input.body, 8000, !file);
       transaction(() => {
+        if (file) {
+          const used=query('SELECT COALESCE(SUM(a.size),0) AS size FROM meeting_attachment a JOIN meeting_entry e ON e.id=a.entry_id WHERE e.meeting_id=?').get(meeting.id).size;
+          if (used+file.bytes.length>MEETING_FILE_QUOTA) fail(409,'Лимит вложений совещания исчерпан');
+        }
         const entryId = Number(addEntry(body).lastInsertRowid);
+        if(file) query('INSERT INTO meeting_attachment(entry_id,name,mime,size,content) VALUES (?,?,?,?,?)').run(entryId,file.name,file.mime,file.bytes.length,file.bytes);
         enqueue(meeting, [meeting.organizer, ...roster.map(person => person.user_id)].filter(value => value !== actor),
-          'Обсуждение совещания', meeting.title + ' · ' + user.name + ': ' + body.slice(0, 200), Date.now(), 0, entryId);
+          'Обсуждение совещания', meeting.title + ' · ' + user.name + ': ' + (body || 'Вложение: '+file.name).slice(0, 200), Date.now(), 0, entryId);
       });
     } else if (input.action === 'response') {
       if (!['yes', 'no', 'maybe'].includes(input.response) || meeting.status !== 'planned') fail(400, 'Ответ недоступен');
@@ -444,6 +475,12 @@ function createMeetings({file, nb, list, q, ApiError}) {
     const roster = query('SELECT user_id,name FROM meeting_person WHERE meeting_id=?').all(meeting.id);
     return require('./meeting-call').meetingCallRoster(user,{meeting,people:roster,canWrite:true},ApiError);
   }
-  return {read, action, deliver, callRoster};
+  function download(user, meetingId, entryId) {
+    const meeting=visible(user,meetingId);
+    const file=query('SELECT a.name,a.mime,a.size,a.content FROM meeting_attachment a JOIN meeting_entry e ON e.id=a.entry_id WHERE e.meeting_id=? AND e.id=?').get(meeting.id,id(entryId));
+    if (!file) fail(404,'Вложение не найдено');
+    return file;
+  }
+  return {read, action, deliver, callRoster, download};
 }
 module.exports = {createMeetings, monthlyDate, occurrenceDate};

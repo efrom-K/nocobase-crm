@@ -24,8 +24,8 @@ function mtDate(month, offset, day = 1) {
 }
 function mtISO(date) { return date.toISOString().slice(0, 10); }
 function mtLabel(day) { return mtDateFormat.format(new Date(day + 'T00:00:00Z')); }
-async function mtApi(query, body) {
-  const response = await fetch('/rqsvc/meetings' + (query ? '?' + query : ''), {
+async function mtApi(query, body, endpoint='') {
+  const response = await fetch('/rqsvc/meetings' + endpoint + (query ? '?' + query : ''), {
     method: body ? 'POST' : 'GET',
     headers: {'Authorization': 'Bearer ' + localStorage.getItem('NOCOBASE_TOKEN'), 'Content-Type': 'application/json'},
     body: body && JSON.stringify(body)
@@ -406,7 +406,9 @@ function mtBindMeetingPeople(root) {
     const owner = root.querySelector('select[name=protocolOwner]');
     const chosen = owner.value, organizer = Number(owner.options[1].value);
     while (owner.options.length > 2) owner.remove(2);
-    for (const [id, name] of selected) if (id !== organizer) owner.add(new Option(name, String(id)));
+    for (const [id, name] of selected) if (id !== organizer) {
+      const option=document.createElement('option');option.value=String(id);option.textContent=name;owner.appendChild(option);
+    }
     owner.value = chosen;
     if (owner.selectedIndex < 0) owner.value = '';
 
@@ -426,13 +428,14 @@ function mtBindMeetingPeople(root) {
       selected.delete(id);
       chip.remove();
       sync();
-      picker.focus();
+      root.querySelector('select[name=protocolOwner]').focus();
     });
     list.appendChild(chip);
     picker.value = '';
     picker.setAttribute('data-person-key', '');
     sync();
-    picker.focus();
+    // Do not reopen the participant popup over the following select.
+    root.querySelector('select[name=protocolOwner]').focus();
   });
 }
 function mtPlace(value) {
@@ -515,12 +518,21 @@ function mtCard(data, legacyNoticeIds=[]) {
   const me = window.__crmProf?.me;
   const threadRoot = mtModal.querySelector('.tk-tl');
   const chat = window.crmCardChat(threadRoot, {
-    title:'Переписка по совещанию', members, me:me?.id, limit:8000,
-    send:canWrite ? async text => {
+    title:'Переписка по совещанию', members, me:me?.id, limit:8000,autoSizeComposer:true,
+    accept:'.pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.xlsx,.pptx,.zip,.txt,.csv',fetchFile:window.crmCardFile,
+    send:canWrite ? async (text,file) => {
       if (mtState.saving) throw new Error('Дождитесь сохранения изменений');
       mtState.saving = true;
       try {
-        const updated = await mtApi('', {action:'comment',id:meeting.id,body:text});
+        let payload={action:'comment',id:meeting.id,body:text},endpoint='';
+        const token=localStorage.getItem('NOCOBASE_TOKEN'),role=ctx.api.auth?.role;
+        if(file){
+          if (!file.size || file.size>8*1024*1024) throw new Error('Вложение должно быть не больше 8 МБ');
+          const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('Не удалось прочитать файл'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file);});
+          if(mtState.card!==data || !mtDialog.open || token!==localStorage.getItem('NOCOBASE_TOKEN') || role!==ctx.api.auth?.role) throw new Error('Карточка закрыта или сеанс изменился');
+          payload={...payload,file:{name:file.name,base64}};endpoint='/comment-with-file';
+        }
+        const updated = await mtApi('',payload,endpoint);
         if (mtState.card !== data || !mtDialog.open) return;
         data.entries = updated.entries;
         live.accept(updated.entries);
@@ -534,7 +546,7 @@ function mtCard(data, legacyNoticeIds=[]) {
       const matches = members.filter(p => p.name === entry.author);
       return {
         id:entry.author_id || (matches.length === 1 ? matches[0].id : null),
-        author:entry.author, text:entry.body, task:entry.task_id,
+        author:entry.author, text:entry.body, task:entry.task_id,file:entry.file,
         time:new Date(entry.created).toLocaleString('ru-RU', {timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})
       };
     }));

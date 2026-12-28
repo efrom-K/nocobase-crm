@@ -601,7 +601,7 @@ http.createServer(async (req, res) => {
       else mobilePush.remove(body.token);
       return send(res, 200, {ok:true}, origin);
     }
-    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p === '/meetings/call-roster' || p === '/task-action' || p === '/messenger/group-call-members');
+    const user = await whoami(token, p.startsWith('/paperwork/') || p === '/object-person' || p === '/portal-link' || p === '/meetings' || p.startsWith('/meetings/') || p === '/task-action' || p === '/messenger/group-call-members');
     if (!user) throw new ApiError(401, 'Войдите в CRM заново');
     if (p.startsWith('/paperwork/')) return await paperHttp(req,res,p,{user,token,origin});
     if (p === '/registry/counterparty-review' && req.method === 'POST') {
@@ -860,9 +860,23 @@ http.createServer(async (req, res) => {
       limit('meetings-read:' + user.id, 120, 60000);
       return send(res, 200, await meetingStore().read(user, new URL(req.url, 'http://x').searchParams), origin);
     }
+    const meetingFile = /^\/meetings\/([1-9]\d*)\/files\/([1-9]\d*)$/.exec(p);
+    if (meetingFile && req.method === 'GET') {
+      limit('meeting-file-download:' + user.id, 90, 60000);
+      const file=meetingStore().download(user,meetingFile[1],meetingFile[2]);
+      res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.size,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase()),'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"});
+      return res.end(Buffer.from(file.content));
+    }
+    if (p === '/meetings/comment-with-file' && req.method === 'POST') {
+      if(user.readOnly || user.crmReadOnly) throw new ApiError(403,'Доступ только для чтения');
+      limit('meeting-file-upload:' + user.id, 12, 60000);
+      const values=await readJson(req,12*1024*1024);
+      return send(res,200,await meetingStore().action(user,{...values,action:'commentWithFile'}),origin);
+    }
     if (p === '/meetings' && req.method === 'POST') {
       limit('meetings-write:' + user.id, 30, 60000);
       const values = await readJson(req, 50000);
+      if (values?.action === 'commentWithFile') throw new ApiError(400,'Используйте форму вложения');
       return send(res, 200, await meetingStore().action(user, values, async task => {
         const response = await fetch(NB_URL + '/api/crm_tasks:create', {
           method: 'POST', headers: {'Content-Type': 'application/json', 'X-Authenticator': 'basic', Authorization: 'Bearer ' + token},

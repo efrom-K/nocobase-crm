@@ -90,7 +90,7 @@ window.fetch = async (path,options={})=>{
         if(fx.fail) return json({error:'Сбой при сохранении'},500);
         const text = input.body || input.text || input.comment || input.v;
         events.push({author_id:2,text,kind:'comment',createdAt:date});
-        if(path==='/rqsvc/meetings') {mtData.entries.push({author:me.nickname,body:text,created:date});return json(mtData);}
+        if(path==='/rqsvc/meetings' || path==='/rqsvc/meetings/comment-with-file') {mtData.entries.push({author:me.nickname,body:text,created:date,...(input.file?{file:{name:input.file.name,size:9,url:'/rqsvc/meetings/5/files/99'}}:{})});return json(mtData);}
         if(path==='/rqsvc/payments/5') payment.record.history.push({kind:'message',author:me.nickname,authorId:2,text,date});
         return json({});
     }
@@ -183,7 +183,7 @@ def check(browser, key, width, mode):
         if mode in ('reader','director'):
             assert chat.locator('textarea').count()==0 and chat.locator('.cc-readonly').is_visible()
             return
-        if key!='meetings':
+        if key in ROUTES:
             f = chat.locator('input[type=file]')
             f.set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})
             assert 'test.pdf' in chat.locator('[data-cc-selection]').inner_text()
@@ -208,15 +208,13 @@ def check(browser, key, width, mode):
         assert page.evaluate('fx.sent.length')==2
         if key=='requests':
             assert page.evaluate('fx.sent[1].input.a')=='comment' and chat.locator('.cc-note').is_visible()
-        if key!='meetings':
+        if key in ROUTES:
             f.set_input_files({'name':'test.pdf','mimeType':'application/pdf','buffer':b'%PDF-test'})
             ta.fill('Вложение')
             chat.locator('[data-cc-send]').click()
             page.wait_for_function('fx.sent.length===3')
             payload=page.evaluate('fx.sent[2].input')
             assert payload.get('fileId')==7 or payload.get('file_id')==7 or payload.get('file',{}).get('name')=='test.pdf'
-        else:
-            assert not chat.locator('[data-cc-attach]').count()
     except Exception:
         print(key,width,mode,errors,page.locator('body').inner_text()[:250])
         raise

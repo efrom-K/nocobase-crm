@@ -4,6 +4,14 @@ function positiveId(value) {
   return Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
 }
 
+const TASK_AUTHOR_ROLES = new Set(['root','admin','staff_basic','object_manager','chief_manager',
+  'object_accountant','chief_accountant','document_clerk','property_agency','financial_accounting',
+  'it_staff','company_director','company_director_readonly','crm_readonly','hr','aho','crm_test',
+  'accounting_dept','legal_dept','rental_dept','n_safina_clerk','member','requests_control']);
+function staffTaskAuthor(user) {
+  return positiveId(user.id) && user.knowledgeAudiences?.some(role => TASK_AUTHOR_ROLES.has(role));
+}
+
 function participants(task) {
   return [task.author_id, task.executor_id, task.controller_id].map(positiveId);
 }
@@ -25,12 +33,17 @@ function createTaskActions({nb, list, q, ApiError, seriesFile = '/app/knowledge/
     ));
   }
   return async function taskAction(user, input, asActor) {
+    // Read-only roles gain only new task creation and its initial history/notice.
+    if (user.readOnly && !(staffTaskAuthor(user) && (input?.action === 'series' ||
+        (input?.action === 'event' && input.kind === 'create' && input.notifyCreated === true)))) {
+      throw new ApiError(403, 'Доступ только для просмотра');
+    }
     // Series creation and reopening use the active user's own NocoBase ACL, not
     // service-account write grants. The service records history and notices.
     if (['series', 'reopen'].includes(input?.action)) {
       // crmReadOnly protects the register, not tasks (see docs/deploy.md).
       // The active role and native collection ACL still apply.
-      if (!positiveId(user.id) || user.readOnly || typeof asActor !== 'function') {
+      if (!positiveId(user.id) || (input.action === 'series' && !staffTaskAuthor(user)) || typeof asActor !== 'function') {
         throw new ApiError(403, 'Нет прав на изменение задачи');
       }
       if (input.action === 'series') {
@@ -85,6 +98,10 @@ function createTaskActions({nb, list, q, ApiError, seriesFile = '/app/knowledge/
       }
       const kind = comment ? 'comment' : input.kind;
       if (!comment && !['create', 'status', 'due', 'edit'].includes(kind)) throw new ApiError(400, 'Некорректное событие');
+      const notifyCreated = input.notifyCreated === true;
+      if (notifyCreated && (kind !== 'create' || !staffTaskAuthor(user) || positiveId(task.author_id) !== actor || task.status !== 'new')) {
+        throw new ApiError(403, 'Уведомить о новой задаче может только её постановщик');
+      }
       const text = typeof input.text === 'string' ? input.text.trim() : '';
       const file = input.fileId == null ? null : positiveId(input.fileId);
       if ((!text && !file) || text.length > 16000 || (input.fileId != null && !file)) throw new ApiError(400, 'Некорректное сообщение');
@@ -94,6 +111,12 @@ function createTaskActions({nb, list, q, ApiError, seriesFile = '/app/knowledge/
       }
       await event(user, task, kind, text || 'Файл', file);
       if (comment) await notify(user, task, [...people, ...observers], user.name + ': ' + (text || 'приложил файл').slice(0, 300));
+      if (notifyCreated) {
+        const executor = positiveId(task.executor_id), controller = positiveId(task.controller_id);
+        await notify(user, task, [executor], 'Новая задача: ' + task.title);
+        if (controller !== executor) await notify(user, task, [controller], 'Вы проверяете: ' + task.title);
+        await notify(user, task, observers.filter(id => id !== executor && id !== controller), 'Вы наблюдаете: ' + task.title);
+      }
       return {};
     }
     if (positiveId(task.author_id) !== actor) throw new ApiError(403, 'Изменить участников может только постановщик');

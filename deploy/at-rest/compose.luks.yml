@@ -1,0 +1,21 @@
+# Opt-in overlay only. Match service names, resolved targets and pinned image
+# versions against the ACTUAL deployed compose before use. Never apply alone.
+services:
+  app:
+    restart: "no" # supervised by a mount-bound systemd service, not by dockerd at boot
+    volumes:
+      - type: bind
+        source: /srv/crmsecure/storage
+        target: /app/nocobase/storage
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+  postgres:
+    restart: "no"
+    volumes:
+      - type: bind
+        source: /srv/crmsecure/pgdata
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
